@@ -35,11 +35,13 @@ public struct ASCIIWordWrapIndex: Sendable {
         case tabbed(width: Int, contentEnd: Int, narrowLetters: Bool)
         case combining(width: Int?, contentEnd: Int)
         case hebrew(HebrewWrapMetrics, markLimit: Int)
+        case mixedHebrew(HebrewWrapMetrics)
         case hebrewTabs(HebrewWrapMetrics, HanTabColumns.Metrics, contentEnd: Int, markLimit: Int)
     }
 
     private let text: PieceTree
     private let script: Script
+    private let mixedHebrewSource: MixedHebrewLine?
     private let punctuation: MonospaceLineBreaks?
     private let anchors: [Anchor]
     private static let anchorDistance = 4096
@@ -69,11 +71,102 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 返回：希伯来语索引的原生度量，其它脚本为空。
     public var hebrewMetrics: HebrewWrapMetrics? {
         switch script {
-        case .hebrew(let metrics, _), .hebrewTabs(let metrics, _, _, _):
+        case .hebrew(let metrics, _), .mixedHebrew(let metrics), .hebrewTabs(let metrics, _, _, _):
             return metrics
         default:
             return nil
         }
+    }
+
+    /// 业务作用：原生软换行窗口据此选择允许方向变化的行内坐标，不能按单向端点定位。
+    /// 参数说明: 无。
+    /// 返回：当前断点索引已确认希伯来与 ASCII 文字共存时为真。
+    public var usesMixedHebrewWords: Bool {
+        if case .mixedHebrew = script {
+            return true
+        }
+        return false
+    }
+
+    /// 业务作用：含 ASCII 数字的混排窗口需要保留非本视觉行的强方向证据。
+    /// 参数说明: 无。
+    /// 返回：来源确认含数字并需要方向上下文时为真。
+    public var mixedHebrewUsesDigits: Bool {
+        mixedHebrewSource?.hasASCIIDigits == true
+    }
+
+    /// 业务作用：将数字软换行窗口扩到完整相交方向字串所在的原始视觉行，以保留数字前的强方向。
+    /// 参数说明:
+    /// - visualRows: 当前窗口在整段中的原始视觉行范围。
+    /// 返回：保留前后完整方向字串的视觉行范围，任一来源端点缺失时为空。
+    public func mixedHebrewContextRows(_ visualRows: Range<Int>) -> Range<Int>? {
+        guard let source = mixedHebrewSource, source.hasASCIIDigits, !visualRows.isEmpty,
+            visualRows.lowerBound >= 0, visualRows.upperBound <= rowCount, visualRows.count <= 4096
+        else {
+            return nil
+        }
+        var lower = visualRows.lowerBound
+        var upper = visualRows.upperBound
+        while true {
+            guard let first = rows(startingAt: lower, count: 1)?.first,
+                let begin = source.character(atByte: first.lower)
+            else {
+                return nil
+            }
+            guard let run = source.leftToRightRun(containing: begin), run.lowerBound < begin else {
+                break
+            }
+            // 上一次扩展可能让窗口从更早的数字串内部开始，必须逐次复验实际首行。
+            guard let byte = source.byte(at: run.lowerBound), let row = row(at: byte, downstream: true),
+                row < lower, upper - row <= 4096
+            else {
+                return nil
+            }
+            lower = row
+        }
+        while true {
+            guard let last = rows(startingAt: upper - 1, count: 1)?.first,
+                let end = source.character(atByte: last.upper)
+            else {
+                return nil
+            }
+            guard let run = source.leftToRightRun(containing: end - 1), run.upperBound > end else {
+                break
+            }
+            guard let byte = source.byte(at: run.upperBound), let row = row(at: byte, downstream: false),
+                row + 1 > upper, row + 1 - lower <= 4096
+            else {
+                return nil
+            }
+            upper = row + 1
+        }
+        return lower..<upper
+    }
+
+    /// 业务作用：为固定希伯来和 ASCII 文字建立软换行原字节断点，保留整行视觉行计数。
+    /// 参数说明:
+    /// - text: 已提交的同一原文。
+    /// - range: 排除真实物理结束符的完整逻辑行。
+    /// - source: 与同一根绑定的两种方向文字和字符资格。
+    /// - metrics: 当前原生字体和真实容器确认的共同度量。
+    /// - deadline: 来源、断点和发布准备的共同截止。
+    /// 返回：所有断点都在受支持的原标量边界时提供索引，来源不符或超过容量时为空。
+    public static func withMixedHebrewWords(
+        text: PieceTree,
+        range: ByteRange,
+        source: MixedHebrewLine,
+        metrics: HebrewWrapMetrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        try Self(
+            text: text,
+            range: range,
+            columns: metrics.columns,
+            narrow: nil,
+            han: nil,
+            mixedHebrew: (source, metrics),
+            deadline: deadline
+        )
     }
 
     /// 业务作用：让基本希伯来字母、已确认的单附标及空格沿完整字形簇的原字节端点软换行。
@@ -445,6 +538,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         narrowTabs: HanTabColumns? = nil,
         combining: PlainCombiningLine? = nil,
         hebrew: (source: PlainHebrewLine, metrics: HebrewWrapMetrics)? = nil,
+        mixedHebrew: (source: MixedHebrewLine, metrics: HebrewWrapMetrics)? = nil,
         hebrewTabs: (source: HanTabColumns, metrics: HebrewWrapMetrics)? = nil,
         allowsPunctuation: Bool = false,
         deadline: ContinuousClock.Instant
@@ -462,6 +556,13 @@ public struct ASCIIWordWrapIndex: Sendable {
             let marks =
                 (hebrew.source.markedPairs.isEmpty ? 0 : 1) + (hebrew.source.markedDoubles.isEmpty ? 0 : 1)
             script = .hebrew(hebrew.metrics, markLimit: marks)
+        }
+        else if let mixedHebrew {
+            // 扫描器只解读已确认的同根字节，未确认的方向控制符不能取得视觉行发布资格。
+            guard mixedHebrew.source.range == range, mixedHebrew.source.matches(text) else {
+                return nil
+            }
+            script = .mixedHebrew(mixedHebrew.metrics)
         }
         else if let hebrewTabs {
             let source = hebrewTabs.source
@@ -628,6 +729,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         mixedHanMetrics = mixedHan
         hebrewMarkedPairs = hebrew?.source.markedPairs ?? hebrewTabs?.source.hebrewMarkedPairs ?? []
         hebrewMarkedDoubles = hebrew?.source.markedDoubles ?? hebrewTabs?.source.hebrewMarkedDoubles ?? []
+        mixedHebrewSource = mixedHebrew?.source
         totalHeight = height
     }
 

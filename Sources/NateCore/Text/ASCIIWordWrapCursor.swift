@@ -70,6 +70,9 @@ extension ASCIIWordWrapIndex {
             if case .hebrew(let metrics, let marks) = script {
                 return try nextHebrewRow(after: start, metrics: metrics, markLimit: marks)
             }
+            if case .mixedHebrew(let metrics) = script {
+                return try nextHebrewRow(after: start, metrics: metrics, markLimit: 0, includesASCII: true)
+            }
             if case .hebrewTabs(let metrics, let grid, let contentEnd, let marks) = script {
                 return try nextHebrewTabbedRow(
                     after: start,
@@ -125,11 +128,13 @@ extension ASCIIWordWrapIndex {
         /// - start: 前一已确认视觉行的末端或逻辑行首。
         /// - metrics: 当前真实容器宽度和两类字形步距。
         /// - markLimit: 同一来源已确认每个字形簇可含的最多附标。
+        /// - includesASCII: 当前混排来源确认 ASCII 字母数字使用与空格相同的步距。
         /// 返回：包含实际尾随空格的原字节断点及字符数；不支持的字节或超长行整体拒绝。
         private mutating func nextHebrewRow(
             after start: Int,
             metrics: HebrewWrapMetrics,
-            markLimit: Int
+            markLimit: Int,
+            includesASCII: Bool = false
         ) throws -> (
             end: Int, cells: Int
         ) {
@@ -140,8 +145,9 @@ extension ASCIIWordWrapIndex {
             while position < range.upper {
                 let first = byte(at: position)
                 let isSpace = first == 32
-                let nextLetters = letters + (isSpace ? 0 : 1)
-                let nextSpaces = spaces + (isSpace ? 1 : 0)
+                let narrow = isSpace || includesASCII && PieceNode.isASCIIAlphanumeric(first)
+                let nextLetters = letters + (narrow ? 0 : 1)
+                let nextSpaces = spaces + (narrow ? 1 : 0)
                 if position > start
                     && metrics.distance(letters: nextLetters, spaces: nextSpaces) > metrics.width
                 {
@@ -150,6 +156,9 @@ extension ASCIIWordWrapIndex {
                 if isSpace {
                     position += 1
                     lastSpace = (position, nextLetters + nextSpaces)
+                }
+                else if narrow {
+                    position += 1
                 }
                 else {
                     position += try hebrewClusterByteCount(

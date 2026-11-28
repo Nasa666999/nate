@@ -136,6 +136,12 @@ final class WrappedASCIIWindow: LongLineProjection {
                 let measured = HebrewAdvances(font: actual, appearance: appearance),
                 Double(measured.letter) == hebrew.letterAdvance,
                 Double(measured.space) == hebrew.spaceAdvance,
+                wordIndex?.usesMixedHebrewWords != true
+                    || measured.provesLeftToRightText(
+                        usesDigits: wordIndex?.mixedHebrewUsesDigits == true,
+                        font: actual,
+                        appearance: appearance
+                    ),
                 measured.proves(
                     wordIndex?.hebrewMarkedPairs ?? [],
                     doubles: wordIndex?.hebrewMarkedDoubles ?? [],
@@ -223,6 +229,17 @@ final class WrappedASCIIWindow: LongLineProjection {
         }
         var sampleRange = sample
         var sampleRows = indexedRows
+        if let wordIndex, wordIndex.mixedHebrewUsesDigits {
+            // 启动窗口和远处窗口采用同一原文方向边界，首行测量不能只保留数字字串的一部分。
+            guard
+                let context = Self.hebrewContext(in: wordIndex, around: 0..<1)
+                    ?? Self.hebrewContext(in: wordIndex, around: 0..<1, padding: 0)
+            else {
+                return nil
+            }
+            sampleRange = context.source
+            sampleRows = context.spans
+        }
         var verified: (LineLayout, WrappedASCIIGeometry)?
         for attempt in 0...1 {
             if attempt == 1 {
@@ -442,7 +459,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         }
         let slices = native.visibleByteRanges(
             in: viewport.offsetBy(dx: 0, dy: -offsetY),
-            clipsOrderedText: wordIndex?.hebrewMetrics != nil
+            clipsOrderedText: wordIndex?.hebrewMetrics != nil && wordIndex?.usesMixedHebrewWords != true
         )
         guard wordIndex?.hebrewMarkedPairs.isEmpty == false else {
             return slices
@@ -562,6 +579,24 @@ final class WrappedASCIIWindow: LongLineProjection {
                 range.lower + min(characterCount, last * metrics.columns) * fixedByteWidth
             )
         }
+        if let wordIndex, wordIndex.mixedHebrewUsesDigits {
+            // 数字的光标位置可能依赖更早的强方向，即使局部断点已经相同也要补齐原文。
+            guard
+                let context = Self.hebrewContext(in: wordIndex, around: first..<last)
+                    ?? Self.hebrewContext(
+                        in: wordIndex,
+                        around: requested.lowerBound..<(requested.upperBound + 1),
+                        padding: 0
+                    )
+            else {
+                unavailableReason = "超长混排数字所在的完整方向范围超过当前窗口容量。"
+                return
+            }
+            first = context.rows.lowerBound
+            last = context.rows.upperBound
+            segment = context.source
+            indexedRows = context.spans
+        }
         let hebrew = wordIndex?.hebrewMetrics
         var verified: LineLayout?
         for attempt in 0...1 {
@@ -616,19 +651,31 @@ final class WrappedASCIIWindow: LongLineProjection {
         unavailableReason = nil
     }
 
-    /// 业务作用：当截断使希伯来文实际制表位失去原生上下文时，将有界窗口扩展到同一原文相邻视觉行。
+    /// 业务作用：为真实制表和混排数字保留相邻原文，方向字串需要时扩至整个连续范围。
     /// 参数说明:
     /// - index: 当前原文及字体已确认的完整视觉行索引。
     /// - visibleRows: 原窗口的真实视觉行范围。
-    /// 返回：每侧最多增加十六行的连续原文，超出字符预算或无可用相邻行时为空。
-    private static func hebrewContext(in index: ASCIIWordWrapIndex, around visibleRows: Range<Int>) -> (
+    /// - padding: 每侧为原生排版额外保留的最多相邻行。
+    /// 返回：同一原文的有界上下文，超出预算或没有可用候选时为空。
+    private static func hebrewContext(
+        in index: ASCIIWordWrapIndex,
+        around visibleRows: Range<Int>,
+        padding: Int = 16
+    ) -> (
         rows: Range<Int>, spans: [ByteRange], source: ByteRange
     )? {
-        guard index.hebrewMetrics != nil, index.tabWidth != nil else {
+        guard index.hebrewMetrics != nil, index.tabWidth != nil || index.usesMixedHebrewWords else {
             return nil
         }
-        let expanded = max(0, visibleRows.lowerBound - 16)..<min(index.rowCount, visibleRows.upperBound + 16)
-        guard expanded != visibleRows, expanded.count <= 4096,
+        var expanded =
+            max(0, visibleRows.lowerBound - padding)..<min(index.rowCount, visibleRows.upperBound + padding)
+        if index.mixedHebrewUsesDigits {
+            guard let confirmed = index.mixedHebrewContextRows(expanded) else {
+                return nil
+            }
+            expanded = confirmed
+        }
+        guard (expanded != visibleRows || index.mixedHebrewUsesDigits), expanded.count <= 4096,
             let spans = index.rows(startingAt: expanded.lowerBound, count: expanded.count),
             let begin = spans.first?.lower, let end = spans.last?.upper,
             end - begin <= EditorNativeLayoutPolicy.maximumWindowCharacters
@@ -659,6 +706,7 @@ final class WrappedASCIIWindow: LongLineProjection {
                 tabWidth: wordIndex?.tabWidth,
                 marked: wordIndex?.hebrewMarkedPairs.isEmpty == false,
                 doubleMarks: wordIndex?.hebrewMarkedDoubles.isEmpty == false,
+                mixed: wordIndex?.usesMixedHebrewWords == true,
                 indexedRows: indexedRows,
                 expected: expected
             )

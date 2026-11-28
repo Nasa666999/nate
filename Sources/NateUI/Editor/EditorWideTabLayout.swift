@@ -197,7 +197,7 @@ extension EditorView {
                         deadline: deadline
                     )
                     let mixed: MixedHebrewLine?
-                    if hebrew == nil, rightToLeftWrapWidth == nil {
+                    if hebrew == nil {
                         mixed = try MixedHebrewLine(text: snapshot.text, range: key.range, deadline: deadline)
                     }
                     else {
@@ -466,8 +466,8 @@ extension EditorView {
                     onCancel: { worker.cancel() }
                 )
                 try Task.checkCancellation()
-                if rightToLeft, measured.mixedHebrew == nil,
-                    rightToLeftWrapWidth != nil || measured.hebrew == nil,
+                if rightToLeft,
+                    rightToLeftWrapWidth != nil || measured.hebrew == nil && measured.mixedHebrew == nil,
                     let self, self.wideTabKey(key.range) == key
                 {
                     let actual = EditorThemePresentation.baseFont(
@@ -479,6 +479,7 @@ extension EditorView {
                     // 后台只接收同一视图确认的实际步距。字体、容器与制表代次变化后均收回旧断点资格。
                     if let advances = HebrewAdvances(font: actual, appearance: self.effectiveAppearance) {
                         let plain = measured.hebrew
+                        let mixed = measured.mixedHebrew
                         let letter = Double(advances.letter)
                         let space = Double(advances.space)
                         let metrics = rightToLeftWrapWidth.flatMap {
@@ -487,7 +488,7 @@ extension EditorView {
                         let index = Task.detached(priority: .userInitiated) {
                             () throws -> (HanTabColumns?, ASCIIWordWrapIndex?) in
                             let tabs =
-                                plain == nil
+                                plain == nil && mixed == nil
                                 ? try HanTabColumns.hebrew(
                                     text: snapshot.text,
                                     range: key.range,
@@ -504,6 +505,15 @@ extension EditorView {
                                     text: snapshot.text,
                                     range: key.range,
                                     source: plain,
+                                    metrics: metrics,
+                                    deadline: deadline
+                                )
+                            }
+                            else if let metrics, let mixed {
+                                wordWrap = try ASCIIWordWrapIndex.withMixedHebrewWords(
+                                    text: snapshot.text,
+                                    range: key.range,
+                                    source: mixed,
                                     metrics: metrics,
                                     deadline: deadline
                                 )

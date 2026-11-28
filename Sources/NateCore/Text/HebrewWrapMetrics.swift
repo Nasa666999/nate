@@ -26,7 +26,7 @@ public struct HebrewWrapMetrics: Sendable, Equatable {
     /// 业务作用：用两类原生步距计算同一视觉行的真实横向距离，避免逐字加法的累计误差。
     /// 参数说明:
     /// - letters: 当前连续范围内完整希伯来字母的数量。
-    /// - spaces: 同一范围内普通空格的数量。
+    /// - spaces: 同一范围内普通空格及已确认与空格等宽的 ASCII 文字数量。
     /// 返回：从当前视觉行右端读到给定边界的真实像素距离。
     public func distance(letters: Int, spaces: Int) -> Double {
         Double(letters) * letterAdvance + Double(spaces) * spaceAdvance

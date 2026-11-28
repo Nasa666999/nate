@@ -8,6 +8,7 @@ extension LineLayout {
     /// - tabWidth: 当前原文含真实 Tab 时的完整语言制表宽度。
     /// - marked: 当前同源行已确认包含基字母与附标组合时为真。
     /// - doubleMarks: 当前同源行还包含基字母与两个附标的完整组合时为真。
+    /// - mixed: 同一原文可以包含变化的行内方向，此时由原生矩形确认右缘。
     /// - indexedRows: 后台证明的每处完整原字节断点。
     /// - expected: 首个已发布窗口的纵向步距，为空时从第一条真实视觉行测量。
     /// 返回：供远端滚动和插入联动的原生行距；原始边界或实际排版不一致时为空。
@@ -16,6 +17,7 @@ extension LineLayout {
         tabWidth: Int?,
         marked: Bool,
         doubleMarks: Bool = false,
+        mixed: Bool = false,
         indexedRows: [ByteRange],
         expected: WrappedASCIIGeometry?
     ) -> WrappedASCIIGeometry? {
@@ -77,11 +79,12 @@ extension LineLayout {
                 distance = CGFloat(metrics.distance(letters: letters, spaces: characters - letters))
             }
             let originY = CGFloat(index) * pitch
-            // RTL 的插入点沿真实右缘反向移动，只有两端和行高均重合时才可发布片段。
+            // 混排的首个逻辑字符可能位于从左到右字串的左端，只有原生矩形能确认画面的实际右缘。
+            let actualRight = mixed ? row.bounds.maxX : row.caret(at: row.lower).minX
             guard row.lower == start - originUTF16, row.upper == end - originUTF16,
                 abs(row.bounds.minY - (top + originY)) < 0.04,
                 abs(row.bounds.maxY - (bottom + originY)) < 0.04,
-                abs(row.caret(at: row.lower).minX - right) < 0.05,
+                abs(actualRight - right) < 0.05,
                 abs(row.caret(at: row.upper).minX - (right - distance)) < 0.05
             else {
                 return nil
