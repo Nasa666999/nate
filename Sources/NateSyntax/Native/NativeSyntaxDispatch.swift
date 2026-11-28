@@ -9,6 +9,21 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // Forth 仍可持有原正文的定义和字面，切到其它语言后立即收回续接资格。
+        guard state.forth.rules == nil || language.id == "forth" else {
+            state.diagnostic = "词法语言已改变，不能继续 Forth 的原状态。"
+            return []
+        }
+        if language.id == "forth" {
+            return ForthLexing.highlight(
+                text,
+                base: base,
+                snapshot: snapshot,
+                rules: forthRules,
+                deadline: deadline,
+                state: &state
+            )
+        }
         // eScript 的续行组可保留注释或字面，切换语言后旧的同源状态立即失效。
         guard state.escript.rules == nil || language.id == "escript" else {
             state.diagnostic = "词法语言已改变，不能继续 eScript 的原状态。"

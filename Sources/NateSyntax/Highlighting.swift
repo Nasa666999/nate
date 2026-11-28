@@ -129,6 +129,7 @@ public struct SyntaxState: Sendable, Equatable {
     var bash = BashLexicalCache()
     var ruby = RubyLexicalCache()
     var escript = EScriptLexicalCache()
+    var forth = ForthLexicalCache()
 
     /// 业务作用：为行间词法传播建立中性状态。
     /// 参数说明: 无。
@@ -168,6 +169,7 @@ public struct SyntaxScanner: Sendable {
     let bashRules: BashHighlightRules?
     let rubyRules: RubyHighlightRules?
     let escriptRules: EScriptRules?
+    let forthRules: NativeOrderedWordRules?
 
     /// 业务作用：一次后台分析固定语言资源并复用关键字集合，逐行传播不重复构建整份资源。
     /// 参数说明:
@@ -218,6 +220,15 @@ public struct SyntaxScanner: Sendable {
             language.id == "ruby" ? RubyHighlightRules(language: language, deadline: self.deadline) : nil
         escriptRules =
             language.id == "escript" ? EScriptRules(language: language, deadline: self.deadline) : nil
+        forthRules =
+            language.id == "forth"
+            ? NativeOrderedWordRules(
+                language: language,
+                identifier: "forth",
+                channels: ["instre1", "instre2", "type1", "type2", "type3", "type4"],
+                styleIDs: 0...11,
+                deadline: self.deadline
+            ) : nil
         scriptRules =
             ["javascript.js", "typescript"].contains(language.id)
             ? ScriptRules(language: language, deadline: self.deadline) : nil
@@ -227,6 +238,7 @@ public struct SyntaxScanner: Sendable {
                 "srec", "tehex", "tex", "latex", "lisp", "scheme", "c", "cpp", "rust", "yaml", "powershell",
                 "objc", "r", "lua", "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab",
                 "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
+                "forth",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer
@@ -234,7 +246,7 @@ public struct SyntaxScanner: Sendable {
         if [
             "makefile", "rust", "yaml", "powershell", "objc", "r", "lua", "javascript.js", "typescript",
             "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab", "asm", "fortran",
-            "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
+            "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript", "forth",
         ]
         .contains(language.id) {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。

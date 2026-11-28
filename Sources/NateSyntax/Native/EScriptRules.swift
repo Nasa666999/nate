@@ -1,131 +1,52 @@
 import Foundation
 
 struct EScriptRules: Sendable {
-    private struct Specification: Codable {
-        let words: [[String]]
-        let styles: [String: LanguageTokenStyle]
+    private let rules: NativeOrderedWordRules
+    private static let roles: [EScriptStyle] = [.primary, .intrinsic, .control]
+
+    /// 业务作用：词法状态用固定资源摘要区分 eScript 的实际规则。
+    /// 参数说明: 无。
+    /// 返回：当前有序词表及完整样式的稳定身份。
+    var identity: Data {
+        rules.identity
     }
 
-    private struct WordGroup {
-        let spellings: Set<[UInt8]>
-        let prefixes: Set<[UInt8]>
-        let prefixLengths: [Int]
-
-        /// 业务作用：从一个已验证的词表准备原字节精确查询和前缀查询。
-        /// 参数说明:
-        /// - words: 一个完整且保留原始拼写的资源组。
-        /// 返回：前缀长度按实际词表占用建立，超过原生比较容量的候选不参与查询。
-        init(_ words: [String]) {
-            spellings = Set(words.filter { $0.utf8.count <= 99 }.map { Array($0.utf8) })
-            prefixes = Set(
-                words.lazy.filter { $0.utf8.first == 94 && $0.utf8.count <= 100 }.map {
-                    Array($0.utf8.dropFirst())
-                }
-            )
-            prefixLengths = Set(prefixes.map(\.count)).sorted()
-        }
-
-        /// 业务作用：在单一有序组内为字面拼写或前缀提供完整分类依据。
-        /// 参数说明:
-        /// - word: 已按 eScript 字节规则归一的名称。
-        /// - budget: 文件词法和词表查询的共同额度。
-        /// 返回：组内有精确或前缀匹配时为真，额度失效则中止扫描。
-        func contains(_ word: [UInt8], budget: inout ANSILexingBudget) throws -> Bool {
-            try budget.consume()
-            if spellings.contains(word) {
-                return true
-            }
-            for length in prefixLengths {
-                try budget.consume()
-                if length > word.count {
-                    break
-                }
-                if prefixes.contains(Array(word.prefix(length))) {
-                    return true
-                }
-            }
-            return false
-        }
+    /// 业务作用：完整原生数字类别与主题属性保持独立映射。
+    /// 参数说明: 无。
+    /// 返回：已确认的全部 eScript 样式属性。
+    var styles: [String: LanguageTokenStyle] {
+        rules.styles
     }
 
-    let identity: Data
-    let styles: [String: LanguageTokenStyle]
-    private let groups: [WordGroup]
-
-    /// 业务作用：将三组词表的优先级和完整样式固定到同一 eScript 分析，语言配置变化后拒绝复用旧状态。
+    /// 业务作用：把 eScript 的三组实际词表和十二种样式固定到一次分析。
     /// 参数说明:
-    /// - language: 正文选择的完整 eScript 资源。
-    /// - deadline: 词表准备和源字节扫描的共同截止。
-    /// 返回：至多 65536 个词、4 MiB 原字段及 8 MiB 编码的规则；资源缺失、超量或取消时为空。
+    /// - language: 当前正文绑定的完整语言定义。
+    /// - deadline: 资源检查与正文分类共用的截止。
+    /// 返回：完整原生规则，组或样式缺席及预算不足时为空。
     init?(language: LanguageDefinition, deadline: ContinuousClock.Instant) {
-        guard language.id == "escript", let source = language.keywordGroups,
-            let primary = source["instre1"], let intrinsic = source["instre2"], let control = source["type1"],
-            let styles = language.lexicalStyles, styles.count <= 256,
-            (0...11).allSatisfy({ styles[String($0)] != nil }),
-            !Task.isCancelled, ContinuousClock.now < deadline
+        guard
+            let rules = NativeOrderedWordRules(
+                language: language,
+                identifier: "escript",
+                channels: ["instre1", "instre2", "type1"],
+                styleIDs: 0...11,
+                deadline: deadline
+            )
         else {
             return nil
         }
-        let words = [primary, intrinsic, control]
-        var countRemaining = 65_536
-        for group in words {
-            guard group.count <= countRemaining else {
-                return nil
-            }
-            countRemaining -= group.count
-        }
-        // 先核对实际源字段的上限，再分配词表索引和身份编码，避免草稿的着色设置提前消耗无界内存。
-        var bytesRemaining = 4 * 1024 * 1024
-        for word in words.joined() {
-            let count = word.utf8.count
-            guard count > 0, count <= bytesRemaining, !word.utf8.contains(where: { $0 <= 32 }),
-                !Task.isCancelled, ContinuousClock.now < deadline
-            else {
-                return nil
-            }
-            bytesRemaining -= count
-        }
-        for (name, style) in styles {
-            guard name.utf8.count <= 32 else {
-                return nil
-            }
-            for value in [name, style.foreground ?? "", style.background ?? ""] {
-                let count = value.utf8.count
-                guard count <= bytesRemaining else {
-                    return nil
-                }
-                bytesRemaining -= count
-            }
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        guard let identity = try? encoder.encode(Specification(words: words, styles: styles)),
-            identity.count <= 8 * 1024 * 1024, !Task.isCancelled, ContinuousClock.now < deadline
-        else {
-            return nil
-        }
-        self.identity = identity
-        self.styles = styles
-        groups = words.map(WordGroup.init)
-        guard !Task.isCancelled, ContinuousClock.now < deadline else {
-            return nil
-        }
+        self.rules = rules
     }
 
-    /// 业务作用：按原生名称容量和默认 ASCII 大小写规则查询各组，先命中的词表决定样式。
+    /// 业务作用：完整原始名称按三类 eScript 词表优先级解释，正文仍保留原字节。
     /// 参数说明:
-    /// - bytes: 完整原词元，可以跨经过确认的物理续行。
-    /// - budget: 按原字节分类所处的共同额度。
-    /// 返回：三组关键字之一或普通名称，正文仍保留完整原字节。
+    /// - bytes: 包含续行证据的完整词元原字节。
+    /// - budget: 同一文件的词表查找及扫描额度。
+    /// 返回：首个真实关键字身份，全部未命中时使用普通名称。
     func style(for bytes: ArraySlice<UInt8>, budget: inout ANSILexingBudget) throws -> EScriptStyle {
-        let word = bytes.prefix(99).map { byte in
-            (65...90).contains(byte) ? byte + 32 : byte
+        guard let group = try rules.matchingGroup(for: bytes, budget: &budget) else {
+            return .identifier
         }
-        for (group, style) in zip(groups, [EScriptStyle.primary, .intrinsic, .control]) {
-            if try group.contains(word, budget: &budget) {
-                return style
-            }
-        }
-        return .identifier
+        return Self.roles[group]
     }
 }

@@ -9,12 +9,7 @@ struct EScriptLexicalCache: Equatable, Sendable {
     var next = 0
     var mode = EScriptStyle.plain
     var group: ByteRange?
-    var tokens: [EScriptStyleRun] = []
-}
-
-struct EScriptStyleRun: Equatable, Sendable {
-    let range: ByteRange
-    let style: EScriptStyle
+    var tokens: [NativeByteStyleRun<EScriptStyle>] = []
 }
 
 enum EScriptLexing {
@@ -89,7 +84,7 @@ enum EScriptLexing {
                         rules: rules,
                         budget: &budget
                     )
-                    cache.tokens = try styleRuns(
+                    cache.tokens = try NativeByteStyleProjection.runs(
                         output.styles,
                         bytes: group.bytes,
                         base: cursor,
@@ -102,10 +97,11 @@ enum EScriptLexing {
                     throw NateError.invalidRange
                 }
                 let end = min(group.upper, requested.upper)
-                try append(
+                try NativeByteStyleProjection.append(
                     ByteRange(cursor, end),
                     from: cache.tokens,
-                    rules: rules,
+                    identifier: "escript",
+                    styles: rules.styles,
                     to: &result,
                     budget: &budget
                 )
@@ -157,92 +153,5 @@ enum EScriptLexing {
         }
         let range = ByteRange(start, end)
         return (range, tree.bytes(in: range))
-    }
-
-    /// 业务作用：将原生数字样式投影到完整 UTF-8 标量，保证渲染区间可使用原字节坐标。
-    /// 参数说明:
-    /// - styles: 原字节的连续数字样式。
-    /// - bytes: 样式对应的完整原始字节。
-    /// - base: 本组在正文中的起点。
-    /// - budget: 样式准备与全局扫描的共同额度。
-    /// 返回：最多 65536 个样式段；超过段数或字节不齐时整组拒绝。
-    private static func styleRuns(
-        _ styles: [EScriptStyle],
-        bytes: [UInt8],
-        base: Int,
-        budget: inout ANSILexingBudget
-    ) throws -> [EScriptStyleRun] {
-        guard styles.count == bytes.count else {
-            throw NateError.invalidRange
-        }
-        var result: [EScriptStyleRun] = []
-        var start = 0
-        while start < styles.count {
-            try budget.consume()
-            let style = styles[start]
-            var end = start + 1
-            while end < styles.count, styles[end] == style || bytes[end] & 0xC0 == 0x80 {
-                try budget.consume()
-                end += 1
-            }
-            guard result.count < 65_536 else {
-                throw NateError.message("eScript 续行组样式超过 65536 段。")
-            }
-            result.append(EScriptStyleRun(range: ByteRange(base + start, base + end), style: style))
-            start = end
-        }
-        return result
-    }
-
-    /// 业务作用：仅为与此窗口相交的有序样式发出真实的颜色、字体和数字类别。
-    /// 参数说明:
-    /// - requested: 已核对的本次原字节窗口。
-    /// - runs: 同一组的完整有序候选。
-    /// - rules: 产生候选时确认的原始样式配置。
-    /// - result: 当前操作尚未对外发布的样式集合。
-    /// - budget: 样式查找与完整扫描的共同额度。
-    /// 返回：向候选结果发出完整区间；资源或容量失效时拒绝整个操作。
-    private static func append(
-        _ requested: ByteRange,
-        from runs: [EScriptStyleRun],
-        rules: EScriptRules,
-        to result: inout [SyntaxToken],
-        budget: inout ANSILexingBudget
-    ) throws {
-        var lower = 0
-        var upper = runs.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if runs[middle].range.upper <= requested.lower {
-                lower = middle + 1
-            }
-            else {
-                upper = middle
-            }
-        }
-        for run in runs.dropFirst(lower) {
-            try budget.consume()
-            if run.range.lower >= requested.upper {
-                break
-            }
-            let id = String(run.style.rawValue)
-            guard let style = rules.styles[id], result.count < 65_536 else {
-                throw NateError.message("eScript 高亮缺少完整样式或超出 65536 个投影段。")
-            }
-            result.append(
-                SyntaxToken(
-                    range: ByteRange(
-                        max(requested.lower, run.range.lower),
-                        min(requested.upper, run.range.upper)
-                    ),
-                    kind: run.style.kind,
-                    foreground: style.foreground,
-                    background: style.background,
-                    fontStyle: style.fontStyle,
-                    lexicalStyle: "escript:" + id,
-                    nativeStyle: run.style.rawValue
-                )
-            )
-        }
     }
 }

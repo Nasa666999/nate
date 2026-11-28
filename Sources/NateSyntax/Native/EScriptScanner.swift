@@ -1,6 +1,6 @@
 import NateCore
 
-enum EScriptStyle: UInt8 {
+enum EScriptStyle: UInt8, NativeByteStyle {
     case plain = 0
     case blockComment = 1
     case lineComment = 2
