@@ -49,7 +49,7 @@ extension LineLayout {
             let distance: CGFloat
             if let grid {
                 let units = content.snapshot.text.text(in: bytes).utf16
-                guard let width = grid.hebrewVisualWidth(of: units) else {
+                guard let width = grid.hebrewVisualWidth(of: units, permitsSingleMarks: marked) else {
                     return nil
                 }
                 distance = CGFloat(width)

@@ -70,12 +70,13 @@ extension ASCIIWordWrapIndex {
             if case .hebrew(let metrics, let marked) = script {
                 return try nextHebrewRow(after: start, metrics: metrics, acceptsMarkedClusters: marked)
             }
-            if case .hebrewTabs(let metrics, let grid, let contentEnd) = script {
+            if case .hebrewTabs(let metrics, let grid, let contentEnd, let marked) = script {
                 return try nextHebrewTabbedRow(
                     after: start,
                     metrics: metrics,
                     grid: grid,
-                    contentEnd: contentEnd
+                    contentEnd: contentEnd,
+                    acceptsMarkedClusters: marked
                 )
             }
             if punctuation != nil {
@@ -151,17 +152,11 @@ extension ASCIIWordWrapIndex {
                     lastSpace = (position, nextLetters + nextSpaces)
                 }
                 else {
-                    guard position + 1 < range.upper,
-                        PlainHebrewLine.contains(first, following: byte(at: position + 1))
-                    else {
-                        throw Refusal.character
-                    }
-                    // 附标与基字母一并跨过，溢出回退也只能落在完整字形簇后。
-                    let marked =
-                        acceptsMarkedClusters && position + 3 < range.upper
-                        && PlainHebrewLine.mark(byte(at: position + 2), following: byte(at: position + 3))
-                            != nil
-                    position += marked ? 4 : 2
+                    position += try hebrewClusterByteCount(
+                        at: position,
+                        first: first,
+                        acceptsMark: acceptsMarkedClusters
+                    )
                 }
                 letters = nextLetters
                 spaces = nextSpaces
@@ -182,18 +177,42 @@ extension ASCIIWordWrapIndex {
             return (position, letters + spaces)
         }
 
+        /// 业务作用：软换行只能在完整基字母和附标的原字节外分段，实际 Tab 位于独立字符范围。
+        /// 参数说明:
+        /// - position: 当前希伯来基字母的完整原字节起点。
+        /// - first: 已从同一原文位置取得的首字节。
+        /// - acceptsMark: 整行索引已确认允许单附标时为真。
+        /// 返回：基字母与可选附标的完整长度。源字节不属于该范围时抛错。
+        private mutating func hebrewClusterByteCount(at position: Int, first: UInt8, acceptsMark: Bool) throws
+            -> Int
+        {
+            guard position + 1 < range.upper,
+                PlainHebrewLine.contains(first, following: byte(at: position + 1))
+            else {
+                throw Refusal.character
+            }
+            if acceptsMark, position + 3 < range.upper,
+                PlainHebrewLine.mark(byte(at: position + 2), following: byte(at: position + 3)) != nil
+            {
+                return 4
+            }
+            return 2
+        }
+
         /// 业务作用：真实 Tab 以当前视觉行右端为原点，超宽 Tab 可作为独立视觉行且保持原字节。
         /// 参数说明:
         /// - start: 已确认的当前视觉行首。
         /// - metrics: 当前实际容器的宽度及实测字形步距。
         /// - grid: 同一语言的像素制表栅格。
         /// - contentEnd: 整段最后一个非空白之后的原始端点。
+        /// - acceptsMarkedClusters: 允许保留已确认附着到单个基字母的一个附标。
         /// 返回：真实视觉断点及字符数；出现未知字形或窗口容量不足时拒绝继续。
         private mutating func nextHebrewTabbedRow(
             after start: Int,
             metrics: HebrewWrapMetrics,
             grid: HanTabColumns.Metrics,
-            contentEnd: Int
+            contentEnd: Int,
+            acceptsMarkedClusters: Bool
         ) throws -> (end: Int, cells: Int) {
             var point = HanTabColumns.Cursor()
             var lastBreak: (end: Int, cells: Int)?
@@ -207,15 +226,20 @@ extension ASCIIWordWrapIndex {
                     return (range.upper, point.character + range.upper - position)
                 }
                 let scalar = byte(at: position)
-                guard
+                let byteCount =
                     scalar == 9 || scalar == 32
-                        || position + 1 < range.upper
-                            && PlainHebrewLine.contains(scalar, following: byte(at: position + 1))
-                else {
-                    throw Refusal.character
-                }
+                    ? 1
+                    : try hebrewClusterByteCount(
+                        at: position,
+                        first: scalar,
+                        acceptsMark: acceptsMarkedClusters
+                    )
                 var next = point
                 next.advance(scalar, using: grid, hebrew: true)
+                if byteCount == 4 {
+                    // 像素制表依赖完整字形步距，附标与基字母一同跨过且只扩展原字节和 UTF-16 端点。
+                    next.addHebrewMark()
+                }
                 if next.distance(using: grid) > metrics.width {
                     if scalar == 9 {
                         if position == start {

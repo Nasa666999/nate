@@ -34,7 +34,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case tabbed(width: Int, contentEnd: Int, narrowLetters: Bool)
         case combining(width: Int?, contentEnd: Int)
         case hebrew(HebrewWrapMetrics, marked: Bool)
-        case hebrewTabs(HebrewWrapMetrics, HanTabColumns.Metrics, contentEnd: Int)
+        case hebrewTabs(HebrewWrapMetrics, HanTabColumns.Metrics, contentEnd: Int, marked: Bool)
     }
 
     private let text: PieceTree
@@ -57,7 +57,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         if case .combining(let width, _) = script {
             return width
         }
-        if case .hebrewTabs(_, let grid, _) = script {
+        if case .hebrewTabs(_, let grid, _, _) = script {
             return grid.tabWidth
         }
         return nil
@@ -68,7 +68,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 返回：希伯来语索引的原生度量，其它脚本为空。
     public var hebrewMetrics: HebrewWrapMetrics? {
         switch script {
-        case .hebrew(let metrics, _), .hebrewTabs(let metrics, _, _):
+        case .hebrew(let metrics, _), .hebrewTabs(let metrics, _, _, _):
             return metrics
         default:
             return nil
@@ -105,7 +105,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 参数说明:
     /// - text: 完整且已提交的同一原文。
     /// - range: 排除行结束符的完整原字节范围。
-    /// - source: 已确认基本希伯来字母、普通空格及真实 Tab 的全行逻辑列证据。
+    /// - source: 已确认希伯来字母、普通空格、可选单附标及真实 Tab 的全行逻辑列证据。
     /// - metrics: 当前视图确认的实际容器宽度与两类字形步距。
     /// - deadline: 全部视觉行和源文件资格的共同截止。
     /// 返回：原字节与当前制表栅格匹配的完整断点，来源或度量不一致时为空。
@@ -472,7 +472,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                 return nil
             }
             let end = try Self.finalContentEnd(in: text, range: range, deadline: deadline)
-            script = .hebrewTabs(metrics, grid, contentEnd: end)
+            script = .hebrewTabs(metrics, grid, contentEnd: end, marked: !source.hebrewMarkedPairs.isEmpty)
         }
         else if let han {
             guard han.range == range, han.matches(text) else {
@@ -621,7 +621,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         combiningPairs = combining?.combiningPairs ?? []
         usesFullWidthFont = script == .han
         mixedHanMetrics = mixedHan
-        hebrewMarkedPairs = hebrew?.source.markedPairs ?? []
+        hebrewMarkedPairs = hebrew?.source.markedPairs ?? hebrewTabs?.source.hebrewMarkedPairs ?? []
         totalHeight = height
     }
 

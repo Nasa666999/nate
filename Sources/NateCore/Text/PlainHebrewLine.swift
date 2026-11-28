@@ -217,13 +217,19 @@ public struct PlainHebrewLine: Sendable {
     /// - following: 紧邻的下一原字节。
     /// 返回：受支持的单附标标量；其它词形和控制字符为空。
     static func mark(_ first: UInt8, following: UInt8) -> UInt16? {
-        if first == 214, (176...189).contains(following) || following == 191 {
-            return 0x05B0 + UInt16(following - 176)
+        guard first == 214 || first == 215, (128...191).contains(following) else {
+            return nil
         }
-        if first == 215, [129, 130, 132, 133, 135].contains(following) {
-            return 0x05C0 + UInt16(following - 128)
-        }
-        return nil
+        let unit = UInt16(first & 31) << 6 | UInt16(following & 63)
+        return isMark(unit) ? unit : nil
+    }
+
+    /// 业务作用：让原字节筛选和原生 UTF-16 制表距离使用同一组可测量的附标。
+    /// 参数说明:
+    /// - unit: 实际希伯来单附标候选标量。
+    /// 返回：标量属于候选组合范围时为真。
+    static func isMark(_ unit: UInt16) -> Bool {
+        (0x05B0...0x05BD).contains(unit) || [0x05BF, 0x05C1, 0x05C2, 0x05C4, 0x05C5, 0x05C7].contains(unit)
     }
 
     /// 业务作用：使希伯来文普通布局与真实制表证据使用相同的基本字母范围。
