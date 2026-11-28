@@ -64,7 +64,7 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.hebrewClusterBoundary(at: unit, roundingUp: roundingUp)
             case .mixed(let line):
                 let member = roundingUp ? unit - 1 : unit
-                guard let run = line.latinRun(containing: member) else {
+                guard let run = line.leftToRightRun(containing: member) else {
                     return unit
                 }
                 return roundingUp ? run.upperBound : run.lowerBound
@@ -214,8 +214,14 @@ final class HebrewLineWindow: LongLineProjection {
         else {
             return nil
         }
-        if case .mixed = source, !metrics.provesLatin(font: actual, appearance: appearance) {
-            // 同一原生字体必须确认拉丁词串的步距，远处不能用希伯来宽度猜测不同字体的视觉边缘。
+        if case .mixed(let line) = source,
+            !metrics.provesLeftToRightText(
+                usesDigits: line.hasASCIIDigits,
+                font: actual,
+                appearance: appearance
+            )
+        {
+            // 同一原生字体必须确认拉丁字母与数字的步距，远处不能用希伯来宽度猜测视觉边缘。
             return nil
         }
         let native = LineLayout(
@@ -498,7 +504,7 @@ final class HebrewLineWindow: LongLineProjection {
         for local in probes {
             let unit = start + local
             let expected: CGFloat
-            if let run = line.latinRun(containing: unit),
+            if let run = line.leftToRightRun(containing: unit),
                 let bound = source.geometry(at: run.upperBound, advances: advances)
             {
                 expected = right - (bound.distance - first) + CGFloat(unit - run.lowerBound) * advances.space
@@ -610,18 +616,21 @@ struct HebrewAdvances {
         height = layout.height
     }
 
-    /// 业务作用：确认嵌入的从左到右词串在实际混排样式下使用与空格相同的固定步距。
+    /// 业务作用：确认嵌入的拉丁字母、数字和空格在实际混排样式下共用固定步距。
     /// 参数说明:
+    /// - usesDigits: 当前固定原文是否包含 ASCII 数字。
     /// - font: 应用主题和当前缩放后的实际编辑字体。
     /// - appearance: 当前视图的明确外观。
-    /// 返回：所有拉丁相邻词形、空格和常见连字语境的插入点与行高稳定时为真。
-    func provesLatin(font: NSFont, appearance: NSAppearance) -> Bool {
-        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ")
+    /// 返回：各类相邻字形、空格和常见连字语境的插入点与行高稳定时为真。
+    func provesLeftToRightText(usesDigits: Bool, font: NSFont, appearance: NSAppearance) -> Bool {
+        let digits = usesDigits ? "0123456789" : ""
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" + digits + " ")
         let pairs = letters.flatMap { first in
             letters.map { second in String(first) + String(second) }
         }
         let latin = "A" + pairs.joined() + " office affine fluffs efficient ff ffi ffl ct st TT AV A"
-        let text = PieceTree("א" + latin + "ת")
+        let independent = usesDigits ? digits + String(digits.reversed()) + digits : ""
+        let text = PieceTree("א" + latin + "ת" + independent + "א")
         let native = LineLayout(
             snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: text),
             range: ByteRange(0, text.byteCount),
@@ -636,10 +645,15 @@ struct HebrewAdvances {
         else {
             return false
         }
-        let first = native.caret(at: 1).minX
-        return (0..<latin.utf16.count).allSatisfy { unit in
-            abs(native.caret(at: 1 + unit).minX - first - CGFloat(unit) * space) < 0.04
+        for (start, count) in [(1, latin.utf16.count), (2 + latin.utf16.count, independent.utf16.count)] {
+            let first = native.caret(at: start).minX
+            for unit in 0..<count {
+                guard abs(native.caret(at: start + unit).minX - first - CGFloat(unit) * space) < 0.04 else {
+                    return false
+                }
+            }
         }
+        return true
     }
 
     /// 业务作用：复验实际字体的附标组合，字形簇内部与末端必须使用同一像素坐标和相同字形步距。
