@@ -9,6 +9,14 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 两种嵌套注释、三引号和 CR 候选只在相同的 AviSynth 规则下取得续接资格。
+        guard state.avisynth.rules == nil || language.id == "avs" else {
+            state.diagnostic = "词法语言已改变，不能继续 AviSynth 的原状态。"
+            return []
+        }
+        if language.id == "avs" {
+            return rowHighlight(text, base: base, rules: avisynthRules, cache: \.avisynth, state: &state)
+        }
         // 块注释与引号只有在继续处理 KiXtart 时才保留原来的续接资格。
         guard state.kixtart.rules == nil || language.id == "kix" else {
             state.diagnostic = "词法语言已改变，不能继续 KiXtart 的原状态。"

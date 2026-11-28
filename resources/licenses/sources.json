@@ -146,6 +146,15 @@
     "authors": ["Lee Wilmott"],
     "implementation": "KiXtart 有序词表、变量、宏、单双引号及注释的 Swift 适配"
   },
+  "avisynthLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexAVS.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "copyright": "Copyright 2012 by Bruno Barbieri <brunorex@gmail.com>",
+    "authors": ["Neil Hodgson"],
+    "implementation": "AviSynth 六组词表、嵌套注释、字符串与物理行折叠的 Swift 适配"
+  },
   "texLexing": {
     "project": "Lexilla",
     "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexTeX.cxx",
