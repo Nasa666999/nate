@@ -3,13 +3,86 @@ import NateCore
 
 @MainActor
 final class HebrewLineWindow: LongLineProjection {
+    enum Source {
+        case plain(PlainHebrewLine)
+        case tabbed(HanTabColumns)
+
+        var range: ByteRange {
+            switch self {
+            case .plain(let line): line.range
+            case .tabbed(let line): line.range
+            }
+        }
+        var characterCount: Int {
+            switch self {
+            case .plain(let line): line.characterCount
+            case .tabbed(let line): line.characterCount
+            }
+        }
+
+        /// 业务作用：只接纳属于当前原文和实际字体及制表设置的完整右到左索引。
+        /// 参数说明:
+        /// - text: 当前编辑视图的原文树。
+        /// - tabWidth: 当前语言的 Tab 列数。
+        /// - advances: 实际原生字体已确认的两种步距。
+        /// 返回：正文与有效几何设置均匹配时为真。
+        func matches(_ text: PieceTree, tabWidth: Int, advances: HebrewAdvances) -> Bool {
+            switch self {
+            case .plain(let line):
+                return line.matches(text)
+            case .tabbed(let line):
+                return line.matches(text, tabWidth: tabWidth) && line.containsTab
+                    && Double(advances.letter) == line.metrics.hanAdvance
+                    && Double(advances.space) == line.metrics.asciiAdvance
+            }
+        }
+
+        /// 业务作用：用实际原文坐标取得完整显示端点，窗口不拆开两字节的基本字母。
+        /// 参数说明:
+        /// - unit: 整个物理行相对的 UTF-16 位置。
+        /// 返回：绝对原始 UTF-8 边界，行外为空。
+        func byte(at unit: Int) -> Int? {
+            switch self {
+            case .plain(let line): line.byte(at: unit)
+            case .tabbed(let line): line.byte(at: unit)
+            }
+        }
+
+        /// 业务作用：取相对整行右缘的已证像素坐标与实际制表起点在一个停靠间距内的偏量。
+        /// 参数说明:
+        /// - unit: 原文的相对 UTF-16 端点。
+        /// - advances: 无 Tab 行的真实两类步距。
+        /// 返回：实际距离与制表偏量。行外为空。
+        @MainActor
+        func geometry(at unit: Int, advances: HebrewAdvances) -> (distance: CGFloat, phase: CGFloat)? {
+            switch self {
+            case .plain(let line):
+                advances.distance(in: line, through: unit).map { ($0, 0) }
+            case .tabbed(let line):
+                line.geometry(at: unit).map { (CGFloat($0.distance), CGFloat($0.phase)) }
+            }
+        }
+
+        /// 业务作用：计算局部右端之后第一个完整行停靠位置，防止首行缩进平移整个制表网格。
+        /// 参数说明:
+        /// - phase: 窗口右端在完整行里的实际制表偏量。
+        /// 返回：需要显式停靠时返回局部距离；已位于停靠点或无 Tab 时使用原生默认布局。
+        func firstTabStop(after phase: CGFloat) -> CGFloat? {
+            guard phase > 0, case .tabbed(let line) = self else {
+                return nil
+            }
+            return CGFloat(line.metrics.interval) - phase
+        }
+    }
+
     private let snapshot: DocumentSnapshot
-    private let source: PlainHebrewLine
+    private let source: Source
     private let font: NSFont
     private let appearance: NSAppearance
     private let theme: EditorThemeDefinition?
     private let language: String?
     private let fontZoomAdjustment: CGFloat
+    private let tabWidth: Int
     private let metrics: HebrewAdvances
     private var native: LineLayout
     private var units: Range<Int>
@@ -37,22 +110,24 @@ final class HebrewLineWindow: LongLineProjection {
     /// 参数说明:
     /// - snapshot: 当前编辑视图的固定源正文。
     /// - range: 请求的完整物理行范围。
-    /// - source: 同一行原始希伯来字母及空格的完整证据。
+    /// - source: 同一行原始希伯来字母、空格及实际制表的完整证据。
     /// - font: 当前编辑视图的字体。
     /// - appearance: 当前视图的真实外观。
     /// - theme: 来源完整主题，可以为空。
     /// - language: 当前来源语言标识。
     /// - fontZoomAdjustment: 该视图的实际字号变化。
+    /// - tabWidth: 当前语言真实 Tab 的逻辑列数。
     /// 返回：真实原文、字体及首个窗口均验证后可定位远处坐标，有任一差异时为空。
     init?(
         snapshot: DocumentSnapshot,
         range: ByteRange,
-        source: PlainHebrewLine,
+        source: Source,
         font: NSFont,
         appearance: NSAppearance,
         theme: EditorThemeDefinition?,
         language: String?,
-        fontZoomAdjustment: CGFloat
+        fontZoomAdjustment: CGFloat,
+        tabWidth: Int
     ) {
         let actual = EditorThemePresentation.baseFont(
             font,
@@ -60,12 +135,15 @@ final class HebrewLineWindow: LongLineProjection {
             language: language,
             adjustment: fontZoomAdjustment
         )
-        guard source.range == range, source.matches(snapshot.text),
+        let sampleCount = min(128, source.characterCount)
+        guard source.range == range,
             range.count > EditorNativeLayoutPolicy.maximumParagraphBytes,
             snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes,
             let metrics = HebrewAdvances(font: actual, appearance: appearance),
-            let total = metrics.distance(in: source, through: source.characterCount),
-            let sample = source.byte(at: min(128, source.characterCount))
+            source.matches(snapshot.text, tabWidth: tabWidth, advances: metrics),
+            let total = source.geometry(at: source.characterCount, advances: metrics),
+            let sample = source.byte(at: sampleCount),
+            let sampleEnd = source.geometry(at: sampleCount, advances: metrics)
         else {
             return nil
         }
@@ -78,13 +156,13 @@ final class HebrewLineWindow: LongLineProjection {
             tokens: [],
             rtl: true,
             appearance: appearance,
+            tabWidth: tabWidth,
             theme: theme,
             language: language
         )
-        let end = min(128, source.characterCount)
-        guard let emptyDistance = metrics.distance(in: source, through: end),
-            native.isSingleVisualLine, native.characterCount == end,
-            abs(native.caret(at: 0).minX - native.caret(at: end).minX - emptyDistance) < 0.04
+        guard native.isSingleVisualLine, native.characterCount == sampleCount,
+            abs(native.caret(at: 0).minX - native.caret(at: sampleCount).minX - sampleEnd.distance) < 0.04,
+            Self.tabsMatch(native, source: source, advances: metrics, start: 0, distance: 0)
         else {
             return nil
         }
@@ -95,11 +173,12 @@ final class HebrewLineWindow: LongLineProjection {
         self.theme = theme
         self.language = language
         self.fontZoomAdjustment = fontZoomAdjustment
+        self.tabWidth = tabWidth
         self.metrics = metrics
-        width = total
+        width = total.distance
         self.native = native
-        units = 0..<end
-        offsetX = total - native.caret(at: 0).minX
+        units = 0..<sampleCount
+        offsetX = total.distance - native.caret(at: 0).minX
     }
 
     /// 业务作用：以完整行右边缘为原点确定视口中的连续原文，从右向左保持真实阅读顺序。
@@ -202,11 +281,14 @@ final class HebrewLineWindow: LongLineProjection {
     /// 返回：同一原文索引内、按右到左计算的 UTF-16 位置。
     private func position(at x: CGFloat) -> Int {
         let distance = min(width, max(0, width - x))
+        if case .tabbed(let line) = source {
+            return line.character(atOrBefore: Double(distance)) ?? 0
+        }
         var first = 0
         var last = characterCount
         while first < last {
             let middle = first + (last - first + 1) / 2
-            if let prefix = metrics.distance(in: source, through: middle), prefix <= distance {
+            if let prefix = source.geometry(at: middle, advances: metrics), prefix.distance <= distance {
                 first = middle
             }
             else {
@@ -235,8 +317,8 @@ final class HebrewLineWindow: LongLineProjection {
         let start = min(characterCount - count, max(0, requested.lowerBound - (count - needed) / 2))
         let end = start + count
         guard let lower = source.byte(at: start), let upper = source.byte(at: end),
-            let first = metrics.distance(in: source, through: start),
-            let last = metrics.distance(in: source, through: end)
+            let first = source.geometry(at: start, advances: metrics),
+            let last = source.geometry(at: end, advances: metrics)
         else {
             unavailableReason = "超长希伯来文行缺少有效的原字节边界。"
             return
@@ -246,31 +328,66 @@ final class HebrewLineWindow: LongLineProjection {
             range: ByteRange(lower, upper),
             font: font,
             fontZoomAdjustment: fontZoomAdjustment,
-            width: last - first + 32,
+            width: last.distance - first.distance + 32,
             tokens: [],
             rtl: true,
             appearance: appearance,
+            tabWidth: tabWidth,
+            rtlFirstTabStop: source.firstTabStop(after: first.phase),
             theme: theme,
             language: language
         )
         let right = next.caret(at: 0).minX
         // 实际片段必须仍是单行且含完整终点，失败不能用原来的局部片段解释新位置。
         guard next.isSingleVisualLine, next.characterCount == end - start,
-            abs(right - next.caret(at: end - start).minX - (last - first)) < 0.04,
-            abs(next.height - native.height) < 0.04
+            abs(right - next.caret(at: end - start).minX - (last.distance - first.distance)) < 0.04,
+            abs(next.height - native.height) < 0.04,
+            Self.tabsMatch(next, source: source, advances: metrics, start: start, distance: first.distance)
         else {
             unavailableReason = "超长希伯来文行无法确认当前窗口的原生坐标。"
             return
         }
         units = start..<end
-        offsetX = width - first - right
+        offsetX = width - first.distance - right
         native = next
         unavailableReason = nil
+    }
+
+    /// 业务作用：有 Tab 的局部原生段落必须重现第一个真实制表字符的两侧距离，防止整体宽度偶然一致。
+    /// 参数说明:
+    /// - layout: 当前已经完成 TextKit 排版的有界片段。
+    /// - source: 完整逻辑行的原生几何证据。
+    /// - advances: 当前真实字体的字形距离。
+    /// - start: 片段在完整逻辑行内的 UTF-16 起点。
+    /// - distance: 完整行右端到片段右端的距离。
+    /// 返回：首个实际制表的两个端点均一致或片段无 Tab 时为真。
+    private static func tabsMatch(
+        _ layout: LineLayout,
+        source: Source,
+        advances: HebrewAdvances,
+        start: Int,
+        distance: CGFloat
+    ) -> Bool {
+        guard case .tabbed = source else {
+            return true
+        }
+        let units = layout.content.rendered.string.utf16
+        guard let tab = units.firstIndex(of: 9) else {
+            return true
+        }
+        let offset = units.distance(from: units.startIndex, to: tab)
+        let right = layout.caret(at: 0).minX
+        return (offset...offset + 1).allSatisfy { unit in
+            guard let expected = source.geometry(at: start + unit, advances: advances) else {
+                return false
+            }
+            return abs(right - layout.caret(at: unit).minX - (expected.distance - distance)) < 0.04
+        }
     }
 }
 
 @MainActor
-private struct HebrewAdvances {
+struct HebrewAdvances {
     let letter: CGFloat
     let space: CGFloat
 

@@ -20,6 +20,7 @@ final class EditorWideTabLayout {
         var narrow: PlainNarrowUnicodeLine? = nil
         var combining: PlainCombiningLine? = nil
         var hebrew: PlainHebrewLine? = nil
+        var hebrewTabs: HanTabColumns? = nil
         var singleVisualLine = false
 
         /// 业务作用：编辑与当前实际显示共用已经确认的长行原始字节证据。
@@ -37,6 +38,9 @@ final class EditorWideTabLayout {
             }
             if let hebrew {
                 return .hebrew(hebrew)
+            }
+            if let hebrewTabs {
+                return .tabbed(hebrewTabs)
             }
             return han.map(HanLogicalColumns.plain)
         }
@@ -432,6 +436,34 @@ extension EditorView {
                     onCancel: { worker.cancel() }
                 )
                 try Task.checkCancellation()
+                if rightToLeft, measured.hebrew == nil, let self, self.wideTabKey(key.range) == key {
+                    let actual = EditorThemePresentation.baseFont(
+                        self.font,
+                        theme: self.editorTheme?.definition,
+                        language: self.language?.id,
+                        adjustment: self.fontZoomAdjustment
+                    )
+                    // 逻辑列与视觉像素共用同一原文索引。后台只接收该视图已确认的步距，不读取 AppKit 对象。
+                    if let advances = HebrewAdvances(font: actual, appearance: self.effectiveAppearance) {
+                        let letter = Double(advances.letter)
+                        let space = Double(advances.space)
+                        let tabbed = Task.detached(priority: .userInitiated) {
+                            try HanTabColumns.hebrew(
+                                text: snapshot.text,
+                                range: key.range,
+                                letterAdvance: letter,
+                                spaceAdvance: space,
+                                tabWidth: width,
+                                deadline: deadline
+                            )
+                        }
+                        measured.hebrewTabs = try await withTaskCancellationHandler(
+                            operation: { try await tabbed.value },
+                            onCancel: { tabbed.cancel() }
+                        )
+                        try Task.checkCancellation()
+                    }
+                }
                 if !rightToLeft, wrappingColumns == nil, measured.columns == nil, measured.han == nil,
                     measured.narrow == nil, measured.combining == nil,
                     let self, self.wideTabKey(key.range) == key,
@@ -481,7 +513,7 @@ extension EditorView {
             // 后台完成只恢复原本等待的光标定位，用户后来滚动、换焦或修改选区都优先。
             if entry.columns != nil || entry.han != nil || entry.hanTabs != nil || entry.wordWrap != nil
                 || entry.narrow != nil || entry.combining != nil || entry.hebrew != nil
-                || entry.singleVisualLine,
+                || entry.hebrewTabs != nil || entry.singleVisualLine,
                 self.selectionGeneration == request.selection, self.focusGeneration == request.focus,
                 self.visibleRect.origin == request.viewport,
                 self.layoutLine(snapshot.text.lineNumber(at: key.range.lower)).unavailableReason == nil

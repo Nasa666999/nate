@@ -55,6 +55,7 @@ final class LineLayout {
     /// - nativeHanFont: 仅安全汉字窗口采用的已确认级联字体。
     /// - tabWidth: 当前语言的合法 Tab 停靠间距。
     /// - nativeTabPhase: 原文片段起点相对最近真实制表位的已验证偏量。
+    /// - rtlFirstTabStop: 右到左片段从局部右端到完整行下一个真实停靠位的距离。
     /// - showSequences: 是否显示 ANSI 控制范围的原始占位与参数文字。
     /// - theme: 当前来源视图的完整固定主题。
     /// - language: 来源语言身份，用于隔离逐语言样式。
@@ -77,6 +78,7 @@ final class LineLayout {
         nativeHanFont: NativeHanLineFont? = nil,
         tabWidth: Int = 4,
         nativeTabPhase: CGFloat = 0,
+        rtlFirstTabStop: CGFloat? = nil,
         showSequences: Bool = false,
         theme: EditorThemeDefinition? = nil,
         language: String? = nil,
@@ -111,16 +113,20 @@ final class LineLayout {
         let origin = snapshot.text.utf16Offset(byte: range.lower) ?? 0
         originUTF16 = origin
         let mustWrap = softWrapping && wideTabs?.singleVisualLine != true
-        if !nativeASCII, rtl, !mustWrap, tokens.isEmpty, viewport != nil, let hebrew = wideTabs?.hebrew {
+        let hebrewSource =
+            wideTabs?.hebrewTabs.map(HebrewLineWindow.Source.tabbed)
+            ?? wideTabs?.hebrew.map(HebrewLineWindow.Source.plain)
+        if !nativeASCII, rtl, !mustWrap, tokens.isEmpty, viewport != nil, let hebrewSource {
             wideLine = HebrewLineWindow(
                 snapshot: snapshot,
                 range: range,
-                source: hebrew,
+                source: hebrewSource,
                 font: font,
                 appearance: appearance,
                 theme: theme,
                 language: language,
-                fontZoomAdjustment: fontZoomAdjustment
+                fontZoomAdjustment: fontZoomAdjustment,
+                tabWidth: tabWidth
             )
         }
         else if !nativeASCII, !rtl, tokens.isEmpty, viewport != nil, mustWrap {
@@ -187,6 +193,12 @@ final class LineLayout {
             max(1, NSAttributedString(string: " ", attributes: [.font: baseFont]).size().width)
             * CGFloat(tabWidth)
         paragraph.tabStops = []
+        if rtl, let rtlFirstTabStop, rtlFirstTabStop.isFinite,
+            rtlFirstTabStop > 0, rtlFirstTabStop <= paragraph.defaultTabInterval
+        {
+            // 右到左首行缩进会移动整个栅格。显式右对齐停靠保留原段落相位，后续间距仍用当前语言值。
+            paragraph.tabStops = [NSTextTab(textAlignment: .right, location: rtlFirstTabStop, options: [:])]
+        }
         if nativeASCII, nativeTabPhase.isFinite, nativeTabPhase >= 0,
             nativeTabPhase < paragraph.defaultTabInterval
         {

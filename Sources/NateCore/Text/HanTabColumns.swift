@@ -6,10 +6,10 @@ public struct HanTabColumns: Sendable {
         public let hanAdvance: Double
         public let tabWidth: Int
 
-        /// 业务作用：测量汉字与真实 Tab 的同一原生字体和停靠间隔，不从原字节数估计像素。
+        /// 业务作用：测量两种字形宽度与真实 Tab 的同一原生字体和停靠间隔，不从原字节数估计像素。
         /// 参数说明:
         /// - asciiAdvance: 当前字体实测的一个普通 ASCII 的横向距离。
-        /// - hanAdvance: 当前级联字体实测的一个全角字符的横向距离。
+        /// - hanAdvance: 当前级联字体实测的一个全角字形或希伯来字母横向距离。
         /// - tabWidth: 当前语言实际配置的 Tab 列数。
         /// 返回：两种距离、制表间隔均有限并适合最大正文时建立度量。
         public init?(asciiAdvance: Double, hanAdvance: Double, tabWidth: Int) {
@@ -94,15 +94,21 @@ public struct HanTabColumns: Sendable {
         /// 参数说明:
         /// - scalar: 已验证范围内的实际单字节 ASCII、Tab、双字节窄字母或三字节全角字符首字节。
         /// - metrics: 当前明确配置及实测字体宽度。
+        /// - hebrew: 双字节标量属于独立的希伯来字母并使用实测第二种步距时为真。
         /// 返回：推进一个完整字符和两个各自正确的制表坐标。
-        mutating func advance(_ scalar: UInt8, using metrics: Metrics) {
+        mutating func advance(_ scalar: UInt8, using metrics: Metrics, hebrew: Bool = false) {
             if scalar != 9, scalar < 128 {
                 addASCII(1)
                 return
             }
             if (194...223).contains(scalar) {
-                addASCII(1)
-                byte += 1
+                if hebrew {
+                    addHan(byteCount: 2)
+                }
+                else {
+                    addASCII(1)
+                    byte += 1
+                }
                 return
             }
             if scalar == 9 {
@@ -130,13 +136,14 @@ public struct HanTabColumns: Sendable {
             logical += count
         }
 
-        /// 业务作用：独立全角字形在一个逻辑列内占用完整的实测全角距离及三个原字节。
-        /// 参数说明: 无。
+        /// 业务作用：使用第二种实测宽度的独立字形只占一个逻辑列，分别保留实际编码长度。
+        /// 参数说明:
+        /// - byteCount: 当前字形的完整原始 UTF-8 字节数。
         /// 返回：随后续真实 Tab 共同参与计算的横坐标前缀。
-        mutating func addHan() {
+        mutating func addHan(byteCount: Int = 3) {
             character += 1
             han += 1
-            byte += 3
+            byte += byteCount
             logical += 1
         }
     }
@@ -152,6 +159,7 @@ public struct HanTabColumns: Sendable {
     private let sourceIdentity: UUID
     private let text: PieceTree
     private let checkpoints: [Cursor]
+    private let hebrewLetters: Bool
     private static let interval = 2048
 
     private enum UnsupportedText: Error {
@@ -197,6 +205,68 @@ public struct HanTabColumns: Sendable {
         permitsTablessMixedText: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
+        try self.init(
+            text: source,
+            range: range,
+            metrics: metrics,
+            permitsFullWidthCharacters: permitsFullWidthCharacters,
+            permitsTablessMixedText: permitsTablessMixedText,
+            hebrewLetters: false,
+            deadline: deadline
+        )
+    }
+
+    /// 业务作用：为明确采用右到左方向、基本希伯来字母及真实 Tab 的整行固定逻辑列和视觉制表距离。
+    /// 参数说明:
+    /// - source: 当前完整不可变正文。
+    /// - range: 排除物理结束符后的完整行原字节范围。
+    /// - letterAdvance: 实测基本希伯来字母的横向步距。
+    /// - spaceAdvance: 实测普通空格宽度，真实 Tab 使用同一制表间距。
+    /// - tabWidth: 当前语言的逻辑制表宽度。
+    /// - deadline: 此行的原字节及字体资格准备共同截止。
+    /// 返回：同一正文包含基本希伯来字母及真实 Tab 时返回有界索引，未知字符或度量时为空。
+    public static func hebrew(
+        text source: PieceTree,
+        range: ByteRange,
+        letterAdvance: Double,
+        spaceAdvance: Double,
+        tabWidth: Int,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard let metrics = Metrics(asciiAdvance: spaceAdvance, hanAdvance: letterAdvance, tabWidth: tabWidth)
+        else {
+            return nil
+        }
+        return try Self(
+            text: source,
+            range: range,
+            metrics: metrics,
+            permitsFullWidthCharacters: false,
+            permitsTablessMixedText: false,
+            hebrewLetters: true,
+            deadline: deadline
+        )
+    }
+
+    /// 业务作用：为已经确认字体的文字建立共享稀疏索引，独立验证实际栅格和允许的原始标量。
+    /// 参数说明:
+    /// - source: 当前固定正文树。
+    /// - range: 不含物理换行符的完整行范围。
+    /// - metrics: 同一字体与制表设置下的两种步距和实际列宽。
+    /// - permitsFullWidthCharacters: 是否允许采用第二种步距的全角候选。
+    /// - permitsTablessMixedText: 是否允许软换行下已证明的全角和窄字母无 Tab 混排。
+    /// - hebrewLetters: 是否采用独立的希伯来文及空格资格规则。
+    /// - deadline: 本次资格检查共用的截止。
+    /// 返回：整行已确认时提供索引。缺少字符、宽度或来源证据时为空。
+    private init?(
+        text source: PieceTree,
+        range: ByteRange,
+        metrics: Metrics,
+        permitsFullWidthCharacters: Bool,
+        permitsTablessMixedText: Bool,
+        hebrewLetters: Bool,
+        deadline: ContinuousClock.Instant
+    ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.count <= ASCIITabColumns.maximumBytes,
             source.isBoundary(range.lower), source.isBoundary(range.upper)
         else {
@@ -208,14 +278,14 @@ public struct HanTabColumns: Sendable {
         }
         var cursor = Cursor()
         var checkpoints = [cursor]
-        var foundHan = false
+        var foundSecondWidth = false
         var foundTab = false
         var narrow: Set<UInt16> = []
         checkpoints.reserveCapacity(1 + slice.utf16Count / Self.interval)
         do {
             try slice.forEachChunk(maximumBytes: 65_536) { chunk in
                 try Self.requireTime(until: deadline)
-                if chunk.tree.isPrintableASCII(in: ByteRange(0, chunk.byteCount)) {
+                if !hebrewLetters, chunk.tree.isPrintableASCII(in: ByteRange(0, chunk.byteCount)) {
                     var remaining = chunk.byteCount
                     while remaining > 0 {
                         let count = min(remaining, Self.interval - cursor.character % Self.interval)
@@ -232,9 +302,18 @@ public struct HanTabColumns: Sendable {
                 while index < bytes.count {
                     let byte = bytes[index]
                     let size: Int
-                    if byte == 9 || (32...126).contains(byte) {
+                    if byte == 9 || byte == 32 || !hebrewLetters && (33...126).contains(byte) {
                         size = 1
                         foundTab = foundTab || byte == 9
+                    }
+                    else if hebrewLetters {
+                        guard index + 1 < bytes.count,
+                            PlainHebrewLine.contains(byte, following: bytes[index + 1])
+                        else {
+                            throw UnsupportedText.scalar
+                        }
+                        size = 2
+                        foundSecondWidth = true
                     }
                     else if (194...223).contains(byte), index + 1 < bytes.count {
                         let scalar = UInt16(byte & 31) << 6 | UInt16(bytes[index + 1] & 63)
@@ -258,9 +337,9 @@ public struct HanTabColumns: Sendable {
                             throw UnsupportedText.scalar
                         }
                         size = 3
-                        foundHan = true
+                        foundSecondWidth = true
                     }
-                    cursor.advance(byte, using: metrics)
+                    cursor.advance(byte, using: metrics, hebrew: hebrewLetters)
                     if cursor.character.isMultiple(of: Self.interval) {
                         checkpoints.append(cursor)
                     }
@@ -273,8 +352,8 @@ public struct HanTabColumns: Sendable {
         }
         try Self.requireTime(until: deadline)
         // 无 Tab 时仅接纳需要两种字体步距的预组字母混排；其它文本保留原有索引入口。
-        guard foundHan || !narrow.isEmpty,
-            foundTab || (permitsTablessMixedText && foundHan && !narrow.isEmpty)
+        guard foundSecondWidth || !narrow.isEmpty,
+            foundTab || (permitsTablessMixedText && foundSecondWidth && !narrow.isEmpty)
         else {
             return nil
         }
@@ -283,12 +362,13 @@ public struct HanTabColumns: Sendable {
         characterCount = cursor.character
         logicalColumnCount = cursor.logical
         width = cursor.distance(using: metrics)
-        hasFullWidthCharacters = foundHan
+        hasFullWidthCharacters = foundSecondWidth && !hebrewLetters
         containsTab = foundTab
         narrowScalars = narrow.sorted()
         sourceIdentity = source.root.identity
         text = slice
         self.checkpoints = checkpoints
+        self.hebrewLetters = hebrewLetters
     }
 
     /// 业务作用：布局或编辑权限只沿本索引的真实正文根和实际制表设置延续。
@@ -364,7 +444,7 @@ public struct HanTabColumns: Sendable {
         let start = cursor.byte
         let bytes = text.bytes(in: ByteRange(start, end))
         while cursor.byte < end {
-            cursor.advance(bytes[cursor.byte - start], using: metrics)
+            cursor.advance(bytes[cursor.byte - start], using: metrics, hebrew: hebrewLetters)
         }
         return cursor
     }
@@ -391,7 +471,7 @@ public struct HanTabColumns: Sendable {
         let bytes = text.bytes(in: ByteRange(start, end))
         while cursor.byte < end {
             var next = cursor
-            next.advance(bytes[cursor.byte - start], using: metrics)
+            next.advance(bytes[cursor.byte - start], using: metrics, hebrew: hebrewLetters)
             guard value(next) <= target else {
                 break
             }
@@ -407,7 +487,7 @@ public struct HanTabColumns: Sendable {
     private static func requireTime(until deadline: ContinuousClock.Instant) throws {
         try Task.checkCancellation()
         guard ContinuousClock.now < deadline else {
-            throw NateError.message("汉字长行的制表列测量超过五秒预算。")
+            throw NateError.message("超长行的制表列测量超过五秒预算。")
         }
     }
 }

@@ -38,7 +38,7 @@ public struct PlainHebrewLine: Sendable {
                         offset += 1
                         continue
                     }
-                    guard raw[offset] == 215, offset + 1 < raw.count, (144...170).contains(raw[offset + 1])
+                    guard offset + 1 < raw.count, Self.contains(raw[offset], following: raw[offset + 1])
                     else {
                         throw Qualification.scalar
                     }
@@ -94,6 +94,15 @@ public struct PlainHebrewLine: Sendable {
         // 已完整确认每个希伯来字母比其 UTF-16 位置多一个字节，空格在两个坐标系统各占一位。
         let letters = bytes - character
         return (letters, character - letters)
+    }
+
+    /// 业务作用：使希伯来文普通布局与真实制表证据使用相同的基本字母范围。
+    /// 参数说明:
+    /// - first: 当前标量的首原字节。
+    /// - following: 紧随首字节的实际内容。
+    /// 返回：这两个字节完整表示 U+05D0 至 U+05EA 内的基本字母时为真。
+    static func contains(_ first: UInt8, following: UInt8) -> Bool {
+        first == 215 && (144...170).contains(following)
     }
 
     /// 业务作用：跨分块核对后台准备资格，取消及截止后不提交任何正文坐标。
