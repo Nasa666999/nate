@@ -475,6 +475,7 @@ extension EditorView {
                                     letterAdvance: letter,
                                     spaceAdvance: space,
                                     tabWidth: width,
+                                    permitsSingleMarks: metrics == nil,
                                     deadline: deadline
                                 ) : nil
                             let wordWrap: ASCIIWordWrapIndex?

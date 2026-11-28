@@ -24,10 +24,12 @@ final class HebrewLineWindow: LongLineProjection {
         /// 参数说明: 无。
         /// 返回：需要额外原生字体验证的组合，未使用附标时为空。
         var markedPairs: [UInt32] {
-            if case .plain(let line) = self {
+            switch self {
+            case .plain(let line):
                 return line.markedPairs
+            case .tabbed(let line):
+                return line.hebrewMarkedPairs
             }
-            return []
         }
 
         /// 业务作用：局部 TextKit 窗口只能从完整字形簇边界开始和结束。
@@ -40,7 +42,7 @@ final class HebrewLineWindow: LongLineProjection {
             case .plain(let line):
                 return line.clusterBoundary(at: unit, roundingUp: roundingUp)
             case .tabbed(let line):
-                return (0...line.characterCount).contains(unit) ? unit : nil
+                return line.hebrewClusterBoundary(at: unit, roundingUp: roundingUp)
             }
         }
 

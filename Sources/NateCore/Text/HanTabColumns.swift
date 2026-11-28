@@ -170,6 +170,32 @@ public struct HanTabColumns: Sendable {
             byte += byteCount
             logical += 1
         }
+
+        /// 业务作用：在制表和像素坐标中保持附标与原基字母共享同一个完整字形簇。
+        /// 参数说明: 无。
+        /// 返回：推进原字节和 UTF-16 端点，逻辑列与像素距离沿用基字母。
+        mutating func addHebrewMark() {
+            character += 1
+            byte += 2
+        }
+
+        /// 业务作用：从已验证的原始索引块恢复字形列，保留组合内部零增量的真实坐标。
+        /// 参数说明:
+        /// - bytes: 已验证的当前稀疏索引块。
+        /// - index: 块内的完整标量起点。
+        /// - metrics: 当前语言和字体的真实制表度量。
+        /// - hebrew: 当前索引是否只处理已验证的希伯来文。
+        /// 返回：推进一个真实字符；附标只推进原文端点。
+        mutating func advance(in bytes: [UInt8], at index: Int, using metrics: Metrics, hebrew: Bool) {
+            if hebrew, index + 1 < bytes.count,
+                PlainHebrewLine.mark(bytes[index], following: bytes[index + 1]) != nil
+            {
+                addHebrewMark()
+            }
+            else {
+                advance(bytes[index], using: metrics, hebrew: hebrew)
+            }
+        }
     }
 
     public let range: ByteRange
@@ -180,6 +206,7 @@ public struct HanTabColumns: Sendable {
     public let hasFullWidthCharacters: Bool
     public let containsTab: Bool
     public let narrowScalars: [UInt16]
+    public let hebrewMarkedPairs: [UInt32]
     private let sourceIdentity: UUID
     private let text: PieceTree
     private let checkpoints: [Cursor]
@@ -247,14 +274,16 @@ public struct HanTabColumns: Sendable {
     /// - letterAdvance: 实测基本希伯来字母的横向步距。
     /// - spaceAdvance: 实测普通空格宽度，真实 Tab 使用同一制表间距。
     /// - tabWidth: 当前语言的逻辑制表宽度。
+    /// - permitsSingleMarks: 当前窗口支持同一基字母后最多一个实测附标时为真。
     /// - deadline: 此行的原字节及字体资格准备共同截止。
-    /// 返回：同一正文包含基本希伯来字母及真实 Tab 时返回有界索引，未知字符或度量时为空。
+    /// 返回：同一正文的基本字母、真实 Tab 和允许的单附标均通过时返回有界索引。
     public static func hebrew(
         text source: PieceTree,
         range: ByteRange,
         letterAdvance: Double,
         spaceAdvance: Double,
         tabWidth: Int,
+        permitsSingleMarks: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
         guard let metrics = Metrics(asciiAdvance: spaceAdvance, hanAdvance: letterAdvance, tabWidth: tabWidth)
@@ -268,6 +297,7 @@ public struct HanTabColumns: Sendable {
             permitsFullWidthCharacters: false,
             permitsTablessMixedText: false,
             hebrewLetters: true,
+            permitsSingleMarks: permitsSingleMarks,
             deadline: deadline
         )
     }
@@ -280,6 +310,7 @@ public struct HanTabColumns: Sendable {
     /// - permitsFullWidthCharacters: 是否允许采用第二种步距的全角候选。
     /// - permitsTablessMixedText: 是否允许软换行下已证明的全角和窄字母无 Tab 混排。
     /// - hebrewLetters: 是否采用独立的希伯来文及空格资格规则。
+    /// - permitsSingleMarks: 希伯来文范围是否允许单附标组合。
     /// - deadline: 本次资格检查共用的截止。
     /// 返回：整行已确认时提供索引。缺少字符、宽度或来源证据时为空。
     private init?(
@@ -289,6 +320,7 @@ public struct HanTabColumns: Sendable {
         permitsFullWidthCharacters: Bool,
         permitsTablessMixedText: Bool,
         hebrewLetters: Bool,
+        permitsSingleMarks: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.count <= ASCIITabColumns.maximumBytes,
@@ -305,6 +337,8 @@ public struct HanTabColumns: Sendable {
         var foundSecondWidth = false
         var foundTab = false
         var narrow: Set<UInt16> = []
+        var markedPairs: Set<UInt32> = []
+        var precedingLetter: UInt16?
         checkpoints.reserveCapacity(1 + slice.utf16Count / Self.interval)
         do {
             try slice.forEachChunk(maximumBytes: 65_536) { chunk in
@@ -329,15 +363,28 @@ public struct HanTabColumns: Sendable {
                     if byte == 9 || byte == 32 || !hebrewLetters && (33...126).contains(byte) {
                         size = 1
                         foundTab = foundTab || byte == 9
+                        precedingLetter = nil
                     }
                     else if hebrewLetters {
-                        guard index + 1 < bytes.count,
-                            PlainHebrewLine.contains(byte, following: bytes[index + 1])
+                        guard index + 1 < bytes.count else {
+                            throw UnsupportedText.scalar
+                        }
+                        let second = bytes[index + 1]
+                        if PlainHebrewLine.contains(byte, following: second) {
+                            precedingLetter = UInt16(byte & 31) << 6 | UInt16(second & 63)
+                            foundSecondWidth = true
+                        }
+                        else if permitsSingleMarks, let base = precedingLetter,
+                            let mark = PlainHebrewLine.mark(byte, following: second)
+                        {
+                            markedPairs.insert(UInt32(base) << 16 | UInt32(mark))
+                            // 证据只授予完整基字母附着一次，孤立附标或连续附标留给完整段落排版。
+                            precedingLetter = nil
+                        }
                         else {
                             throw UnsupportedText.scalar
                         }
                         size = 2
-                        foundSecondWidth = true
                     }
                     else if (194...223).contains(byte), index + 1 < bytes.count {
                         let scalar = UInt16(byte & 31) << 6 | UInt16(bytes[index + 1] & 63)
@@ -363,7 +410,7 @@ public struct HanTabColumns: Sendable {
                         size = 3
                         foundSecondWidth = true
                     }
-                    cursor.advance(byte, using: metrics, hebrew: hebrewLetters)
+                    cursor.advance(in: bytes, at: index, using: metrics, hebrew: hebrewLetters)
                     if cursor.character.isMultiple(of: Self.interval) {
                         checkpoints.append(cursor)
                     }
@@ -389,6 +436,7 @@ public struct HanTabColumns: Sendable {
         hasFullWidthCharacters = foundSecondWidth && !hebrewLetters
         containsTab = foundTab
         narrowScalars = narrow.sorted()
+        hebrewMarkedPairs = markedPairs.sorted()
         sourceIdentity = source.root.identity
         text = slice
         self.checkpoints = checkpoints
@@ -421,6 +469,24 @@ public struct HanTabColumns: Sendable {
             return nil
         }
         return (cursor.distance(using: metrics), cursor.phase(using: metrics))
+    }
+
+    /// 业务作用：有界原生窗口需要把装饰和基字母一起取出，避免截取端点改变实际制表间距。
+    /// 参数说明:
+    /// - character: 完整逻辑行内的相对 UTF-16 端点。
+    /// - roundingUp: 向字形簇末尾扩张为真，向字形簇首部扩张为假。
+    /// 返回：完整原文字形簇端点，行外为空。
+    public func hebrewClusterBoundary(at character: Int, roundingUp: Bool) -> Int? {
+        guard (0...characterCount).contains(character) else {
+            return nil
+        }
+        guard !hebrewMarkedPairs.isEmpty, let byte = text.byteOffset(utf16: character),
+            let first = text.byte(at: byte), let second = text.byte(at: byte + 1),
+            PlainHebrewLine.mark(first, following: second) != nil
+        else {
+            return character
+        }
+        return roundingUp ? character + 1 : character - 1
     }
 
     /// 业务作用：用原始字节制表坐标截取远处窗口，Tab 内仍指向其前的真实端点。
@@ -468,7 +534,7 @@ public struct HanTabColumns: Sendable {
         let start = cursor.byte
         let bytes = text.bytes(in: ByteRange(start, end))
         while cursor.byte < end {
-            cursor.advance(bytes[cursor.byte - start], using: metrics, hebrew: hebrewLetters)
+            cursor.advance(in: bytes, at: cursor.byte - start, using: metrics, hebrew: hebrewLetters)
         }
         return cursor
     }
@@ -495,7 +561,7 @@ public struct HanTabColumns: Sendable {
         let bytes = text.bytes(in: ByteRange(start, end))
         while cursor.byte < end {
             var next = cursor
-            next.advance(bytes[cursor.byte - start], using: metrics, hebrew: hebrewLetters)
+            next.advance(in: bytes, at: cursor.byte - start, using: metrics, hebrew: hebrewLetters)
             guard value(next) <= target else {
                 break
             }
