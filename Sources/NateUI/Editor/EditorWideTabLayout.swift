@@ -201,7 +201,7 @@ extension EditorView {
                         mixed = try MixedHebrewLine(
                             text: snapshot.text,
                             range: key.range,
-                            permitsMarks: rightToLeftWrapWidth == nil,
+                            permitsMarks: true,
                             deadline: deadline
                         )
                     }

@@ -517,8 +517,10 @@ final class LineLayout {
             return
         }
         unavailableReason = wideLine.unavailableReason
-        if content.projection != wideLine.renderedRange {
-            content = wideLine.content
+        let projected = wideLine.content
+        // 混排可以为可用坐标读取额外原文，文本服务需要与实际原生管理器同步同一段落。
+        if content !== projected {
+            content = projected
             manager = wideLine.manager
         }
     }

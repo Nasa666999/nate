@@ -70,8 +70,13 @@ extension ASCIIWordWrapIndex {
             if case .hebrew(let metrics, let marks) = script {
                 return try nextHebrewRow(after: start, metrics: metrics, markLimit: marks)
             }
-            if case .mixedHebrew(let metrics) = script {
-                return try nextHebrewRow(after: start, metrics: metrics, markLimit: 0, includesASCII: true)
+            if case .mixedHebrew(let metrics, let marks) = script {
+                return try nextHebrewRow(
+                    after: start,
+                    metrics: metrics,
+                    markLimit: marks,
+                    includesASCII: true
+                )
             }
             if case .hebrewTabs(let metrics, let grid, let contentEnd, let marks) = script {
                 return try nextHebrewTabbedRow(

@@ -65,13 +65,14 @@ extension LineLayout {
                 distance = CGFloat(width)
             }
             else if marked {
+                // 附标随基字母占用一个字形步距，混排中的 ASCII 文字按已确认的空格步距计算。
                 var letters = 0
-                var spaces = 0
+                var narrow = 0
                 for unit in content.snapshot.text.text(in: bytes).utf16 {
                     letters += (0x05D0...0x05EA).contains(unit) ? 1 : 0
-                    spaces += unit == 32 ? 1 : 0
+                    narrow += unit == 32 || mixed && unit < 128 ? 1 : 0
                 }
-                distance = CGFloat(metrics.distance(letters: letters, spaces: spaces))
+                distance = CGFloat(metrics.distance(letters: letters, spaces: narrow))
             }
             else {
                 let characters = end - start

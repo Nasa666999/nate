@@ -35,7 +35,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case tabbed(width: Int, contentEnd: Int, narrowLetters: Bool)
         case combining(width: Int?, contentEnd: Int)
         case hebrew(HebrewWrapMetrics, markLimit: Int)
-        case mixedHebrew(HebrewWrapMetrics)
+        case mixedHebrew(HebrewWrapMetrics, markLimit: Int)
         case hebrewTabs(HebrewWrapMetrics, HanTabColumns.Metrics, contentEnd: Int, markLimit: Int)
     }
 
@@ -71,7 +71,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 返回：希伯来语索引的原生度量，其它脚本为空。
     public var hebrewMetrics: HebrewWrapMetrics? {
         switch script {
-        case .hebrew(let metrics, _), .mixedHebrew(let metrics), .hebrewTabs(let metrics, _, _, _):
+        case .hebrew(let metrics, _), .mixedHebrew(let metrics, _), .hebrewTabs(let metrics, _, _, _):
             return metrics
         default:
             return nil
@@ -95,52 +95,40 @@ public struct ASCIIWordWrapIndex: Sendable {
         mixedHebrewSource?.hasASCIIDigits == true
     }
 
-    /// 业务作用：将数字软换行窗口扩到完整相交方向字串所在的原始视觉行，以保留数字前的强方向。
+    /// 业务作用：补齐所请求视觉行边界相交的方向字串，保留数字的原始强方向。
     /// 参数说明:
     /// - visualRows: 当前窗口在整段中的原始视觉行范围。
-    /// 返回：保留前后完整方向字串的视觉行范围，任一来源端点缺失时为空。
+    /// 返回：所请求视觉行需要的原文范围。额外行只提供上下文，来源端点缺失或超量时为空。
     public func mixedHebrewContextRows(_ visualRows: Range<Int>) -> Range<Int>? {
         guard let source = mixedHebrewSource, source.hasASCIIDigits, !visualRows.isEmpty,
-            visualRows.lowerBound >= 0, visualRows.upperBound <= rowCount, visualRows.count <= 4096
+            visualRows.lowerBound >= 0, visualRows.upperBound <= rowCount, visualRows.count <= 4096,
+            let first = rows(startingAt: visualRows.lowerBound, count: 1)?.first,
+            let last = rows(startingAt: visualRows.upperBound - 1, count: 1)?.first,
+            let begin = source.character(atByte: first.lower),
+            let end = source.character(atByte: last.upper)
         else {
             return nil
         }
         var lower = visualRows.lowerBound
         var upper = visualRows.upperBound
-        while true {
-            guard let first = rows(startingAt: lower, count: 1)?.first,
-                let begin = source.character(atByte: first.lower)
-            else {
-                return nil
-            }
-            guard let run = source.leftToRightRun(containing: begin), run.lowerBound < begin else {
-                break
-            }
-            // 上一次扩展可能让窗口从更早的数字串内部开始，必须逐次复验实际首行。
+        // 只扩展与请求范围相交的实际字串，否则相邻行相继切到无关词串时会耗尽窗口。
+        if let run = source.leftToRightRun(containing: begin), run.lowerBound < begin {
             guard let byte = source.byte(at: run.lowerBound), let row = row(at: byte, downstream: true),
-                row < lower, upper - row <= 4096
+                row < lower
             else {
                 return nil
             }
             lower = row
         }
-        while true {
-            guard let last = rows(startingAt: upper - 1, count: 1)?.first,
-                let end = source.character(atByte: last.upper)
-            else {
-                return nil
-            }
-            guard let run = source.leftToRightRun(containing: end - 1), run.upperBound > end else {
-                break
-            }
+        if let run = source.leftToRightRun(containing: end - 1), run.upperBound > end {
             guard let byte = source.byte(at: run.upperBound), let row = row(at: byte, downstream: false),
-                row + 1 > upper, row + 1 - lower <= 4096
+                row + 1 > upper
             else {
                 return nil
             }
             upper = row + 1
         }
-        return lower..<upper
+        return upper - lower <= 4096 ? lower..<upper : nil
     }
 
     /// 业务作用：为固定希伯来和 ASCII 文字建立软换行原字节断点，保留整行视觉行计数。
@@ -562,7 +550,10 @@ public struct ASCIIWordWrapIndex: Sendable {
             guard mixedHebrew.source.range == range, mixedHebrew.source.matches(text) else {
                 return nil
             }
-            script = .mixedHebrew(mixedHebrew.metrics)
+            let marks =
+                (mixedHebrew.source.markedPairs.isEmpty ? 0 : 1)
+                + (mixedHebrew.source.markedDoubles.isEmpty ? 0 : 1)
+            script = .mixedHebrew(mixedHebrew.metrics, markLimit: marks)
         }
         else if let hebrewTabs {
             let source = hebrewTabs.source
@@ -719,7 +710,9 @@ public struct ASCIIWordWrapIndex: Sendable {
         self.anchors = anchors
         rowCount = row
         maximumRowLength = widest
-        let hebrewCharacters = hebrew?.source.characterCount ?? hebrewTabs?.source.characterCount
+        let hebrewCharacters =
+            hebrew?.source.characterCount ?? mixedHebrew?.source.characterCount
+            ?? hebrewTabs?.source.characterCount
         characterCount =
             han?.characterCount ?? narrow?.characterCount ?? narrowTabs?.characterCount
             ?? combining?.characterCount ?? hebrewCharacters ?? range.count
@@ -727,8 +720,13 @@ public struct ASCIIWordWrapIndex: Sendable {
         combiningPairs = combining?.combiningPairs ?? []
         usesFullWidthFont = script == .han
         mixedHanMetrics = mixedHan
-        hebrewMarkedPairs = hebrew?.source.markedPairs ?? hebrewTabs?.source.hebrewMarkedPairs ?? []
-        hebrewMarkedDoubles = hebrew?.source.markedDoubles ?? hebrewTabs?.source.hebrewMarkedDoubles ?? []
+        hebrewMarkedPairs =
+            hebrew?.source.markedPairs ?? mixedHebrew?.source.markedPairs ?? hebrewTabs?.source
+            .hebrewMarkedPairs ?? []
+        hebrewMarkedDoubles =
+            hebrew?.source.markedDoubles ?? mixedHebrew?.source.markedDoubles ?? hebrewTabs?.source
+            .hebrewMarkedDoubles
+            ?? []
         mixedHebrewSource = mixedHebrew?.source
         totalHeight = height
     }
