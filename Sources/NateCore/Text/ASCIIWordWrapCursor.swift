@@ -78,13 +78,15 @@ extension ASCIIWordWrapIndex {
                     includesASCII: true
                 )
             }
-            if case .hebrewTabs(let metrics, let grid, let contentEnd, let marks) = script {
+            if case .hebrewTabs(let metrics, let grid, let contentEnd, let marks, let includesASCII) = script
+            {
                 return try nextHebrewTabbedRow(
                     after: start,
                     metrics: metrics,
                     grid: grid,
                     contentEnd: contentEnd,
-                    markLimit: marks
+                    markLimit: marks,
+                    includesASCII: includesASCII
                 )
             }
             if punctuation != nil {
@@ -225,13 +227,15 @@ extension ASCIIWordWrapIndex {
         /// - grid: 同一语言的像素制表栅格。
         /// - contentEnd: 整段最后一个非空白之后的原始端点。
         /// - markLimit: 同一来源已确认每个字形簇可含的最多附标。
+        /// - includesASCII: 原文已确认混排的 ASCII 字母及数字使用与空格相同的步距时为真。
         /// 返回：真实视觉断点及字符数；出现未知字形或窗口容量不足时拒绝继续。
         private mutating func nextHebrewTabbedRow(
             after start: Int,
             metrics: HebrewWrapMetrics,
             grid: HanTabColumns.Metrics,
             contentEnd: Int,
-            markLimit: Int
+            markLimit: Int,
+            includesASCII: Bool
         ) throws -> (end: Int, cells: Int) {
             var point = HanTabColumns.Cursor()
             var lastBreak: (end: Int, cells: Int)?
@@ -246,7 +250,7 @@ extension ASCIIWordWrapIndex {
                 }
                 let scalar = byte(at: position)
                 let byteCount =
-                    scalar == 9 || scalar == 32
+                    scalar == 9 || scalar == 32 || includesASCII && PieceNode.isASCIIAlphanumeric(scalar)
                     ? 1
                     : try hebrewClusterByteCount(
                         at: position,

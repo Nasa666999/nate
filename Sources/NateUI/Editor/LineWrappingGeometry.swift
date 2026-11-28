@@ -51,18 +51,36 @@ extension LineLayout {
                 return nil
             }
             let distance: CGFloat
+            // 混排首字符可能在从左到右字串的左端，只有完整字形边界或实际制表起点可以证明物理右缘。
+            var actualRight = mixed ? row.bounds.maxX : row.caret(at: row.lower).minX
             if let grid {
                 let units = content.snapshot.text.text(in: bytes).utf16
                 guard
                     let width = grid.hebrewVisualWidth(
                         of: units,
                         permitsSingleMarks: marked,
-                        permitsDoubleMarks: doubleMarks
+                        permitsDoubleMarks: doubleMarks,
+                        permitsASCIIWords: mixed
                     )
                 else {
                     return nil
                 }
                 distance = CGFloat(width)
+                if mixed, let tab = units.firstIndex(of: 9) {
+                    // TextKit 的文字矩形可能省略首个 Tab 前的空白，利用同一视觉行真实光标与制表距离确认右缘。
+                    guard
+                        let prefix = grid.hebrewVisualWidth(
+                            of: units[..<tab],
+                            permitsSingleMarks: marked,
+                            permitsDoubleMarks: doubleMarks,
+                            permitsASCIIWords: true
+                        )
+                    else {
+                        return nil
+                    }
+                    let offset = units.distance(from: units.startIndex, to: tab)
+                    actualRight = row.caret(at: row.lower + offset).minX + CGFloat(prefix)
+                }
             }
             else if marked {
                 // 附标随基字母占用一个字形步距，混排中的 ASCII 文字按已确认的空格步距计算。
@@ -80,8 +98,6 @@ extension LineLayout {
                 distance = CGFloat(metrics.distance(letters: letters, spaces: characters - letters))
             }
             let originY = CGFloat(index) * pitch
-            // 混排的首个逻辑字符可能位于从左到右字串的左端，只有原生矩形能确认画面的实际右缘。
-            let actualRight = mixed ? row.bounds.maxX : row.caret(at: row.lower).minX
             guard row.lower == start - originUTF16, row.upper == end - originUTF16,
                 abs(row.bounds.minY - (top + originY)) < 0.04,
                 abs(row.bounds.maxY - (bottom + originY)) < 0.04,

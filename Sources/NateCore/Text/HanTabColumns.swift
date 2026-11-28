@@ -58,14 +58,16 @@ public struct HanTabColumns: Sendable {
 
         /// 业务作用：以当前视觉行的右端为制表原点复验希伯来文原生窗口的横向范围。
         /// 参数说明:
-        /// - units: 一条完整视觉行中的实际希伯来字母、普通空格、可选附标与真实 Tab。
+        /// - units: 一条完整视觉行中的希伯来字母、普通空格、可选附标、ASCII 文字与真实 Tab。
         /// - permitsSingleMarks: 已证明允许基字母后附着一个希伯来附标时为真。
         /// - permitsDoubleMarks: 已证明允许基字母后最多附着两个希伯来附标时为真。
+        /// - permitsASCIIWords: 同一字体已确认混排时拉丁字母和数字与空格等宽。
         /// 返回：当前右端至真实行末的像素距离；词形或范围不受支持时为空。
         public func hebrewVisualWidth(
-            of units: String.UTF16View,
+            of units: some Collection<UInt16>,
             permitsSingleMarks: Bool = false,
-            permitsDoubleMarks: Bool = false
+            permitsDoubleMarks: Bool = false,
+            permitsASCIIWords: Bool = false
         ) -> Double? {
             guard units.count <= ASCIIWordWrapIndex.maximumRowBytes else {
                 return nil
@@ -79,6 +81,12 @@ public struct HanTabColumns: Sendable {
                     cursor.advance(9, using: self, hebrew: true)
                     remaining = 0
                 case 32:
+                    cursor.addASCII(1)
+                    remaining = 0
+                case 48...57, 65...90, 97...122:
+                    guard permitsASCIIWords else {
+                        return nil
+                    }
                     cursor.addASCII(1)
                     remaining = 0
                 case 0x05D0...0x05EA:

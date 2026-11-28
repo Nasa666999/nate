@@ -202,7 +202,7 @@ extension EditorView {
                             text: snapshot.text,
                             range: key.range,
                             permitsMarks: true,
-                            permitsTabs: rightToLeftWrapWidth == nil,
+                            permitsTabs: true,
                             deadline: deadline
                         )
                     }
@@ -523,6 +523,7 @@ extension EditorView {
                                     range: key.range,
                                     source: mixed,
                                     metrics: metrics,
+                                    tabs: tabs,
                                     deadline: deadline
                                 )
                             }

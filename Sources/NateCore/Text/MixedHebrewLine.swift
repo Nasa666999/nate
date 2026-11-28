@@ -302,11 +302,14 @@ public struct MixedHebrewLine: Sendable {
     /// 业务作用：同一方向字串的连续单位按实际视觉顺序反转，供可见读取及真实制表选区使用。
     /// 参数说明:
     /// - units: 需要在逻辑与视觉坐标间变换的完整原始 UTF-16 范围。
-    /// 返回：至多三段坐标。任一端点在原行之外时为空。
-    public func visualUnitRanges(_ units: Range<Int>) -> [Range<Int>] {
+    /// - visualRow: 可选的完整原始视觉行，软换行只反转方向字串在该行的部分。
+    /// 返回：至多三段坐标。完整字形超出原行或视觉行时为空。
+    public func visualUnitRanges(_ units: Range<Int>, within visualRow: Range<Int>? = nil) -> [Range<Int>] {
+        let row = visualRow ?? 0..<characterCount
         guard !units.isEmpty,
             let first = clusterBoundary(at: units.lowerBound, roundingUp: false),
-            let last = clusterBoundary(at: units.upperBound, roundingUp: true)
+            let last = clusterBoundary(at: units.upperBound, roundingUp: true),
+            row.lowerBound <= first, last <= row.upperBound
         else {
             return []
         }
@@ -315,16 +318,21 @@ public struct MixedHebrewLine: Sendable {
         var ranges: [Range<Int>] = []
         var tail: Range<Int>?
         if let run = leftToRightRun(containing: start) {
-            let limit = min(end, run.upperBound)
-            let first = run.lowerBound + (run.upperBound - limit)
-            let last = run.lowerBound + (run.upperBound - start)
+            let lower = max(row.lowerBound, run.lowerBound)
+            let upper = min(row.upperBound, run.upperBound)
+            let limit = min(end, upper)
+            let first = lower + (upper - limit)
+            let last = lower + (upper - start)
             ranges.append(first..<last)
             start = limit
         }
-        if start < end, let run = leftToRightRun(containing: end - 1), end < run.upperBound {
-            let first = run.lowerBound + (run.upperBound - end)
-            tail = first..<run.upperBound
-            end = run.lowerBound
+        if start < end, let run = leftToRightRun(containing: end - 1) {
+            let lower = max(row.lowerBound, run.lowerBound)
+            let upper = min(row.upperBound, run.upperBound)
+            if end < upper {
+                tail = (lower + upper - end)..<upper
+                end = lower
+            }
         }
         if start < end {
             ranges.append(start..<end)

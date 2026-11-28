@@ -236,7 +236,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         var sampleRange = sample
         var sampleRows = indexedRows
         var coverage: DirectionCoverage?
-        if let wordIndex, wordIndex.mixedHebrewUsesDigits {
+        if let wordIndex, wordIndex.mixedHebrewRequiresContext {
             // 启动窗口和远处窗口采用同一原文方向边界，首行测量不能只保留数字字串的一部分。
             guard
                 let context = Self.hebrewContext(in: wordIndex, around: 0..<1)
@@ -454,9 +454,78 @@ final class WrappedASCIIWindow: LongLineProjection {
         guard unavailableReason == nil, lower < upper else {
             return []
         }
+        if let wordIndex, wordIndex.usesMixedHebrewWords, let tabWidth = wordIndex.tabWidth,
+            let metrics = wordIndex.hebrewMetrics,
+            let grid = HanTabColumns.Metrics(
+                asciiAdvance: metrics.spaceAdvance,
+                hanAdvance: metrics.letterAdvance,
+                tabWidth: tabWidth
+            )
+        {
+            return mixedHebrewSelectionRects(ByteRange(lower, upper), index: wordIndex, grid: grid)
+        }
         return native.selectionRects(ByteRange(lower, upper)).map {
             $0.offsetBy(dx: 0, dy: offsetY)
         }
+    }
+
+    /// 业务作用：实际制表混排的选区沿同一视觉行的真实停靠及字形顺序绘制，保留宽度不足一点的 Tab。
+    /// 参数说明:
+    /// - selection: 当前已核对原文范围内的原字节选区。
+    /// - index: 绑定此行原字节、字形方向及真实断点的索引。
+    /// - grid: 已核对的本语言字体步距及制表宽度。
+    /// 返回：仅真实被选择的字形区域，缺少原字节边界时不绘制该区域。
+    private func mixedHebrewSelectionRects(
+        _ selection: ByteRange,
+        index: ASCIIWordWrapIndex,
+        grid: HanTabColumns.Metrics
+    ) -> [NSRect] {
+        let text = snapshot.text
+        let marked = !index.hebrewMarkedPairs.isEmpty
+        let doubles = !index.hebrewMarkedDoubles.isEmpty
+        guard let right = index.hebrewMetrics?.width else {
+            return []
+        }
+        var result: [NSRect] = []
+        for line in native.nativeLines {
+            guard let start = text.byteOffset(utf16: native.originUTF16 + line.lower),
+                let end = text.byteOffset(utf16: native.originUTF16 + line.upper),
+                start < selection.upper, selection.lower < end
+            else {
+                continue
+            }
+            let range = ByteRange(start, end)
+            let local = ByteRange(max(start, selection.lower), min(end, selection.upper))
+            let units = text.text(in: range).utf16
+            // TextKit 对真实 Tab 可产生零宽选区，必须由已确认的视觉字形槽位和同一行的实际制表网格取界。
+            for slots in index.mixedHebrewVisualSlots(in: range, selecting: local) {
+                guard
+                    let first = grid.hebrewVisualWidth(
+                        of: units.prefix(slots.lowerBound),
+                        permitsSingleMarks: marked,
+                        permitsDoubleMarks: doubles,
+                        permitsASCIIWords: true
+                    ),
+                    let last = grid.hebrewVisualWidth(
+                        of: units.prefix(slots.upperBound),
+                        permitsSingleMarks: marked,
+                        permitsDoubleMarks: doubles,
+                        permitsASCIIWords: true
+                    ), last > first
+                else {
+                    continue
+                }
+                result.append(
+                    NSRect(
+                        x: right - last,
+                        y: line.bounds.minY + offsetY,
+                        width: last - first,
+                        height: line.bounds.height
+                    )
+                )
+            }
+        }
+        return result
     }
 
     /// 业务作用：查找标记及辅助读取按同一视口内的实际原生行取得可见正文。
@@ -629,7 +698,7 @@ final class WrappedASCIIWindow: LongLineProjection {
                 range.lower + min(characterCount, last * metrics.columns) * fixedByteWidth
             )
         }
-        if let wordIndex, wordIndex.mixedHebrewUsesDigits {
+        if let wordIndex, wordIndex.mixedHebrewRequiresContext {
             // 数字的光标位置可能依赖更早的强方向，即使局部断点已经相同也要补齐原文。
             guard
                 let context = Self.hebrewContext(in: wordIndex, around: first..<last)
@@ -723,7 +792,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         let requested =
             max(0, visibleRows.lowerBound - padding)..<min(index.rowCount, visibleRows.upperBound + padding)
         let expanded: Range<Int>
-        if index.mixedHebrewUsesDigits {
+        if index.mixedHebrewRequiresContext {
             guard let confirmed = index.mixedHebrewContextRows(requested) else {
                 return nil
             }
@@ -732,7 +801,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         else {
             expanded = requested
         }
-        guard (expanded != visibleRows || index.mixedHebrewUsesDigits), expanded.count <= 4096,
+        guard (expanded != visibleRows || index.mixedHebrewRequiresContext), expanded.count <= 4096,
             let spans = index.rows(startingAt: expanded.lowerBound, count: expanded.count),
             let begin = spans.first?.lower, let end = spans.last?.upper,
             end - begin <= EditorNativeLayoutPolicy.maximumWindowCharacters
@@ -740,7 +809,7 @@ final class WrappedASCIIWindow: LongLineProjection {
             return nil
         }
         let coverage: DirectionCoverage?
-        if index.mixedHebrewUsesDigits {
+        if index.mixedHebrewRequiresContext {
             let first = requested.lowerBound - expanded.lowerBound
             let last = requested.upperBound - expanded.lowerBound - 1
             coverage = DirectionCoverage(
