@@ -216,41 +216,43 @@ final class WrappedASCIIWindow: LongLineProjection {
             indexedRows = nil
             expected = nil
         }
-        let native = Self.layout(
-            snapshot: snapshot,
-            range: sample,
-            font: font,
-            appearance: appearance,
-            width: containerWidth,
-            theme: theme,
-            language: language,
-            fontZoomAdjustment: fontZoomAdjustment,
-            hanFont: han,
-            tabWidth: wordIndex?.tabWidth ?? 4,
-            rightToLeft: hebrew != nil
-        )
-        let measured: WrappedASCIIGeometry?
-        if let hebrew, let indexedRows {
-            measured = native.hebrewWrapping(
-                hebrew,
-                tabWidth: wordIndex?.tabWidth,
-                marked: wordIndex?.hebrewMarkedPairs.isEmpty == false,
-                indexedRows: indexedRows,
-                expected: nil
+        var sampleRange = sample
+        var sampleRows = indexedRows
+        var verified: (LineLayout, WrappedASCIIGeometry)?
+        for attempt in 0...1 {
+            if attempt == 1 {
+                // 独立空白片段可能改变 TextKit 的方向和尾部断行，只用相邻真实行补足上下文。
+                guard let wordIndex, let context = Self.hebrewContext(in: wordIndex, around: 0..<1) else {
+                    break
+                }
+                sampleRange = context.source
+                sampleRows = context.spans
+            }
+            let candidate = Self.layout(
+                snapshot: snapshot,
+                range: sampleRange,
+                font: font,
+                appearance: appearance,
+                width: containerWidth,
+                theme: theme,
+                language: language,
+                fontZoomAdjustment: fontZoomAdjustment,
+                hanFont: han,
+                tabWidth: wordIndex?.tabWidth ?? 4,
+                rightToLeft: hebrew != nil
             )
-        }
-        else {
-            measured = native.uniformWrapping(
+            if let geometry = Self.measured(
+                candidate,
                 advance: advance,
-                expected: expected,
-                indexedRows: indexedRows,
-                tabWidth: wordIndex?.tabWidth,
-                narrowLetters: wordIndex?.narrowScalars.isEmpty == false,
-                combiningLetters: wordIndex?.combiningPairs.isEmpty == false,
-                mixedHan: mixed
-            )
+                wordIndex: wordIndex,
+                indexedRows: sampleRows,
+                expected: expected
+            ) {
+                verified = (candidate, geometry)
+                break
+            }
         }
-        guard let metrics = measured else {
+        guard let (native, metrics) = verified else {
             return nil
         }
         self.snapshot = snapshot
@@ -269,9 +271,9 @@ final class WrappedASCIIWindow: LongLineProjection {
         fixedByteWidth = byteWidth
         rowCount = wordIndex?.rowCount ?? (total - 1) / metrics.columns + 1
         // 只有末行也属于固定列边界时可复用试样窗口，避免将试样截断处冒用为完整长行的真实行末。
-        let sampleCharacters = sample.count / byteWidth
-        let completeSample = indexedRows != nil || sampleCharacters.isMultiple(of: metrics.columns)
-        rows = completeSample ? 0..<(indexedRows?.count ?? sampleCharacters / metrics.columns) : 0..<0
+        let sampleCharacters = sampleRange.count / byteWidth
+        let completeSample = sampleRows != nil || sampleCharacters.isMultiple(of: metrics.columns)
+        rows = completeSample ? 0..<(sampleRows?.count ?? sampleCharacters / metrics.columns) : 0..<0
         self.native = native
         if !completeSample {
             project(covering: 0...0)
@@ -528,8 +530,8 @@ final class WrappedASCIIWindow: LongLineProjection {
         let count = min(rowCount, min(maximum, max(8, needed + 12)))
         var first = min(rowCount - count, max(0, requested.lowerBound - (count - needed) / 2))
         var last = first + count
-        let segment: ByteRange
-        let indexedRows: [ByteRange]?
+        var segment: ByteRange
+        var indexedRows: [ByteRange]?
         if let wordIndex {
             var planned = wordIndex.rows(startingAt: first, count: count)
             if let current = planned, let begin = current.first, let end = current.last,
@@ -556,42 +558,45 @@ final class WrappedASCIIWindow: LongLineProjection {
             )
         }
         let hebrew = wordIndex?.hebrewMetrics
-        let candidate = Self.layout(
-            snapshot: snapshot,
-            range: segment,
-            font: font,
-            appearance: appearance,
-            width: containerWidth,
-            theme: theme,
-            language: language,
-            fontZoomAdjustment: fontZoomAdjustment,
-            hanFont: hanFont,
-            tabWidth: wordIndex?.tabWidth ?? 4,
-            rightToLeft: hebrew != nil
-        )
-        // 不同片段都必须重现原来的断行端点和像素几何，失配时不会发布旧窗口之外的坐标。
-        let measured: WrappedASCIIGeometry?
-        if let hebrew, let indexedRows {
-            measured = candidate.hebrewWrapping(
-                hebrew,
-                tabWidth: wordIndex?.tabWidth,
-                marked: wordIndex?.hebrewMarkedPairs.isEmpty == false,
+        var verified: LineLayout?
+        for attempt in 0...1 {
+            if attempt == 1 {
+                // 只考虑已确认且连续的相邻原文，不能为确认断点改写正文或制表方向。
+                guard let wordIndex, let context = Self.hebrewContext(in: wordIndex, around: first..<last)
+                else {
+                    break
+                }
+                first = context.rows.lowerBound
+                last = context.rows.upperBound
+                segment = context.source
+                indexedRows = context.spans
+            }
+            let candidate = Self.layout(
+                snapshot: snapshot,
+                range: segment,
+                font: font,
+                appearance: appearance,
+                width: containerWidth,
+                theme: theme,
+                language: language,
+                fontZoomAdjustment: fontZoomAdjustment,
+                hanFont: hanFont,
+                tabWidth: wordIndex?.tabWidth ?? 4,
+                rightToLeft: hebrew != nil
+            )
+            // 放行前同时复验完整范围、原生端点和行高，旧窗之外的坐标不能沿用。
+            if Self.measured(
+                candidate,
+                advance: advance,
+                wordIndex: wordIndex,
                 indexedRows: indexedRows,
                 expected: metrics
-            )
+            ) != nil {
+                verified = candidate
+                break
+            }
         }
-        else {
-            measured = candidate.uniformWrapping(
-                advance: advance,
-                expected: metrics,
-                indexedRows: indexedRows,
-                tabWidth: wordIndex?.tabWidth,
-                narrowLetters: wordIndex?.narrowScalars.isEmpty == false,
-                combiningLetters: wordIndex?.combiningPairs.isEmpty == false,
-                mixedHan: wordIndex?.mixedHanMetrics
-            )
-        }
-        guard measured != nil else {
+        guard let candidate = verified else {
             unavailableReason = "超长软换行的原生断行位置无法确认，已暂停当前呈现。"
             return
         }
@@ -604,6 +609,63 @@ final class WrappedASCIIWindow: LongLineProjection {
         rows = first..<last
         variableWindowOffset = variable.map { CGFloat($0) }
         unavailableReason = nil
+    }
+
+    /// 业务作用：当截断使希伯来文实际制表位失去原生上下文时，将有界窗口扩展到同一原文相邻视觉行。
+    /// 参数说明:
+    /// - index: 当前原文及字体已确认的完整视觉行索引。
+    /// - visibleRows: 原窗口的真实视觉行范围。
+    /// 返回：每侧最多增加十六行的连续原文，超出字符预算或无可用相邻行时为空。
+    private static func hebrewContext(in index: ASCIIWordWrapIndex, around visibleRows: Range<Int>) -> (
+        rows: Range<Int>, spans: [ByteRange], source: ByteRange
+    )? {
+        guard index.hebrewMetrics != nil, index.tabWidth != nil else {
+            return nil
+        }
+        let expanded = max(0, visibleRows.lowerBound - 16)..<min(index.rowCount, visibleRows.upperBound + 16)
+        guard expanded != visibleRows, expanded.count <= 4096,
+            let spans = index.rows(startingAt: expanded.lowerBound, count: expanded.count),
+            let begin = spans.first?.lower, let end = spans.last?.upper,
+            end - begin <= EditorNativeLayoutPolicy.maximumWindowCharacters
+        else {
+            return nil
+        }
+        return (expanded, spans, ByteRange(begin, end))
+    }
+
+    /// 业务作用：初始试样与滚动窗口采用相同的原生断点及像素资格，任一差异都保留原来的保护态。
+    /// 参数说明:
+    /// - candidate: 当前尚未发布的局部 TextKit 排版。
+    /// - advance: 实际字体使用的基准步距。
+    /// - wordIndex: 完整原始文字的可选视觉行索引。
+    /// - indexedRows: 本片段必须复现的完整原始视觉行。
+    /// - expected: 首个已接受窗口的既有几何，为空时从当前真实布局取得。
+    /// 返回：候选完全匹配时提供可发布的真实原生几何。
+    private static func measured(
+        _ candidate: LineLayout,
+        advance: CGFloat,
+        wordIndex: ASCIIWordWrapIndex?,
+        indexedRows: [ByteRange]?,
+        expected: WrappedASCIIGeometry?
+    ) -> WrappedASCIIGeometry? {
+        if let hebrew = wordIndex?.hebrewMetrics, let indexedRows {
+            return candidate.hebrewWrapping(
+                hebrew,
+                tabWidth: wordIndex?.tabWidth,
+                marked: wordIndex?.hebrewMarkedPairs.isEmpty == false,
+                indexedRows: indexedRows,
+                expected: expected
+            )
+        }
+        return candidate.uniformWrapping(
+            advance: advance,
+            expected: expected,
+            indexedRows: indexedRows,
+            tabWidth: wordIndex?.tabWidth,
+            narrowLetters: wordIndex?.narrowScalars.isEmpty == false,
+            combiningLetters: wordIndex?.combiningPairs.isEmpty == false,
+            mixedHan: wordIndex?.mixedHanMetrics
+        )
     }
 
     /// 业务作用：在当前真实宽度和方向下用 TextKit 排版同一原文片段，等宽字体沿确认的字距呈现。
