@@ -9,6 +9,24 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 多行注释和已确认的原生名称只属于同一方言，变更语言后拒绝继承原状态。
+        guard (state.blitzbasic.rules == nil || language.id == "blitzbasic"),
+            (state.purebasic.rules == nil || language.id == "purebasic"),
+            (state.freebasic.rules == nil || language.id == "freebasic")
+        else {
+            state.diagnostic = "词法语言已改变，不能继续 Basic 的原状态。"
+            return []
+        }
+        switch NativeBasicLanguage(rawValue: language.id) {
+        case .blitzbasic:
+            return rowHighlight(text, base: base, rules: basicRules, cache: \.blitzbasic, state: &state)
+        case .purebasic:
+            return rowHighlight(text, base: base, rules: basicRules, cache: \.purebasic, state: &state)
+        case .freebasic:
+            return rowHighlight(text, base: base, rules: basicRules, cache: \.freebasic, state: &state)
+        case nil:
+            break
+        }
         // 块注释与双方括号原文只可在当前 Hollywood 语言和同一正文中继续传播。
         guard state.hollywood.rules == nil || language.id == "hollywood" else {
             state.diagnostic = "词法语言已改变，不能继续 Hollywood 的原状态。"

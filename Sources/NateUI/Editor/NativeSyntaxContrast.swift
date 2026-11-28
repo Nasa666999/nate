@@ -14,8 +14,8 @@ enum NativeSyntaxContrast {
         "ini", "props", "diff", "makefile", "registry", "ihex", "srec", "tehex", "tex", "latex", "lisp",
         "scheme", "rust", "yaml", "powershell", "objc", "r", "lua", "script", "mssql", "sql", "css", "batch",
         "toml", "cmake", "pascal", "nncrontab", "asm", "fortran", "fortran77", "ada", "asn1", "autoit",
-        "bash", "ruby", "spice", "escript", "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound",
-        "hollywood",
+        "bash", "ruby", "spice", "escript", "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli",
+        "csound", "hollywood", "blitzbasic", "purebasic", "freebasic",
     ]
 
     /// 业务作用：内置浅色样式的默认白底在深色外观中继承编辑器底色，默认文字与语法色保持可读。

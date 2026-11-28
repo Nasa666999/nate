@@ -23,6 +23,9 @@ public struct FoldIndex: Sendable {
         if let udl {
             return udl.allowFoldOfComments || UDLFoldRules(definition: udl).enabled
         }
+        if let language, NativeBasicLanguage(rawValue: language.id) != nil {
+            return true
+        }
         return [
             "python", "ini", "props", "diff", "registry", "ihex", "tex", "latex", "yaml", "lua", "mssql",
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
@@ -52,6 +55,7 @@ public struct FoldIndex: Sendable {
             throw NateError.staleRevision
         }
         let allowed = Self.openers(for: language?.id ?? "")
+        let basic = language.flatMap { NativeBasicLanguage(rawValue: $0.id) }
         let deadline = ContinuousClock.now.advanced(
             by: [
                 "python", "ini", "props", "diff", "c", "cpp", "registry", "ihex", "tex", "latex", "lisp",
@@ -60,12 +64,19 @@ public struct FoldIndex: Sendable {
                 "escript", "rebol", "avs", "gui4cli", "csound", "hollywood",
             ].contains(
                 language?.id ?? ""
-            ) || language?.usesSharedCLexer == true || udl != nil
+            ) || language?.usesSharedCLexer == true || basic != nil || udl != nil
                 ? .seconds(5) : .seconds(1)
         )
         var candidates: [FoldRegion] = []
         if let udl {
             candidates = try UDLFolding.regions(snapshot: snapshot, definition: udl, deadline: deadline)
+        }
+        else if let basic {
+            candidates = try NativeBasicFolding.regions(
+                snapshot: snapshot,
+                language: basic,
+                deadline: deadline
+            )
         }
         else if language?.id == "ruby" {
             candidates = try RubyFolding.regions(

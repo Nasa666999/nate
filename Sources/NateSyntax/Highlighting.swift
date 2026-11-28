@@ -136,6 +136,9 @@ public struct SyntaxState: Sendable, Equatable {
     var gui4cli = NativeRowCache<Gui4CliScanner>()
     var csound = NativeRowCache<CsoundScanner>()
     var hollywood = NativeRowCache<HollywoodScanner>()
+    var blitzbasic = NativeRowCache<NativeBasicScanner<BlitzBasicDialect>>()
+    var purebasic = NativeRowCache<NativeBasicScanner<PureBasicDialect>>()
+    var freebasic = NativeRowCache<NativeBasicScanner<FreeBasicDialect>>()
     var mmixal = MMIXALLexicalCache()
     var rebol = RebolLexicalCache()
 
@@ -184,6 +187,7 @@ public struct SyntaxScanner: Sendable {
     let gui4cliRules: NativeOrderedWordRules?
     let csoundRules: NativeOrderedWordRules?
     let hollywoodRules: NativeOrderedWordRules?
+    let basicRules: NativeOrderedWordRules?
     let mmixalRules: NativeOrderedWordRules?
     let rebolRules: NativeOrderedWordRules?
 
@@ -258,6 +262,7 @@ public struct SyntaxScanner: Sendable {
         gui4cliRules = Gui4CliScanner.configured(language, deadline: self.deadline)
         csoundRules = CsoundScanner.configured(language, deadline: self.deadline)
         hollywoodRules = HollywoodScanner.configured(language, deadline: self.deadline)
+        basicRules = NativeBasicLanguage.configured(language, deadline: self.deadline)
         smalltalkRules =
             language.id == "smalltalk"
             ? NativeOrderedWordRules(
@@ -290,7 +295,7 @@ public struct SyntaxScanner: Sendable {
                 "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound", "hollywood",
             ].contains(
                 language.id
-            ) || language.usesSharedCLexer
+            ) || language.usesSharedCLexer || NativeBasicLanguage(rawValue: language.id) != nil
             ? snapshot : nil
         if [
             "makefile", "rust", "yaml", "powershell", "objc", "r", "lua", "javascript.js", "typescript",
@@ -298,7 +303,7 @@ public struct SyntaxScanner: Sendable {
             "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript", "forth", "kix", "avs",
             "smalltalk", "gui4cli", "csound", "hollywood",
         ]
-        .contains(language.id) {
+        .contains(language.id) || NativeBasicLanguage(rawValue: language.id) != nil {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。
             keywords = []
             secondaryKeywords = []
