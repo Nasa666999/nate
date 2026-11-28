@@ -128,6 +128,7 @@ public struct SyntaxState: Sendable, Equatable {
     var autoitCache = AutoItLexicalCache()
     var bash = BashLexicalCache()
     var ruby = RubyLexicalCache()
+    var escript = EScriptLexicalCache()
 
     /// 业务作用：为行间词法传播建立中性状态。
     /// 参数说明: 无。
@@ -166,6 +167,7 @@ public struct SyntaxScanner: Sendable {
     let autoitRules: AutoItRules?
     let bashRules: BashHighlightRules?
     let rubyRules: RubyHighlightRules?
+    let escriptRules: EScriptRules?
 
     /// 业务作用：一次后台分析固定语言资源并复用关键字集合，逐行传播不重复构建整份资源。
     /// 参数说明:
@@ -214,6 +216,8 @@ public struct SyntaxScanner: Sendable {
             language.id == "bash" ? BashHighlightRules(language: language, deadline: self.deadline) : nil
         rubyRules =
             language.id == "ruby" ? RubyHighlightRules(language: language, deadline: self.deadline) : nil
+        escriptRules =
+            language.id == "escript" ? EScriptRules(language: language, deadline: self.deadline) : nil
         scriptRules =
             ["javascript.js", "typescript"].contains(language.id)
             ? ScriptRules(language: language, deadline: self.deadline) : nil
@@ -222,7 +226,7 @@ public struct SyntaxScanner: Sendable {
                 "python", "escseq", "errorlist", "ini", "props", "diff", "makefile", "registry", "ihex",
                 "srec", "tehex", "tex", "latex", "lisp", "scheme", "c", "cpp", "rust", "yaml", "powershell",
                 "objc", "r", "lua", "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab",
-                "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice",
+                "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer
@@ -230,7 +234,7 @@ public struct SyntaxScanner: Sendable {
         if [
             "makefile", "rust", "yaml", "powershell", "objc", "r", "lua", "javascript.js", "typescript",
             "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab", "asm", "fortran",
-            "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice",
+            "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
         ]
         .contains(language.id) {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。

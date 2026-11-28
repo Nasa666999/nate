@@ -26,7 +26,7 @@ public struct FoldIndex: Sendable {
         return [
             "python", "ini", "props", "diff", "registry", "ihex", "tex", "latex", "yaml", "lua", "mssql",
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
-            "ruby",
+            "ruby", "escript",
         ]
         .contains(
             language?.id ?? ""
@@ -57,6 +57,7 @@ public struct FoldIndex: Sendable {
                 "python", "ini", "props", "diff", "c", "cpp", "registry", "ihex", "tex", "latex", "lisp",
                 "scheme", "rust", "yaml", "powershell", "objc", "r", "lua", "mssql", "sql", "css", "toml",
                 "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html", "ruby",
+                "escript",
             ].contains(
                 language?.id ?? ""
             ) || language?.usesSharedCLexer == true || udl != nil
@@ -70,6 +71,13 @@ public struct FoldIndex: Sendable {
             candidates = try RubyFolding.regions(
                 snapshot: snapshot,
                 brackets: brackets.structuralPairs,
+                deadline: deadline
+            )
+        }
+        else if let language, language.id == "escript" {
+            candidates = try EScriptFolding.regions(
+                snapshot: snapshot,
+                language: language,
                 deadline: deadline
             )
         }
