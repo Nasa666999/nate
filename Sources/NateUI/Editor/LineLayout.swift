@@ -111,7 +111,19 @@ final class LineLayout {
         let origin = snapshot.text.utf16Offset(byte: range.lower) ?? 0
         originUTF16 = origin
         let mustWrap = softWrapping && wideTabs?.singleVisualLine != true
-        if !nativeASCII, !rtl, tokens.isEmpty, viewport != nil, mustWrap {
+        if !nativeASCII, rtl, !mustWrap, tokens.isEmpty, viewport != nil, let hebrew = wideTabs?.hebrew {
+            wideLine = HebrewLineWindow(
+                snapshot: snapshot,
+                range: range,
+                source: hebrew,
+                font: font,
+                appearance: appearance,
+                theme: theme,
+                language: language,
+                fontZoomAdjustment: fontZoomAdjustment
+            )
+        }
+        else if !nativeASCII, !rtl, tokens.isEmpty, viewport != nil, mustWrap {
             wideLine = WrappedASCIIWindow(
                 snapshot: snapshot,
                 range: range,

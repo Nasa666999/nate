@@ -19,6 +19,7 @@ final class EditorWideTabLayout {
         var wordWrap: ASCIIWordWrapIndex? = nil
         var narrow: PlainNarrowUnicodeLine? = nil
         var combining: PlainCombiningLine? = nil
+        var hebrew: PlainHebrewLine? = nil
         var singleVisualLine = false
 
         /// 业务作用：编辑与当前实际显示共用已经确认的长行原始字节证据。
@@ -33,6 +34,9 @@ final class EditorWideTabLayout {
             }
             if let combining {
                 return .combining(combining)
+            }
+            if let hebrew {
+                return .hebrew(hebrew)
             }
             return han.map(HanLogicalColumns.plain)
         }
@@ -69,14 +73,14 @@ extension EditorView {
     /// - range: 当前真实逻辑行的完整原字节范围。
     /// 返回：已确认的索引、测量中的明确说明或原生回退状态，不在主线程顺序测量超长正文。
     func wideTabPreparation(snapshot: DocumentSnapshot, range: ByteRange) -> EditorWideTabLayout.Entry {
-        guard !rtl, composition == nil,
+        guard !rtl || !wrapLines, composition == nil,
             range.count > EditorNativeLayoutPolicy.maximumParagraphBytes,
             snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes
         else {
             return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
         }
         let printable = snapshot.text.isPrintableASCII(in: range)
-        if wrapLines ? snapshot.text.isAlphanumericASCII(in: range) : printable {
+        if !rtl, wrapLines ? snapshot.text.isAlphanumericASCII(in: range) : printable {
             return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
         }
         let key = wideTabKey(range)
@@ -125,7 +129,7 @@ extension EditorView {
                 )
             }
             else {
-                prepareWideLine(snapshot: snapshot, key: key, width: tabSettings.width)
+                prepareWideLine(snapshot: snapshot, key: key, width: tabSettings.width, rightToLeft: rtl)
             }
         }
         return EditorWideTabLayout.Entry(columns: nil, han: nil, status: EditorWideTabLayout.measuring)
@@ -150,12 +154,14 @@ extension EditorView {
     /// - snapshot: 当前逻辑行所属的不可变正文。
     /// - key: 测量开始时固定的视图布局来源。
     /// - width: 当前真实 Tab 宽度。
+    /// - rightToLeft: 是否为独立的右到左长行准备原文资格。
     /// - wrappingColumns: 自动换行时实测的列数、制表与混排字体度量。
     /// 返回：同一来源内替换暂未排版窗口，迟到、取消或超量时保留原文和选择。
     private func prepareWideLine(
         snapshot: DocumentSnapshot,
         key: EditorWideTabLayout.Key,
         width: Int,
+        rightToLeft: Bool = false,
         wrappingColumns: (
             narrow: Int, fullWidth: Int?, tabMetrics: HanTabColumns.Metrics?, mixedHan: MixedHanWrapMetrics?
         )? = nil
@@ -163,6 +169,14 @@ extension EditorView {
         wideTabLayout.task = Task { [weak self] in
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))
             let worker = Task.detached(priority: .userInitiated) {
+                if rightToLeft {
+                    let hebrew = try PlainHebrewLine(
+                        text: snapshot.text,
+                        range: key.range,
+                        deadline: deadline
+                    )
+                    return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil, hebrew: hebrew)
+                }
                 if let wrappingColumns {
                     if ASCIITabColumns.contentFitsBeforeTrailingWhitespace(
                         in: snapshot.text,
@@ -418,7 +432,7 @@ extension EditorView {
                     onCancel: { worker.cancel() }
                 )
                 try Task.checkCancellation()
-                if wrappingColumns == nil, measured.columns == nil, measured.han == nil,
+                if !rightToLeft, wrappingColumns == nil, measured.columns == nil, measured.han == nil,
                     measured.narrow == nil, measured.combining == nil,
                     let self, self.wideTabKey(key.range) == key,
                     let grid = self.wideHanTabMetrics(width: width)
@@ -455,7 +469,7 @@ extension EditorView {
             self.layouts = self.layouts.filter { $0.value.unavailableReason == nil }
             self.needsDisplay = true
             guard let entry, self.wideTabKey(key.range) == key,
-                self.wrapLines == (wrappingColumns != nil), !self.rtl, self.composition == nil
+                self.wrapLines == (wrappingColumns != nil), self.rtl == rightToLeft, self.composition == nil
             else {
                 return
             }
@@ -466,7 +480,8 @@ extension EditorView {
             self.wideTabLayout.pendingReveal = nil
             // 后台完成只恢复原本等待的光标定位，用户后来滚动、换焦或修改选区都优先。
             if entry.columns != nil || entry.han != nil || entry.hanTabs != nil || entry.wordWrap != nil
-                || entry.narrow != nil || entry.combining != nil || entry.singleVisualLine,
+                || entry.narrow != nil || entry.combining != nil || entry.hebrew != nil
+                || entry.singleVisualLine,
                 self.selectionGeneration == request.selection, self.focusGeneration == request.focus,
                 self.visibleRect.origin == request.viewport,
                 self.layoutLine(snapshot.text.lineNumber(at: key.range.lower)).unavailableReason == nil

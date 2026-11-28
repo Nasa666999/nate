@@ -1,0 +1,325 @@
+import AppKit
+import NateCore
+
+@MainActor
+final class HebrewLineWindow: LongLineProjection {
+    private let snapshot: DocumentSnapshot
+    private let source: PlainHebrewLine
+    private let font: NSFont
+    private let appearance: NSAppearance
+    private let theme: EditorThemeDefinition?
+    private let language: String?
+    private let fontZoomAdjustment: CGFloat
+    private let metrics: HebrewAdvances
+    private var native: LineLayout
+    private var units: Range<Int>
+    private var offsetX: CGFloat
+    private(set) var unavailableReason: String?
+    let width: CGFloat
+
+    var height: CGFloat {
+        native.height
+    }
+    var renderedRange: ByteRange {
+        native.range
+    }
+    var content: EditorContentManager {
+        native.content
+    }
+    var manager: NSTextLayoutManager {
+        native.manager
+    }
+    var characterCount: Int {
+        source.characterCount
+    }
+
+    /// 业务作用：仅在真实右到左段落、原文及字形步距都得到确认时发布有界希伯来文窗口。
+    /// 参数说明:
+    /// - snapshot: 当前编辑视图的固定源正文。
+    /// - range: 请求的完整物理行范围。
+    /// - source: 同一行原始希伯来字母及空格的完整证据。
+    /// - font: 当前编辑视图的字体。
+    /// - appearance: 当前视图的真实外观。
+    /// - theme: 来源完整主题，可以为空。
+    /// - language: 当前来源语言标识。
+    /// - fontZoomAdjustment: 该视图的实际字号变化。
+    /// 返回：真实原文、字体及首个窗口均验证后可定位远处坐标，有任一差异时为空。
+    init?(
+        snapshot: DocumentSnapshot,
+        range: ByteRange,
+        source: PlainHebrewLine,
+        font: NSFont,
+        appearance: NSAppearance,
+        theme: EditorThemeDefinition?,
+        language: String?,
+        fontZoomAdjustment: CGFloat
+    ) {
+        let actual = EditorThemePresentation.baseFont(
+            font,
+            theme: theme,
+            language: language,
+            adjustment: fontZoomAdjustment
+        )
+        guard source.range == range, source.matches(snapshot.text),
+            range.count > EditorNativeLayoutPolicy.maximumParagraphBytes,
+            snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes,
+            let metrics = HebrewAdvances(font: actual, appearance: appearance),
+            let total = metrics.distance(in: source, through: source.characterCount),
+            let sample = source.byte(at: min(128, source.characterCount))
+        else {
+            return nil
+        }
+        let native = LineLayout(
+            snapshot: snapshot,
+            range: ByteRange(range.lower, sample),
+            font: font,
+            fontZoomAdjustment: fontZoomAdjustment,
+            width: 1_000_000,
+            tokens: [],
+            rtl: true,
+            appearance: appearance,
+            theme: theme,
+            language: language
+        )
+        let end = min(128, source.characterCount)
+        guard let emptyDistance = metrics.distance(in: source, through: end),
+            native.isSingleVisualLine, native.characterCount == end,
+            abs(native.caret(at: 0).minX - native.caret(at: end).minX - emptyDistance) < 0.04
+        else {
+            return nil
+        }
+        self.snapshot = snapshot
+        self.source = source
+        self.font = font
+        self.appearance = appearance
+        self.theme = theme
+        self.language = language
+        self.fontZoomAdjustment = fontZoomAdjustment
+        self.metrics = metrics
+        width = total
+        self.native = native
+        units = 0..<end
+        offsetX = total - native.caret(at: 0).minX
+    }
+
+    /// 业务作用：以完整行右边缘为原点确定视口中的连续原文，从右向左保持真实阅读顺序。
+    /// 参数说明:
+    /// - viewport: 当前逻辑行中的真实可见正文范围。
+    /// 返回：对应的原生片段更新。坐标或几何失效时暂停呈现。
+    func updateViewport(_ viewport: NSRect) {
+        guard viewport.minX.isFinite, viewport.maxX.isFinite else {
+            return
+        }
+        project(covering: position(at: viewport.maxX)...min(characterCount, position(at: viewport.minX) + 1))
+    }
+
+    /// 业务作用：实际像素命中经原生字形返回完整右到左逻辑行的 UTF-16 坐标。
+    /// 参数说明:
+    /// - point: 完整行的实际点击位置。
+    /// 返回：有效行内边界。超过左右边缘时采用对应的原文端点。
+    func character(at point: NSPoint) -> Int {
+        guard point.x.isFinite, point.y.isFinite else {
+            return 0
+        }
+        let unit = position(at: point.x)
+        project(covering: unit...min(characterCount, unit + 1))
+        guard unavailableReason == nil else {
+            return 0
+        }
+        if point.x <= 0 || point.x >= width {
+            return unit
+        }
+        return units.lowerBound + native.character(at: CGPoint(x: point.x - offsetX, y: point.y))
+    }
+
+    /// 业务作用：对远端逻辑位置先取得安全原生片段，再返回实际希伯来字形边缘。
+    /// 参数说明:
+    /// - local: 完整逻辑行内的 UTF-16 位置。
+    /// - downstream: 原生调用方采用的视觉亲和性。
+    /// 返回：当前已确认的光标矩形，几何证据失效时为空矩形。
+    func caret(at local: Int, downstream: Bool) -> NSRect {
+        let unit = min(characterCount, max(0, local))
+        project(covering: unit...min(characterCount, unit + 1))
+        guard unavailableReason == nil else {
+            return .zero
+        }
+        return native.caret(at: unit - units.lowerBound, downstream: downstream).offsetBy(dx: offsetX, dy: 0)
+    }
+
+    /// 业务作用：仅将当前原生片段内的真实选区绘制在完整右到左行坐标中。
+    /// 参数说明:
+    /// - selection: 原文的 UTF-8 选择范围。
+    /// 返回：与现有窗口相交的已确认选择矩形。
+    func selectionRects(_ selection: ByteRange) -> [NSRect] {
+        let first = max(selection.lower, renderedRange.lower)
+        let last = min(selection.upper, renderedRange.upper)
+        guard unavailableReason == nil, last > first else {
+            return []
+        }
+        return native.selectionRects(ByteRange(first, last)).map { $0.offsetBy(dx: offsetX, dy: 0) }
+    }
+
+    /// 业务作用：可见字符读取限制在当前原生窗口，保留真实的右到左定位和原字节。
+    /// 参数说明:
+    /// - viewport: 完整逻辑行内的可见矩形。
+    /// 返回：当前屏幕所覆盖的真实原字节范围；无交集或缺少几何证据时为空。
+    func visibleByteRanges(in viewport: NSRect) -> [ByteRange] {
+        guard unavailableReason == nil, viewport.minX.isFinite, viewport.maxX.isFinite,
+            viewport.maxX > 0, viewport.minX < width, viewport.maxY > 0, viewport.minY < height
+        else {
+            return []
+        }
+        let first = max(units.lowerBound, position(at: viewport.maxX))
+        let last = min(units.upperBound, position(at: viewport.minX) + 1)
+        guard first < last, let lower = source.byte(at: first), let upper = source.byte(at: last) else {
+            return []
+        }
+        return [ByteRange(lower, upper)]
+    }
+
+    /// 业务作用：原生窗口沿固定右到左位置绘制真实字形，不重排行内原文。
+    /// 参数说明:
+    /// - origin: 当前逻辑行在编辑器中的屏幕原点。
+    /// - context: 实际的原生绘制上下文。
+    /// 返回：仅绘制已经验证可见的原生正文。
+    func draw(at origin: NSPoint, in context: CGContext) {
+        native.draw(at: NSPoint(x: origin.x + offsetX, y: origin.y), in: context)
+    }
+
+    /// 业务作用：选区前景复用与正文相同的实际字形、方向及平移量。
+    /// 参数说明:
+    /// - origin: 当前逻辑行在编辑视图中的原点。
+    /// - color: 来源主题的实际选择前景色。
+    /// - context: 已裁剪为原选区字形矩形的绘制上下文。
+    /// 返回：只调整选区前景，不改变编码或字形映射。
+    func drawForeground(at origin: NSPoint, color: NSColor, in context: CGContext) {
+        native.drawForeground(at: NSPoint(x: origin.x + offsetX, y: origin.y), color: color, in: context)
+    }
+
+    /// 业务作用：二分查找从逻辑右端到所给物理 x 不超过的完整原文字符数。
+    /// 参数说明:
+    /// - x: 已确认有限的完整逻辑行横坐标。
+    /// 返回：同一原文索引内、按右到左计算的 UTF-16 位置。
+    private func position(at x: CGFloat) -> Int {
+        let distance = min(width, max(0, width - x))
+        var first = 0
+        var last = characterCount
+        while first < last {
+            let middle = first + (last - first + 1) / 2
+            if let prefix = metrics.distance(in: source, through: middle), prefix <= distance {
+                first = middle
+            }
+            else {
+                last = middle - 1
+            }
+        }
+        return first
+    }
+
+    /// 业务作用：仅排版覆盖本次命中或显示所需的连续原文，切片必须重现完整行的实际字形间距。
+    /// 参数说明:
+    /// - requested: 必须完整覆盖的逻辑 UTF-16 端点范围。
+    /// 返回：更新安全的原生窗口。原文、几何或容量不符时保留旧数据并撤回坐标权限。
+    private func project(covering requested: ClosedRange<Int>) {
+        if requested.lowerBound >= units.lowerBound, requested.upperBound <= units.upperBound {
+            unavailableReason = nil
+            return
+        }
+        let maximum = EditorNativeLayoutPolicy.maximumWindowCharacters
+        let needed = requested.upperBound - requested.lowerBound
+        guard needed <= maximum else {
+            unavailableReason = "超长希伯来文行的视口超过原生窗口容量。"
+            return
+        }
+        let count = min(characterCount, min(maximum, max(4096, needed + 1024)))
+        let start = min(characterCount - count, max(0, requested.lowerBound - (count - needed) / 2))
+        let end = start + count
+        guard let lower = source.byte(at: start), let upper = source.byte(at: end),
+            let first = metrics.distance(in: source, through: start),
+            let last = metrics.distance(in: source, through: end)
+        else {
+            unavailableReason = "超长希伯来文行缺少有效的原字节边界。"
+            return
+        }
+        let next = LineLayout(
+            snapshot: snapshot,
+            range: ByteRange(lower, upper),
+            font: font,
+            fontZoomAdjustment: fontZoomAdjustment,
+            width: last - first + 32,
+            tokens: [],
+            rtl: true,
+            appearance: appearance,
+            theme: theme,
+            language: language
+        )
+        let right = next.caret(at: 0).minX
+        // 实际片段必须仍是单行且含完整终点，失败不能用原来的局部片段解释新位置。
+        guard next.isSingleVisualLine, next.characterCount == end - start,
+            abs(right - next.caret(at: end - start).minX - (last - first)) < 0.04,
+            abs(next.height - native.height) < 0.04
+        else {
+            unavailableReason = "超长希伯来文行无法确认当前窗口的原生坐标。"
+            return
+        }
+        units = start..<end
+        offsetX = width - first - right
+        native = next
+        unavailableReason = nil
+    }
+}
+
+@MainActor
+private struct HebrewAdvances {
+    let letter: CGFloat
+    let space: CGFloat
+
+    /// 业务作用：用同一原生字体确认全部基本希伯来字母相邻语境及空格的插入点，避免把字体级联差异放大到远处。
+    /// 参数说明:
+    /// - font: 已按当前主题和缩放解析的实际编辑字体。
+    /// - appearance: 当前编辑视图的真实外观。
+    /// 返回：所有字形语境都符合两种稳定步距时提供度量，否则为空。
+    init?(font: NSFont, appearance: NSAppearance) {
+        let letters = (0x05D0...0x05EA).compactMap { UnicodeScalar($0).map(String.init) } + [" "]
+        let pairs = letters.flatMap { first in letters.map { second in first + second } }
+        let sample = "א א " + pairs.joined() + "  " + pairs.reversed().joined() + " "
+        let text = PieceTree(sample)
+        let layout = LineLayout(
+            snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: text),
+            range: ByteRange(0, text.byteCount),
+            font: font,
+            width: 1_000_000,
+            tokens: [],
+            rtl: true,
+            appearance: appearance
+        )
+        guard layout.isSingleVisualLine, layout.characterCount == text.utf16Count else {
+            return nil
+        }
+        let right = layout.caret(at: 0).minX
+        let next = layout.caret(at: 1).minX
+        let letter = right - next
+        let space = next - layout.caret(at: 2).minX
+        guard letter.isFinite, space.isFinite, letter > 0, space > 0 else {
+            return nil
+        }
+        var x = right
+        for (index, unit) in sample.utf16.enumerated() {
+            x -= unit == 32 ? space : letter
+            guard abs(layout.caret(at: index + 1).minX - x) < 0.025 else {
+                return nil
+            }
+        }
+        self.letter = letter
+        self.space = space
+    }
+
+    /// 业务作用：按实际两种字形步距计算距逻辑右端的像素位置，不扫描或调换原文。
+    /// 参数说明:
+    /// - source: 当前完整右到左原文证据。
+    /// - unit: 要测量的逻辑 UTF-16 端点。
+    /// 返回：实际累计像素距离，缺少原边界时为空。
+    func distance(in source: PlainHebrewLine, through unit: Int) -> CGFloat? {
+        source.counts(before: unit).map { CGFloat($0.letters) * letter + CGFloat($0.spaces) * space }
+    }
+}
