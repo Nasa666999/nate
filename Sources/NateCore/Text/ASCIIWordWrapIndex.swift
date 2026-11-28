@@ -10,6 +10,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     public let combiningPairs: [UInt32]
     public let usesFullWidthFont: Bool
     public let mixedHanMetrics: MixedHanWrapMetrics?
+    public let hebrewMarkedPairs: [UInt32]
     private let totalHeight: Double
 
     private struct Anchor: Sendable {
@@ -32,7 +33,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case mixedHanTabs(MixedHanWrapMetrics, HanTabColumns.Metrics, contentEnd: Int, containsTab: Bool)
         case tabbed(width: Int, contentEnd: Int, narrowLetters: Bool)
         case combining(width: Int?, contentEnd: Int)
-        case hebrew(HebrewWrapMetrics)
+        case hebrew(HebrewWrapMetrics, marked: Bool)
         case hebrewTabs(HebrewWrapMetrics, HanTabColumns.Metrics, contentEnd: Int)
     }
 
@@ -67,14 +68,14 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 返回：希伯来语索引的原生度量，其它脚本为空。
     public var hebrewMetrics: HebrewWrapMetrics? {
         switch script {
-        case .hebrew(let metrics), .hebrewTabs(let metrics, _, _):
+        case .hebrew(let metrics, _), .hebrewTabs(let metrics, _, _):
             return metrics
         default:
             return nil
         }
     }
 
-    /// 业务作用：为只含基本希伯来字母及空格的长行建立真实原字节的右到左视觉断点。
+    /// 业务作用：让基本希伯来字母、已确认的单附标及空格沿完整字形簇的原字节端点软换行。
     /// 参数说明:
     /// - text: 同一已提交不可变正文。
     /// - range: 完整逻辑行的原字节范围，排除物理行结束符。
@@ -454,11 +455,10 @@ public struct ASCIIWordWrapIndex: Sendable {
         }
         let script: Script
         if let hebrew {
-            guard hebrew.source.range == range, hebrew.source.matches(text), hebrew.source.markedPairs.isEmpty
-            else {
+            guard hebrew.source.range == range, hebrew.source.matches(text) else {
                 return nil
             }
-            script = .hebrew(hebrew.metrics)
+            script = .hebrew(hebrew.metrics, marked: !hebrew.source.markedPairs.isEmpty)
         }
         else if let hebrewTabs {
             let source = hebrewTabs.source
@@ -621,6 +621,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         combiningPairs = combining?.combiningPairs ?? []
         usesFullWidthFont = script == .han
         mixedHanMetrics = mixedHan
+        hebrewMarkedPairs = hebrew?.source.markedPairs ?? []
         totalHeight = height
     }
 

@@ -134,7 +134,9 @@ final class WrappedASCIIWindow: LongLineProjection {
             // 视图字体或宽度已变化时不能沿旧索引回放原生断点。
             guard hebrew.width == Double(containerWidth),
                 let measured = HebrewAdvances(font: actual, appearance: appearance),
-                Double(measured.letter) == hebrew.letterAdvance, Double(measured.space) == hebrew.spaceAdvance
+                Double(measured.letter) == hebrew.letterAdvance,
+                Double(measured.space) == hebrew.spaceAdvance,
+                measured.proves(wordIndex?.hebrewMarkedPairs ?? [], font: actual, appearance: appearance)
             else {
                 return nil
             }
@@ -232,6 +234,7 @@ final class WrappedASCIIWindow: LongLineProjection {
             measured = native.hebrewWrapping(
                 hebrew,
                 tabWidth: wordIndex?.tabWidth,
+                marked: wordIndex?.hebrewMarkedPairs.isEmpty == false,
                 indexedRows: indexedRows,
                 expected: nil
             )
@@ -430,10 +433,30 @@ final class WrappedASCIIWindow: LongLineProjection {
         guard unavailableReason == nil else {
             return []
         }
-        return native.visibleByteRanges(
+        let slices = native.visibleByteRanges(
             in: viewport.offsetBy(dx: 0, dy: -offsetY),
             clipsOrderedText: wordIndex?.hebrewMetrics != nil
         )
+        guard wordIndex?.hebrewMarkedPairs.isEmpty == false else {
+            return slices
+        }
+        let rendered = native.content.rendered.string as NSString
+        // 局部命中可落在附标的 UTF-16 位置，可见原字节范围仍须覆盖整个字形簇。
+        return slices.compactMap { range in
+            guard let raw = snapshot.text.nsRange(range) else {
+                return nil
+            }
+            let local = NSRange(location: raw.location - native.originUTF16, length: raw.length)
+            guard local.location >= 0, local.location <= rendered.length,
+                local.length <= rendered.length - local.location
+            else {
+                return nil
+            }
+            let expanded = rendered.rangeOfComposedCharacterSequences(for: local)
+            return snapshot.text.byteRange(
+                NSRange(location: expanded.location + native.originUTF16, length: expanded.length)
+            )
+        }
     }
 
     /// 业务作用：在完整逻辑行的正确纵坐标呈现局部原生段落。
@@ -552,6 +575,7 @@ final class WrappedASCIIWindow: LongLineProjection {
             measured = candidate.hebrewWrapping(
                 hebrew,
                 tabWidth: wordIndex?.tabWidth,
+                marked: wordIndex?.hebrewMarkedPairs.isEmpty == false,
                 indexedRows: indexedRows,
                 expected: metrics
             )

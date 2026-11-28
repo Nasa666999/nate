@@ -434,7 +434,7 @@ final class LineLayout {
     /// 业务作用：空白标记只读取当前视口覆盖的真实视觉行，不因一个逻辑行很长就展开全部正文。
     /// 参数说明:
     /// - viewport: 相对逻辑段落起点的实际视口。
-    /// - clipsOrderedText: 调用方已确认当前窗口全部字形均为单向且每字形占一个 UTF-16 单元时为真。
+    /// - clipsOrderedText: 已确认窗口字形保持同一方向时为真，组合调用方须继续确认簇边界。
     /// 返回：完整 UTF-8 可见范围列表，不改变逻辑行或原选择。
     func visibleByteRanges(in viewport: NSRect, clipsOrderedText: Bool = false) -> [ByteRange] {
         guard unavailableReason == nil else {

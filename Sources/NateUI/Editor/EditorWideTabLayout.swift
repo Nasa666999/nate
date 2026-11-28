@@ -188,7 +188,7 @@ extension EditorView {
                     let hebrew = try PlainHebrewLine(
                         text: snapshot.text,
                         range: key.range,
-                        permitsSingleMarks: rightToLeftWrapWidth == nil,
+                        permitsSingleMarks: true,
                         deadline: deadline
                     )
                     return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil, hebrew: hebrew)

@@ -67,8 +67,8 @@ extension ASCIIWordWrapIndex {
                     combinesMarks: true
                 )
             }
-            if case .hebrew(let metrics) = script {
-                return try nextHebrewRow(after: start, metrics: metrics)
+            if case .hebrew(let metrics, let marked) = script {
+                return try nextHebrewRow(after: start, metrics: metrics, acceptsMarkedClusters: marked)
             }
             if case .hebrewTabs(let metrics, let grid, let contentEnd) = script {
                 return try nextHebrewTabbedRow(
@@ -123,8 +123,13 @@ extension ASCIIWordWrapIndex {
         /// 参数说明:
         /// - start: 前一已确认视觉行的末端或逻辑行首。
         /// - metrics: 当前真实容器宽度和两类字形步距。
+        /// - acceptsMarkedClusters: 同一来源已证明可含单个希伯来附标时为真。
         /// 返回：包含实际尾随空格的原字节断点及字符数；不支持的字节或超长行整体拒绝。
-        private mutating func nextHebrewRow(after start: Int, metrics: HebrewWrapMetrics) throws -> (
+        private mutating func nextHebrewRow(
+            after start: Int,
+            metrics: HebrewWrapMetrics,
+            acceptsMarkedClusters: Bool
+        ) throws -> (
             end: Int, cells: Int
         ) {
             var position = start
@@ -151,7 +156,12 @@ extension ASCIIWordWrapIndex {
                     else {
                         throw Refusal.character
                     }
-                    position += 2
+                    // 附标与基字母一并跨过，溢出回退也只能落在完整字形簇后。
+                    let marked =
+                        acceptsMarkedClusters && position + 3 < range.upper
+                        && PlainHebrewLine.mark(byte(at: position + 2), following: byte(at: position + 3))
+                            != nil
+                    position += marked ? 4 : 2
                 }
                 letters = nextLetters
                 spaces = nextSpaces

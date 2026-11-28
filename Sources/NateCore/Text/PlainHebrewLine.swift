@@ -216,7 +216,7 @@ public struct PlainHebrewLine: Sendable {
     /// - first: 当前候选标量的首原字节。
     /// - following: 紧邻的下一原字节。
     /// 返回：受支持的单附标标量；其它词形和控制字符为空。
-    private static func mark(_ first: UInt8, following: UInt8) -> UInt16? {
+    static func mark(_ first: UInt8, following: UInt8) -> UInt16? {
         if first == 214, (176...189).contains(following) || following == 191 {
             return 0x05B0 + UInt16(following - 176)
         }
