@@ -9,6 +9,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     public let narrowScalars: [UInt16]
     public let combiningPairs: [UInt32]
     public let usesFullWidthFont: Bool
+    public let containsExtendedIdeographs: Bool
     public let mixedHanMetrics: MixedHanWrapMetrics?
     public let hebrewMarkedPairs: [UInt32]
     public let hebrewMarkedDoubles: [UInt64]
@@ -813,6 +814,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         self.narrowScalars = narrowScalars
         combiningPairs = combining?.combiningPairs ?? []
         usesFullWidthFont = script == .han
+        containsExtendedIdeographs =
+            han?.containsExtendedIdeographs == true || narrowTabs?.containsExtendedIdeographs == true
         mixedHanMetrics = mixedHan
         hebrewMarkedPairs =
             hebrew?.source.markedPairs ?? mixedHebrew?.source.markedPairs ?? hebrewTabs?.source

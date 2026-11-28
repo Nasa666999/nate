@@ -113,7 +113,7 @@ struct MonospaceLineBreaks: Sendable {
     /// - second: 候选标量的后继字节。
     /// 返回：完整三字节标量属于 U+4E00 至 U+9FFF 时为真。
     private static func isUnifiedIdeograph(_ first: UInt8, second: UInt8) -> Bool {
-        (229...233).contains(first) || first == 228 && second >= 184
+        PieceNode.ideographContent(first: first, second: second) != nil
     }
 
     /// 业务作用：分页仅在普通字母数字通道重启，避免上下文字符跨越页边改变断行。

@@ -226,6 +226,7 @@ public struct HanTabColumns: Sendable {
     public let logicalColumnCount: Int
     public let width: Double
     public let hasFullWidthCharacters: Bool
+    public let containsExtendedIdeographs: Bool
     public let containsTab: Bool
     public let narrowScalars: [UInt16]
     public let hebrewMarkedPairs: [UInt32]
@@ -368,6 +369,7 @@ public struct HanTabColumns: Sendable {
         var cursor = Cursor()
         var checkpoints = [cursor]
         var foundSecondWidth = false
+        var containsExtendedIdeographs = false
         var foundTab = false
         var narrow: Set<UInt16> = []
         var clusters = HebrewMarkCollector()
@@ -442,6 +444,8 @@ public struct HanTabColumns: Sendable {
                         }
                         size = 3
                         foundSecondWidth = true
+                        containsExtendedIdeographs =
+                            containsExtendedIdeographs || (0x3400...0x4DBF).contains(scalar)
                     }
                     cursor.advance(in: bytes, at: index, using: metrics, hebrew: hebrewLetters)
                     if cursor.character.isMultiple(of: Self.interval) {
@@ -467,6 +471,7 @@ public struct HanTabColumns: Sendable {
         logicalColumnCount = cursor.logical
         width = cursor.distance(using: metrics)
         hasFullWidthCharacters = foundSecondWidth && !hebrewLetters
+        self.containsExtendedIdeographs = containsExtendedIdeographs
         containsTab = foundTab
         narrowScalars = narrow.sorted()
         hebrewMarkedPairs = clusters.pairs.sorted()

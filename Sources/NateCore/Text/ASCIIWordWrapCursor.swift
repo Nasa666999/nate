@@ -688,7 +688,7 @@ extension ASCIIWordWrapIndex {
                 throw Refusal.character
             }
             let scalar = hanScalar(at: offset)
-            if scalar == 0x3000 || (0x4E00...0x9FFF).contains(scalar) {
+            if scalar == 0x3000 || PlainHanLine.isUnifiedIdeograph(scalar) {
                 return (true, scalar == 0x3000)
             }
             guard PlainHanLine.usesHanFont(scalar) else {

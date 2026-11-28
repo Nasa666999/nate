@@ -40,7 +40,8 @@ struct NativeHanProjection {
             // 混排索引的原文字形只有在本视图可复现已确认步距时才可用于光标和矩形编辑。
             if tabbed.hasFullWidthCharacters {
                 guard let fullWidth = NativeHanLineFont.resolve(from: base),
-                    tabbed.metrics.hanAdvance == fullWidth.advance
+                    tabbed.metrics.hanAdvance == fullWidth.advance,
+                    !tabbed.containsExtendedIdeographs || fullWidth.permitsExtensionA
                 else {
                     return nil
                 }
@@ -71,7 +72,9 @@ struct NativeHanProjection {
             }
             source = .tabbed(tabbed)
         }
-        else if let plain, let fullWidth = NativeHanLineFont.resolve(from: base) {
+        else if let plain, let fullWidth = NativeHanLineFont.resolve(from: base),
+            !plain.containsExtendedIdeographs || fullWidth.permitsExtensionA
+        {
             source = .plain(plain, fullWidth)
             font = fullWidth
         }

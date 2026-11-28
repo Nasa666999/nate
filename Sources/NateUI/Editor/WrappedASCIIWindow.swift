@@ -125,6 +125,12 @@ final class WrappedASCIIWindow: LongLineProjection {
             }
             han = nil
         }
+        // 基本汉字和扩展 A 必须共享已确认的级联字体及原生步距，缺少证据时不能发布断点和光标位置。
+        let needsExtensionA =
+            ideographs?.containsExtendedIdeographs == true || wordIndex?.containsExtendedIdeographs == true
+        guard !needsExtensionA || han?.permitsExtensionA == true else {
+            return nil
+        }
         // 断行必须拥有完整原文与实际字体证据，基本汉字的真实步距来自已确认的级联字体。
         guard range.count > EditorNativeLayoutPolicy.maximumParagraphBytes,
             snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes,

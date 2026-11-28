@@ -17,6 +17,7 @@ final class PieceNode: Sendable {
     let printableASCII: Bool
     let alphanumericASCII: Bool
     let unifiedIdeographs: Bool
+    let extendedIdeographs: Bool
     let horizontalASCIIWhitespace: Bool
     let onlyASCIITabs: Bool
 
@@ -52,7 +53,9 @@ final class PieceNode: Sendable {
         fingerprintPower = power
         self.printableASCII = printableASCII
         self.alphanumericASCII = alphanumericASCII
-        unifiedIdeographs = utf16Count == count / 3 && Self.onlyUnifiedIdeographs(bytes[...])
+        let ideographs = utf16Count == count / 3 ? Self.unifiedIdeographContent(bytes[...]) : nil
+        unifiedIdeographs = ideographs != nil
+        extendedIdeographs = ideographs == true
         horizontalASCIIWhitespace = bytes.allSatisfy { $0 == 9 || $0 == 32 }
         onlyASCIITabs = horizontalASCIIWhitespace && bytes.allSatisfy { $0 == 9 }
     }
@@ -77,25 +80,50 @@ final class PieceNode: Sendable {
         printableASCII = left.printableASCII && right.printableASCII
         alphanumericASCII = left.alphanumericASCII && right.alphanumericASCII
         unifiedIdeographs = left.unifiedIdeographs && right.unifiedIdeographs
+        extendedIdeographs = unifiedIdeographs && (left.extendedIdeographs || right.extendedIdeographs)
         horizontalASCIIWhitespace = left.horizontalASCIIWhitespace && right.horizontalASCIIWhitespace
         onlyASCIITabs = left.onlyASCIITabs && right.onlyASCIITabs
     }
 
-    /// 业务作用：为每个共享正文节点确定是否可按固定三字节宽度投影基本统一汉字。
+    /// 业务作用：为共享正文节点确认可按固定三字节宽度投影的基本统一汉字及扩展 A。
     /// 参数说明:
     /// - bytes: 已经验证为完整 UTF-8 的一个有界叶片范围。
-    /// 返回：每个实际原标量都在 U+4E00 至 U+9FFF 时为真。
+    /// 返回：包含的每个原标量均为受支持统一汉字时为真。
     static func onlyUnifiedIdeographs(_ bytes: ArraySlice<UInt8>) -> Bool {
+        unifiedIdeographContent(bytes) != nil
+    }
+
+    /// 业务作用：在不可变叶片缓存全汉字行的字体资格，跨节点共享时仍能确认扩展字形要求。
+    /// 参数说明:
+    /// - bytes: 由正文树确认完整且连续的 UTF-8 范围。
+    /// 返回：非全汉字时为空，纯基本字形为假，包含扩展 A 时为真。
+    private static func unifiedIdeographContent(_ bytes: ArraySlice<UInt8>) -> Bool? {
         guard bytes.count.isMultiple(of: 3) else {
+            return nil
+        }
+        var needsExtendedFont = false
+        for position in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
+            guard let extended = ideographContent(first: bytes[position], second: bytes[position + 1]) else {
+                return nil
+            }
+            needsExtendedFont = needsExtendedFont || extended
+        }
+        return needsExtendedFont
+    }
+
+    /// 业务作用：以原 UTF-8 前缀严格区分基本统一汉字、扩展 A 及夹在两者之间的其它字符。
+    /// 参数说明:
+    /// - first: 当前完整标量的首字节。
+    /// - second: 该标量的第二字节。
+    /// 返回：基本统一汉字为假，扩展 A 为真，其余为空。
+    static func ideographContent(first: UInt8, second: UInt8) -> Bool? {
+        if (229...233).contains(first) || (first == 228 && second >= 184) {
             return false
         }
-        for position in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
-            let first = bytes[position]
-            if !(229...233).contains(first), first != 228 || bytes[position + 1] < 184 {
-                return false
-            }
+        if (first == 227 && second >= 144) || (first == 228 && second <= 182) {
+            return true
         }
-        return true
+        return nil
     }
 
     /// 业务作用：在不可变正文中固定能够复用等宽软换行证据的字母与数字范围。

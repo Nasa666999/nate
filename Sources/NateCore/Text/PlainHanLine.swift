@@ -4,6 +4,7 @@ public struct PlainHanLine: Sendable {
     public let range: ByteRange
     public let characterCount: Int
     public let containsOnlyUnifiedIdeographs: Bool
+    public let containsExtendedIdeographs: Bool
     let containsFullwidthPunctuation: Bool
     private let sourceIdentity: UUID
     private let text: PieceTree
@@ -16,7 +17,7 @@ public struct PlainHanLine: Sendable {
         case scalar
     }
 
-    /// 业务作用：后台确认完整长行只包含独立可打印 ASCII、基本统一汉字及明确全角标点，建立有界原字节索引。
+    /// 业务作用：后台确认完整长行只包含独立可打印 ASCII、受支持统一汉字及明确全角标点，建立有界原字节索引。
     /// 参数说明:
     /// - source: 当前文档的不可变正文。
     /// - range: 逻辑行正文的 UTF-8 范围，排除物理行尾。
@@ -45,6 +46,7 @@ public struct PlainHanLine: Sendable {
             text = slice
             characterCount = range.count / 3
             containsOnlyUnifiedIdeographs = true
+            containsExtendedIdeographs = slice.root.extendedIdeographs
             containsFullwidthPunctuation = false
             checkpoints = []
             return
@@ -52,6 +54,7 @@ public struct PlainHanLine: Sendable {
         var bytes = 0
         var characters = 0
         var containsFullwidthPunctuation = false
+        var containsExtendedIdeographs = false
         var next = Self.interval
         var checkpoints = [0]
         checkpoints.reserveCapacity(1 + slice.utf16Count / Self.interval)
@@ -76,8 +79,10 @@ public struct PlainHanLine: Sendable {
                     if (32...126).contains(leading) {
                         size = 1
                     }
-                    // UTF-8 已由正文树验证。E4 B8 80 至 E9 BF BF 是 BMP 的基本统一汉字区间。
-                    else if (229...233).contains(leading) || (leading == 228 && data[index + 1] >= 184) {
+                    else if index + 2 < data.count,
+                        let extended = PieceNode.ideographContent(first: leading, second: data[index + 1])
+                    {
+                        containsExtendedIdeographs = containsExtendedIdeographs || extended
                         size = 3
                     }
                     else if leading == 227 || leading == 239 {
@@ -112,6 +117,7 @@ public struct PlainHanLine: Sendable {
         self.text = slice
         self.characterCount = characters
         containsOnlyUnifiedIdeographs = false
+        self.containsExtendedIdeographs = containsExtendedIdeographs
         self.containsFullwidthPunctuation = containsFullwidthPunctuation
         self.checkpoints = checkpoints
     }
@@ -119,9 +125,17 @@ public struct PlainHanLine: Sendable {
     /// 业务作用：原字节索引和原生属性使用同一全角字符集合，窗口不能采用索引未覆盖的字体度量。
     /// 参数说明:
     /// - scalar: 已验证的单个 UTF-16 单元。
-    /// 返回：属于基本统一汉字或明确支持的全角标点时为真。
+    /// 返回：属于受支持统一汉字或明确支持的全角标点时为真。
     public static func usesHanFont(_ scalar: UInt16) -> Bool {
-        (0x4E00...0x9FFF).contains(scalar) || punctuationScalars.contains(scalar)
+        isUnifiedIdeograph(scalar) || punctuationScalars.contains(scalar)
+    }
+
+    /// 业务作用：统一原文和断行索引的汉字范围，避免夹在两个区块之间的符号获得相同宽度资格。
+    /// 参数说明:
+    /// - scalar: 已确认的一个原 UTF-16 标量。
+    /// 返回：基本统一汉字或扩展 A 时为真。
+    static func isUnifiedIdeograph(_ scalar: UInt16) -> Bool {
+        (0x4E00...0x9FFF).contains(scalar) || (0x3400...0x4DBF).contains(scalar)
     }
 
     /// 业务作用：排版只能使用建立索引时的不可变正文根，相同长度的新修订也需重新测量。
