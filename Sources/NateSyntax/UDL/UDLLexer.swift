@@ -366,7 +366,8 @@ public enum UDLLexer {
                 )
                 continue
             }
-            if nesting & 0x4000000 != 0, i == 0 || !word(bytes[i - 1]) {
+            // 普通标点仍属于当前候选词，只有实际空白或已确认的前向符号之后才能开始数值。
+            if nesting & 0x4000000 != 0, backwardStart {
                 let identity = context?.ruleKey ?? "DEFAULT"
                 let key = context?.style ?? "DEFAULT"
                 var ends: Set<UInt8>

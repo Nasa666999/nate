@@ -56,12 +56,4 @@ extension UDLLexer {
         )
     }
 
-    /// 业务作用：规则边界按标识符字节判断，不切开 UTF-8。
-    /// 参数说明:
-    /// - byte: 邻接字节。
-    /// 返回：可构成词的字节。
-    static func word(_ byte: UInt8) -> Bool {
-        (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) || byte == 95
-            || byte >= 128
-    }
 }
