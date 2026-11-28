@@ -55,6 +55,30 @@ public struct HanTabColumns: Sendable {
             }
             return cursor.distance(using: self)
         }
+
+        /// 业务作用：以当前视觉行的右端为制表原点复验希伯来文原生窗口的横向范围。
+        /// 参数说明:
+        /// - units: 一条完整视觉行中的实际希伯来字母、普通空格与真实 Tab。
+        /// 返回：当前右端至真实行末的像素距离；词形或范围不受支持时为空。
+        public func hebrewVisualWidth(of units: String.UTF16View) -> Double? {
+            guard units.count <= ASCIIWordWrapIndex.maximumRowBytes else {
+                return nil
+            }
+            var cursor = Cursor()
+            for unit in units {
+                switch unit {
+                case 9:
+                    cursor.advance(9, using: self, hebrew: true)
+                case 32:
+                    cursor.addASCII(1)
+                case 0x05D0...0x05EA:
+                    cursor.addHan(byteCount: 2)
+                default:
+                    return nil
+                }
+            }
+            return cursor.distance(using: self)
+        }
     }
 
     struct Cursor: Sendable {
@@ -159,7 +183,7 @@ public struct HanTabColumns: Sendable {
     private let sourceIdentity: UUID
     private let text: PieceTree
     private let checkpoints: [Cursor]
-    private let hebrewLetters: Bool
+    let hebrewLetters: Bool
     private static let interval = 2048
 
     private enum UnsupportedText: Error {

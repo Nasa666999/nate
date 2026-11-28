@@ -70,6 +70,14 @@ extension ASCIIWordWrapIndex {
             if case .hebrew(let metrics) = script {
                 return try nextHebrewRow(after: start, metrics: metrics)
             }
+            if case .hebrewTabs(let metrics, let grid, let contentEnd) = script {
+                return try nextHebrewTabbedRow(
+                    after: start,
+                    metrics: metrics,
+                    grid: grid,
+                    contentEnd: contentEnd
+                )
+            }
             if punctuation != nil {
                 return try nextPunctuationRow(after: start, columns: columns)
             }
@@ -162,6 +170,73 @@ extension ASCIIWordWrapIndex {
                 return lastSpace
             }
             return (position, letters + spaces)
+        }
+
+        /// 业务作用：真实 Tab 以当前视觉行右端为原点，超宽 Tab 可作为独立视觉行且保持原字节。
+        /// 参数说明:
+        /// - start: 已确认的当前视觉行首。
+        /// - metrics: 当前实际容器的宽度及实测字形步距。
+        /// - grid: 同一语言的像素制表栅格。
+        /// - contentEnd: 整段最后一个非空白之后的原始端点。
+        /// 返回：真实视觉断点及字符数；出现未知字形或窗口容量不足时拒绝继续。
+        private mutating func nextHebrewTabbedRow(
+            after start: Int,
+            metrics: HebrewWrapMetrics,
+            grid: HanTabColumns.Metrics,
+            contentEnd: Int
+        ) throws -> (end: Int, cells: Int) {
+            var point = HanTabColumns.Cursor()
+            var lastBreak: (end: Int, cells: Int)?
+            while start + point.byte < range.upper {
+                let position = start + point.byte
+                if start == range.lower, position >= contentEnd {
+                    // 唯一视觉行的段落尾部保留实际制表与空格，但完整窗口必须在预算内。
+                    guard range.upper - start <= ASCIIWordWrapIndex.maximumRowBytes else {
+                        throw Refusal.row
+                    }
+                    return (range.upper, point.character + range.upper - position)
+                }
+                let scalar = byte(at: position)
+                guard
+                    scalar == 9 || scalar == 32
+                        || position + 1 < range.upper
+                            && PlainHebrewLine.contains(scalar, following: byte(at: position + 1))
+                else {
+                    throw Refusal.character
+                }
+                var next = point
+                next.advance(scalar, using: grid, hebrew: true)
+                if next.distance(using: grid) > metrics.width {
+                    if scalar == 9 {
+                        if position == start {
+                            // 保留整枚超宽 Tab，不能在原字节内部制造视觉断点。
+                            return try appendSpaces(
+                                after: position + 1,
+                                cells: next.character,
+                                lineStart: start,
+                                tabs: nil
+                            )
+                        }
+                        return (position, point.character)
+                    }
+                    if position > start {
+                        if scalar == 32 {
+                            return try appendSpaces(
+                                after: position,
+                                cells: point.character,
+                                lineStart: start,
+                                tabs: nil
+                            )
+                        }
+                        return lastBreak ?? (position, point.character)
+                    }
+                }
+                point = next
+                if scalar == 9 || scalar == 32 {
+                    lastBreak = (start + point.byte, point.character)
+                }
+            }
+            return (start + point.byte, point.character)
         }
 
         /// 业务作用：按真实原生标点机会选择视觉行断点，保留实际可悬挂的空格及必要的强制分行。

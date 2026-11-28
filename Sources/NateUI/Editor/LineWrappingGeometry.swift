@@ -5,11 +5,13 @@ extension LineLayout {
     /// 业务作用：以真实 TextKit 行逐一确认右到左断点、两类字形横距和纵向步距。
     /// 参数说明:
     /// - metrics: 同一原文窗口使用的真实容器和字体步距。
+    /// - tabWidth: 当前原文含真实 Tab 时的完整语言制表宽度。
     /// - indexedRows: 后台证明的每处完整原字节断点。
     /// - expected: 首个已发布窗口的纵向步距，为空时从第一条真实视觉行测量。
     /// 返回：供远端滚动和插入联动的原生行距；原始边界或实际排版不一致时为空。
     func hebrewWrapping(
         _ metrics: HebrewWrapMetrics,
+        tabWidth: Int?,
         indexedRows: [ByteRange],
         expected: WrappedASCIIGeometry?
     ) -> WrappedASCIIGeometry? {
@@ -25,6 +27,16 @@ extension LineLayout {
             return nil
         }
         let right = CGFloat(metrics.width)
+        let grid = tabWidth.flatMap {
+            HanTabColumns.Metrics(
+                asciiAdvance: metrics.spaceAdvance,
+                hanAdvance: metrics.letterAdvance,
+                tabWidth: $0
+            )
+        }
+        guard tabWidth == nil || grid != nil else {
+            return nil
+        }
         for (index, row) in nativeLines.enumerated() {
             let bytes = indexedRows[index]
             guard let start = content.snapshot.text.utf16Offset(byte: bytes.lower),
@@ -34,7 +46,17 @@ extension LineLayout {
             }
             let characters = end - start
             let letters = bytes.count - characters
-            let distance = CGFloat(metrics.distance(letters: letters, spaces: characters - letters))
+            let distance: CGFloat
+            if let grid {
+                let units = content.snapshot.text.text(in: bytes).utf16
+                guard let width = grid.hebrewVisualWidth(of: units) else {
+                    return nil
+                }
+                distance = CGFloat(width)
+            }
+            else {
+                distance = CGFloat(metrics.distance(letters: letters, spaces: characters - letters))
+            }
             let originY = CGFloat(index) * pitch
             // RTL 的插入点沿真实右缘反向移动，只有两端和行高均重合时才可发布片段。
             guard row.lower == start - originUTF16, row.upper == end - originUTF16,

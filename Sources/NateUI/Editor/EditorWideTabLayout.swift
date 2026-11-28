@@ -447,7 +447,7 @@ extension EditorView {
                     onCancel: { worker.cancel() }
                 )
                 try Task.checkCancellation()
-                if rightToLeft, let width = rightToLeftWrapWidth, let hebrew = measured.hebrew,
+                if rightToLeft, rightToLeftWrapWidth != nil || measured.hebrew == nil,
                     let self, self.wideTabKey(key.range) == key
                 {
                     let actual = EditorThemePresentation.baseFont(
@@ -456,58 +456,57 @@ extension EditorView {
                         language: self.language?.id,
                         adjustment: self.fontZoomAdjustment
                     )
-                    // 只在同一视图已确认两类字形步距后准备像素断点，迟到的宽度不能投影到当前页面。
-                    if let advances = HebrewAdvances(font: actual, appearance: self.effectiveAppearance),
-                        let metrics = HebrewWrapMetrics(
-                            width: Double(width),
-                            letterAdvance: Double(advances.letter),
-                            spaceAdvance: Double(advances.space)
-                        )
-                    {
-                        let index = Task.detached(priority: .userInitiated) {
-                            try ASCIIWordWrapIndex.withHebrewWords(
-                                text: snapshot.text,
-                                range: key.range,
-                                source: hebrew,
-                                metrics: metrics,
-                                deadline: deadline
-                            )
+                    // 后台只接收同一视图确认的实际步距。字体、容器与制表代次变化后均收回旧断点资格。
+                    if let advances = HebrewAdvances(font: actual, appearance: self.effectiveAppearance) {
+                        let plain = measured.hebrew
+                        let letter = Double(advances.letter)
+                        let space = Double(advances.space)
+                        let metrics = rightToLeftWrapWidth.flatMap {
+                            HebrewWrapMetrics(width: Double($0), letterAdvance: letter, spaceAdvance: space)
                         }
-                        measured.wordWrap = try await withTaskCancellationHandler(
+                        let index = Task.detached(priority: .userInitiated) {
+                            () throws -> (HanTabColumns?, ASCIIWordWrapIndex?) in
+                            let tabs =
+                                plain == nil
+                                ? try HanTabColumns.hebrew(
+                                    text: snapshot.text,
+                                    range: key.range,
+                                    letterAdvance: letter,
+                                    spaceAdvance: space,
+                                    tabWidth: width,
+                                    deadline: deadline
+                                ) : nil
+                            let wordWrap: ASCIIWordWrapIndex?
+                            if let metrics, let plain {
+                                wordWrap = try ASCIIWordWrapIndex.withHebrewWords(
+                                    text: snapshot.text,
+                                    range: key.range,
+                                    source: plain,
+                                    metrics: metrics,
+                                    deadline: deadline
+                                )
+                            }
+                            else if let metrics, let tabs {
+                                wordWrap = try ASCIIWordWrapIndex.withHebrewTabs(
+                                    text: snapshot.text,
+                                    range: key.range,
+                                    source: tabs,
+                                    metrics: metrics,
+                                    deadline: deadline
+                                )
+                            }
+                            else {
+                                wordWrap = nil
+                            }
+                            return (tabs, wordWrap)
+                        }
+                        let (tabs, wordWrap) = try await withTaskCancellationHandler(
                             operation: { try await index.value },
                             onCancel: { index.cancel() }
                         )
                         try Task.checkCancellation()
-                    }
-                }
-                if rightToLeft, rightToLeftWrapWidth == nil, measured.hebrew == nil,
-                    let self, self.wideTabKey(key.range) == key
-                {
-                    let actual = EditorThemePresentation.baseFont(
-                        self.font,
-                        theme: self.editorTheme?.definition,
-                        language: self.language?.id,
-                        adjustment: self.fontZoomAdjustment
-                    )
-                    // 逻辑列与视觉像素共用同一原文索引。后台只接收该视图已确认的步距，不读取 AppKit 对象。
-                    if let advances = HebrewAdvances(font: actual, appearance: self.effectiveAppearance) {
-                        let letter = Double(advances.letter)
-                        let space = Double(advances.space)
-                        let tabbed = Task.detached(priority: .userInitiated) {
-                            try HanTabColumns.hebrew(
-                                text: snapshot.text,
-                                range: key.range,
-                                letterAdvance: letter,
-                                spaceAdvance: space,
-                                tabWidth: width,
-                                deadline: deadline
-                            )
-                        }
-                        measured.hebrewTabs = try await withTaskCancellationHandler(
-                            operation: { try await tabbed.value },
-                            onCancel: { tabbed.cancel() }
-                        )
-                        try Task.checkCancellation()
+                        measured.hebrewTabs = tabs
+                        measured.wordWrap = wordWrap
                     }
                 }
                 if !rightToLeft, wrappingColumns == nil, measured.columns == nil, measured.han == nil,

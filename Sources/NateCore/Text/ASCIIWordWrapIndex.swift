@@ -33,6 +33,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case tabbed(width: Int, contentEnd: Int, narrowLetters: Bool)
         case combining(width: Int?, contentEnd: Int)
         case hebrew(HebrewWrapMetrics)
+        case hebrewTabs(HebrewWrapMetrics, HanTabColumns.Metrics, contentEnd: Int)
     }
 
     private let text: PieceTree
@@ -55,6 +56,9 @@ public struct ASCIIWordWrapIndex: Sendable {
         if case .combining(let width, _) = script {
             return width
         }
+        if case .hebrewTabs(_, let grid, _) = script {
+            return grid.tabWidth
+        }
         return nil
     }
 
@@ -62,10 +66,12 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 参数说明: 无。
     /// 返回：希伯来语索引的原生度量，其它脚本为空。
     public var hebrewMetrics: HebrewWrapMetrics? {
-        if case .hebrew(let metrics) = script {
+        switch script {
+        case .hebrew(let metrics), .hebrewTabs(let metrics, _, _):
             return metrics
+        default:
+            return nil
         }
-        return nil
     }
 
     /// 业务作用：为只含基本希伯来字母及空格的长行建立真实原字节的右到左视觉断点。
@@ -90,6 +96,32 @@ public struct ASCIIWordWrapIndex: Sendable {
             narrow: nil,
             han: nil,
             hebrew: (source, metrics),
+            deadline: deadline
+        )
+    }
+
+    /// 业务作用：希伯来文软换行中的真实 Tab 沿每条视觉行的右端重新寻找停靠点。
+    /// 参数说明:
+    /// - text: 完整且已提交的同一原文。
+    /// - range: 排除行结束符的完整原字节范围。
+    /// - source: 已确认基本希伯来字母、普通空格及真实 Tab 的全行逻辑列证据。
+    /// - metrics: 当前视图确认的实际容器宽度与两类字形步距。
+    /// - deadline: 全部视觉行和源文件资格的共同截止。
+    /// 返回：原字节与当前制表栅格匹配的完整断点，来源或度量不一致时为空。
+    public static func withHebrewTabs(
+        text: PieceTree,
+        range: ByteRange,
+        source: HanTabColumns,
+        metrics: HebrewWrapMetrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        try Self(
+            text: text,
+            range: range,
+            columns: metrics.columns,
+            narrow: nil,
+            han: nil,
+            hebrewTabs: (source, metrics),
             deadline: deadline
         )
     }
@@ -396,6 +428,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// - narrowTabs: 可选的已确认包含独立窄字母或全角字形的同源制表证明。
     /// - combining: 可选的同源组合字形边界及制表网格。
     /// - hebrew: 可选的同源希伯来字母证据及真实容器度量。
+    /// - hebrewTabs: 可选的希伯来字母与实际制表证据及右到左容器度量。
     /// - allowsPunctuation: 已请求逐页解释原生可用标点断行时为真。
     /// - deadline: 准备任务的共同截止。
     /// 返回：字体类别和所有边界已经核对的完整索引，超量或非法字符时拒绝。
@@ -410,6 +443,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         narrowTabs: HanTabColumns? = nil,
         combining: PlainCombiningLine? = nil,
         hebrew: (source: PlainHebrewLine, metrics: HebrewWrapMetrics)? = nil,
+        hebrewTabs: (source: HanTabColumns, metrics: HebrewWrapMetrics)? = nil,
         allowsPunctuation: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
@@ -424,6 +458,20 @@ public struct ASCIIWordWrapIndex: Sendable {
                 return nil
             }
             script = .hebrew(hebrew.metrics)
+        }
+        else if let hebrewTabs {
+            let source = hebrewTabs.source
+            let metrics = hebrewTabs.metrics
+            let grid = source.metrics
+            // 逻辑列必须来自同一个希伯来文范围，通用全角及 ASCII 证据不能代替当前制表网格。
+            guard source.hebrewLetters, source.containsTab, source.range == range,
+                source.matches(text, tabWidth: grid.tabWidth),
+                grid.asciiAdvance == metrics.spaceAdvance, grid.hanAdvance == metrics.letterAdvance
+            else {
+                return nil
+            }
+            let end = try Self.finalContentEnd(in: text, range: range, deadline: deadline)
+            script = .hebrewTabs(metrics, grid, contentEnd: end)
         }
         else if let han {
             guard han.range == range, han.matches(text) else {
@@ -564,9 +612,10 @@ public struct ASCIIWordWrapIndex: Sendable {
         self.anchors = anchors
         rowCount = row
         maximumRowLength = widest
+        let hebrewCharacters = hebrew?.source.characterCount ?? hebrewTabs?.source.characterCount
         characterCount =
             han?.characterCount ?? narrow?.characterCount ?? narrowTabs?.characterCount
-            ?? combining?.characterCount ?? hebrew?.source.characterCount ?? range.count
+            ?? combining?.characterCount ?? hebrewCharacters ?? range.count
         self.narrowScalars = narrowScalars
         combiningPairs = combining?.combiningPairs ?? []
         usesFullWidthFont = script == .han

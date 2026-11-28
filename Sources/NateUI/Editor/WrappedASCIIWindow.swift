@@ -155,12 +155,13 @@ final class WrappedASCIIWindow: LongLineProjection {
         if let wordIndex {
             if let width = wordIndex.tabWidth {
                 guard width == tabWidth,
-                    NativeMonospaceGeometry.provesTabStops(
-                        actual,
-                        width: width,
-                        advance: advance,
-                        appearance: appearance
-                    )
+                    hebrew != nil
+                        || NativeMonospaceGeometry.provesTabStops(
+                            actual,
+                            width: width,
+                            advance: advance,
+                            appearance: appearance
+                        )
                 else {
                     return nil
                 }
@@ -228,7 +229,12 @@ final class WrappedASCIIWindow: LongLineProjection {
         )
         let measured: WrappedASCIIGeometry?
         if let hebrew, let indexedRows {
-            measured = native.hebrewWrapping(hebrew, indexedRows: indexedRows, expected: nil)
+            measured = native.hebrewWrapping(
+                hebrew,
+                tabWidth: wordIndex?.tabWidth,
+                indexedRows: indexedRows,
+                expected: nil
+            )
         }
         else {
             measured = native.uniformWrapping(
@@ -543,7 +549,12 @@ final class WrappedASCIIWindow: LongLineProjection {
         // 不同片段都必须重现原来的断行端点和像素几何，失配时不会发布旧窗口之外的坐标。
         let measured: WrappedASCIIGeometry?
         if let hebrew, let indexedRows {
-            measured = candidate.hebrewWrapping(hebrew, indexedRows: indexedRows, expected: metrics)
+            measured = candidate.hebrewWrapping(
+                hebrew,
+                tabWidth: wordIndex?.tabWidth,
+                indexedRows: indexedRows,
+                expected: metrics
+            )
         }
         else {
             measured = candidate.uniformWrapping(
