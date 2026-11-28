@@ -6,6 +6,7 @@ public enum HanLogicalColumns: Sendable {
     case narrow(PlainNarrowUnicodeLine)
     case combining(PlainCombiningLine)
     case hebrew(PlainHebrewLine)
+    case mixedHebrew(MixedHebrewLine)
 
     /// 业务作用：逻辑列索引只绑定真实物理行的正文区间。
     /// 参数说明: 无。
@@ -17,6 +18,7 @@ public enum HanLogicalColumns: Sendable {
         case .narrow(let value): value.range
         case .combining(let value): value.range
         case .hebrew(let value): value.range
+        case .mixedHebrew(let value): value.range
         }
     }
 
@@ -32,6 +34,7 @@ public enum HanLogicalColumns: Sendable {
         case .narrow(let value): value.matches(text)
         case .combining(let value): value.matches(text, tabWidth: width)
         case .hebrew(let value): value.matches(text)
+        case .mixedHebrew(let value): value.matches(text)
         }
     }
 
@@ -54,6 +57,8 @@ public enum HanLogicalColumns: Sendable {
             return value.cell(atByte: value.range.lower + offset)
         case .hebrew(let value):
             return value.column(atByte: value.range.lower + offset)
+        case .mixedHebrew(let value):
+            return value.character(atByte: value.range.lower + offset)
         }
     }
 
@@ -75,6 +80,8 @@ public enum HanLogicalColumns: Sendable {
             }
         case .hebrew(let value):
             return value.byte(atColumn: column).map { $0 - value.range.lower }
+        case .mixedHebrew(let value):
+            return value.byte(at: column).map { $0 - value.range.lower }
         }
     }
 }

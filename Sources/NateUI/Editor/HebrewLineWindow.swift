@@ -6,17 +6,20 @@ final class HebrewLineWindow: LongLineProjection {
     enum Source {
         case plain(PlainHebrewLine)
         case tabbed(HanTabColumns)
+        case mixed(MixedHebrewLine)
 
         var range: ByteRange {
             switch self {
             case .plain(let line): line.range
             case .tabbed(let line): line.range
+            case .mixed(let line): line.range
             }
         }
         var characterCount: Int {
             switch self {
             case .plain(let line): line.characterCount
             case .tabbed(let line): line.characterCount
+            case .mixed(let line): line.characterCount
             }
         }
 
@@ -29,6 +32,8 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.markedPairs
             case .tabbed(let line):
                 return line.hebrewMarkedPairs
+            case .mixed:
+                return []
             }
         }
 
@@ -41,10 +46,12 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.markedDoubles
             case .tabbed(let line):
                 return line.hebrewMarkedDoubles
+            case .mixed:
+                return []
             }
         }
 
-        /// 业务作用：局部 TextKit 窗口只能从完整字形簇边界开始和结束。
+        /// 业务作用：局部 TextKit 窗口只能从完整字形簇或已确认的从左到右词串边界开始和结束。
         /// 参数说明:
         /// - unit: 完整逻辑行中的 UTF-16 候选端点。
         /// - roundingUp: 向组合尾端扩张为真，向组合首端扩张为假。
@@ -55,6 +62,12 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.clusterBoundary(at: unit, roundingUp: roundingUp)
             case .tabbed(let line):
                 return line.hebrewClusterBoundary(at: unit, roundingUp: roundingUp)
+            case .mixed(let line):
+                let member = roundingUp ? unit - 1 : unit
+                guard let run = line.latinRun(containing: member) else {
+                    return unit
+                }
+                return roundingUp ? run.upperBound : run.lowerBound
             }
         }
 
@@ -72,6 +85,8 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.matches(text, tabWidth: tabWidth) && line.containsTab
                     && Double(advances.letter) == line.metrics.hanAdvance
                     && Double(advances.space) == line.metrics.asciiAdvance
+            case .mixed(let line):
+                return line.matches(text)
             }
         }
 
@@ -83,6 +98,7 @@ final class HebrewLineWindow: LongLineProjection {
             switch self {
             case .plain(let line): line.byte(at: unit)
             case .tabbed(let line): line.byte(at: unit)
+            case .mixed(let line): line.byte(at: unit)
             }
         }
 
@@ -98,6 +114,13 @@ final class HebrewLineWindow: LongLineProjection {
                 advances.distance(in: line, through: unit).map { ($0, 0) }
             case .tabbed(let line):
                 line.geometry(at: unit).map { (CGFloat($0.distance), CGFloat($0.phase)) }
+            case .mixed(let line):
+                line.byte(at: unit).map { byte in
+                    let letters = byte - line.range.lower - unit
+                    let distance =
+                        CGFloat(letters) * advances.letter + CGFloat(unit - letters) * advances.space
+                    return (distance, 0)
+                }
             }
         }
 
@@ -191,6 +214,10 @@ final class HebrewLineWindow: LongLineProjection {
         else {
             return nil
         }
+        if case .mixed = source, !metrics.provesLatin(font: actual, appearance: appearance) {
+            // 同一原生字体必须确认拉丁词串的步距，远处不能用希伯来宽度猜测不同字体的视觉边缘。
+            return nil
+        }
         let native = LineLayout(
             snapshot: snapshot,
             range: ByteRange(range.lower, sample),
@@ -204,8 +231,16 @@ final class HebrewLineWindow: LongLineProjection {
             theme: theme,
             language: language
         )
-        guard native.isSingleVisualLine, native.characterCount == sampleCount,
-            abs(native.caret(at: 0).minX - native.caret(at: sampleCount).minX - sampleEnd.distance) < 0.04,
+        guard
+            let right = Self.nativeRightEdge(
+                native,
+                source: source,
+                advances: metrics,
+                start: 0,
+                end: sampleCount,
+                first: 0,
+                distance: sampleEnd.distance
+            ),
             Self.sensitivePositionsMatch(native, source: source, advances: metrics, start: 0, distance: 0)
         else {
             return nil
@@ -222,7 +257,7 @@ final class HebrewLineWindow: LongLineProjection {
         width = total.distance
         self.native = native
         units = 0..<sampleCount
-        offsetX = total.distance - native.caret(at: 0).minX
+        offsetX = total.distance - right
     }
 
     /// 业务作用：以完整行右边缘为原点确定视口中的连续原文，从右向左保持真实阅读顺序。
@@ -291,6 +326,14 @@ final class HebrewLineWindow: LongLineProjection {
             viewport.maxX > 0, viewport.minX < width, viewport.maxY > 0, viewport.minY < height
         else {
             return []
+        }
+        if case .mixed(let line) = source {
+            let first = max(units.lowerBound, position(at: viewport.maxX))
+            let last = min(units.upperBound, position(at: viewport.minX) + 1)
+            guard first < last else {
+                return []
+            }
+            return line.visibleByteRanges(first..<last)
         }
         guard
             let first = source.clusterBoundary(
@@ -393,10 +436,17 @@ final class HebrewLineWindow: LongLineProjection {
             theme: theme,
             language: language
         )
-        let right = next.caret(at: 0).minX
         // 实际片段必须仍是单行且含完整终点，失败不能用原来的局部片段解释新位置。
-        guard next.isSingleVisualLine, next.characterCount == end - start,
-            abs(right - next.caret(at: end - start).minX - (last.distance - first.distance)) < 0.04,
+        guard
+            let right = Self.nativeRightEdge(
+                next,
+                source: source,
+                advances: metrics,
+                start: start,
+                end: end,
+                first: first.distance,
+                distance: last.distance - first.distance
+            ),
             abs(next.height - native.height) < 0.04,
             Self.sensitivePositionsMatch(
                 next,
@@ -413,6 +463,57 @@ final class HebrewLineWindow: LongLineProjection {
         offsetX = width - first.distance - right
         native = next
         unavailableReason = nil
+    }
+
+    /// 业务作用：分别通过原生单向端点或混排的真实词串边缘确认局部片段的物理右端。
+    /// 参数说明:
+    /// - layout: 当前完整且有界的原生片段。
+    /// - source: 整行固定方向与原字节索引。
+    /// - advances: 由当前字体取得的两种稳定步距。
+    /// - start: 片段的整行相对 UTF-16 起点。
+    /// - end: 片段的整行相对 UTF-16 末端。
+    /// - first: 整行右边缘到该片段物理右边缘的距离。
+    /// - distance: 此片段的完整像素宽度。
+    /// 返回：通过所有端点验证时取得局部物理右边缘，否则为空。
+    private static func nativeRightEdge(
+        _ layout: LineLayout,
+        source: Source,
+        advances: HebrewAdvances,
+        start: Int,
+        end: Int,
+        first: CGFloat,
+        distance: CGFloat
+    ) -> CGFloat? {
+        let count = end - start
+        guard count > 0, layout.isSingleVisualLine, layout.characterCount == count else {
+            return nil
+        }
+        let left = layout.caret(at: count).minX
+        guard case .mixed(let line) = source else {
+            let right = layout.caret(at: 0).minX
+            return abs(right - left - distance) < 0.04 ? right : nil
+        }
+        let right = left + distance
+        let probes = [0, min(1, count - 1), count / 4, count / 2, count - count / 4 - 1, count - 1]
+        for local in probes {
+            let unit = start + local
+            let expected: CGFloat
+            if let run = line.latinRun(containing: unit),
+                let bound = source.geometry(at: run.upperBound, advances: advances)
+            {
+                expected = right - (bound.distance - first) + CGFloat(unit - run.lowerBound) * advances.space
+            }
+            else if let bound = source.geometry(at: unit, advances: advances) {
+                expected = right - (bound.distance - first)
+            }
+            else {
+                return nil
+            }
+            guard abs(layout.caret(at: local).minX - expected) < 0.04 else {
+                return nil
+            }
+        }
+        return right
     }
 
     /// 业务作用：局部原生段落必须重现首个实际 Tab 或附标组合的关键边缘，防止整体宽度偶然一致。
@@ -507,6 +608,38 @@ struct HebrewAdvances {
         self.letter = letter
         self.space = space
         height = layout.height
+    }
+
+    /// 业务作用：确认嵌入的从左到右词串在实际混排样式下使用与空格相同的固定步距。
+    /// 参数说明:
+    /// - font: 应用主题和当前缩放后的实际编辑字体。
+    /// - appearance: 当前视图的明确外观。
+    /// 返回：所有拉丁相邻词形、空格和常见连字语境的插入点与行高稳定时为真。
+    func provesLatin(font: NSFont, appearance: NSAppearance) -> Bool {
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ")
+        let pairs = letters.flatMap { first in
+            letters.map { second in String(first) + String(second) }
+        }
+        let latin = "A" + pairs.joined() + " office affine fluffs efficient ff ffi ffl ct st TT AV A"
+        let text = PieceTree("א" + latin + "ת")
+        let native = LineLayout(
+            snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: text),
+            range: ByteRange(0, text.byteCount),
+            font: font,
+            width: 1_000_000,
+            tokens: [],
+            rtl: true,
+            appearance: appearance
+        )
+        guard native.isSingleVisualLine, native.characterCount == text.utf16Count,
+            abs(native.height - height) < 0.04
+        else {
+            return false
+        }
+        let first = native.caret(at: 1).minX
+        return (0..<latin.utf16.count).allSatisfy { unit in
+            abs(native.caret(at: 1 + unit).minX - first - CGFloat(unit) * space) < 0.04
+        }
     }
 
     /// 业务作用：复验实际字体的附标组合，字形簇内部与末端必须使用同一像素坐标和相同字形步距。

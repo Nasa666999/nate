@@ -20,6 +20,7 @@ final class EditorWideTabLayout {
         var narrow: PlainNarrowUnicodeLine? = nil
         var combining: PlainCombiningLine? = nil
         var hebrew: PlainHebrewLine? = nil
+        var mixedHebrew: MixedHebrewLine? = nil
         var hebrewTabs: HanTabColumns? = nil
         var singleVisualLine = false
 
@@ -38,6 +39,9 @@ final class EditorWideTabLayout {
             }
             if let hebrew {
                 return .hebrew(hebrew)
+            }
+            if let mixedHebrew {
+                return .mixedHebrew(mixedHebrew)
             }
             if let hebrewTabs {
                 return .tabbed(hebrewTabs)
@@ -192,7 +196,20 @@ extension EditorView {
                         permitsDoubleMarks: true,
                         deadline: deadline
                     )
-                    return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil, hebrew: hebrew)
+                    let mixed: MixedHebrewLine?
+                    if hebrew == nil, rightToLeftWrapWidth == nil {
+                        mixed = try MixedHebrewLine(text: snapshot.text, range: key.range, deadline: deadline)
+                    }
+                    else {
+                        mixed = nil
+                    }
+                    return EditorWideTabLayout.Entry(
+                        columns: nil,
+                        han: nil,
+                        status: nil,
+                        hebrew: hebrew,
+                        mixedHebrew: mixed
+                    )
                 }
                 if let wrappingColumns {
                     if ASCIITabColumns.contentFitsBeforeTrailingWhitespace(
@@ -449,7 +466,8 @@ extension EditorView {
                     onCancel: { worker.cancel() }
                 )
                 try Task.checkCancellation()
-                if rightToLeft, rightToLeftWrapWidth != nil || measured.hebrew == nil,
+                if rightToLeft, measured.mixedHebrew == nil,
+                    rightToLeftWrapWidth != nil || measured.hebrew == nil,
                     let self, self.wideTabKey(key.range) == key
                 {
                     let actual = EditorThemePresentation.baseFont(
@@ -563,7 +581,7 @@ extension EditorView {
             // 后台完成只恢复原本等待的光标定位，用户后来滚动、换焦或修改选区都优先。
             if entry.columns != nil || entry.han != nil || entry.hanTabs != nil || entry.wordWrap != nil
                 || entry.narrow != nil || entry.combining != nil || entry.hebrew != nil
-                || entry.hebrewTabs != nil || entry.singleVisualLine,
+                || entry.hebrewTabs != nil || entry.mixedHebrew != nil || entry.singleVisualLine,
                 self.selectionGeneration == request.selection, self.focusGeneration == request.focus,
                 self.visibleRect.origin == request.viewport,
                 self.layoutLine(snapshot.text.lineNumber(at: key.range.lower)).unavailableReason == nil

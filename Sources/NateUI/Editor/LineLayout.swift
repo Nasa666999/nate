@@ -116,6 +116,7 @@ final class LineLayout {
         let hebrewSource =
             wideTabs?.hebrewTabs.map(HebrewLineWindow.Source.tabbed)
             ?? wideTabs?.hebrew.map(HebrewLineWindow.Source.plain)
+            ?? wideTabs?.mixedHebrew.map(HebrewLineWindow.Source.mixed)
         if !nativeASCII, rtl, !mustWrap, tokens.isEmpty, viewport != nil, let hebrewSource {
             wideLine = HebrewLineWindow(
                 snapshot: snapshot,
