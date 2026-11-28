@@ -182,7 +182,6 @@ public enum UDLLexer {
                     }
                 }
             }
-            let pendingForward = state.wordContinuation?.isForward == true
             if consumeContinuation(
                 bytes: bytes,
                 base: base,
@@ -191,7 +190,7 @@ public enum UDLLexer {
                 definition: definition,
                 tokens: &tokens
             ) {
-                forwardBoundary = pendingForward && state.wordContinuation == nil
+                forwardBoundary = state.wordContinuation == nil
                 continue
             }
             let context = state.contexts.last
@@ -458,7 +457,8 @@ public enum UDLLexer {
                     definition: definition,
                     tokens: &tokens
                 )
-                forwardBoundary = replay != nil && state.wordContinuation == nil
+                // 完整整词或短语结束后重新取得词起点资格，短语后紧邻的带符号数字可以独立识别。
+                forwardBoundary = state.wordContinuation == nil
                 continue
             }
             if let folder = try folders.match(
