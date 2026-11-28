@@ -182,6 +182,14 @@
     "authors": ["Georg Ritter"],
     "implementation": "Csound 原生词表、反斜杠续行和乐器折叠的 Swift 适配"
   },
+  "hollywoodLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexHollywood.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": ["Andreas Falkenhahn"],
+    "implementation": "Hollywood 原生词表、跨行字面与函数折叠的 Swift 适配"
+  },
   "texLexing": {
     "project": "Lexilla",
     "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexTeX.cxx",

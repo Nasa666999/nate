@@ -26,7 +26,7 @@ public struct FoldIndex: Sendable {
         return [
             "python", "ini", "props", "diff", "registry", "ihex", "tex", "latex", "yaml", "lua", "mssql",
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
-            "ruby", "escript", "rebol", "avs", "gui4cli", "csound",
+            "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood",
         ]
         .contains(
             language?.id ?? ""
@@ -57,7 +57,7 @@ public struct FoldIndex: Sendable {
                 "python", "ini", "props", "diff", "c", "cpp", "registry", "ihex", "tex", "latex", "lisp",
                 "scheme", "rust", "yaml", "powershell", "objc", "r", "lua", "mssql", "sql", "css", "toml",
                 "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html", "ruby",
-                "escript", "rebol", "avs", "gui4cli", "csound",
+                "escript", "rebol", "avs", "gui4cli", "csound", "hollywood",
             ].contains(
                 language?.id ?? ""
             ) || language?.usesSharedCLexer == true || udl != nil
@@ -90,6 +90,9 @@ public struct FoldIndex: Sendable {
                 language: language,
                 deadline: deadline
             )
+        }
+        else if let language, language.id == "hollywood" {
+            candidates = try HollywoodFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
         }
         else if let language, language.id == "csound" {
             candidates = try CsoundFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
