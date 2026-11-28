@@ -9,6 +9,21 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // REBOL 的前言及嵌套字面只能在同一语言资源和连续原文中继承。
+        guard state.rebol.rules == nil || language.id == "rebol" else {
+            state.diagnostic = "词法语言已改变，不能继续 REBOL 的原状态。"
+            return []
+        }
+        if language.id == "rebol" {
+            return RebolLexing.highlight(
+                text,
+                base: base,
+                snapshot: snapshot,
+                rules: rebolRules,
+                deadline: deadline,
+                state: &state
+            )
+        }
         // 文件行首可能延续字面的结束动作，语言改变必须收回旧检查点的使用资格。
         guard state.mmixal.rules == nil || language.id == "mmixal" else {
             state.diagnostic = "词法语言已改变，不能继续 MMIXAL 的原状态。"

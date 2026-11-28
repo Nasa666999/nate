@@ -129,6 +129,14 @@
     "authors": ["Christoph Hösler"],
     "implementation": "MMIXAL 列式操作码、操作数、寄存器、预定义符号和字面的 Swift 适配"
   },
+  "rebolLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexRebol.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "copyright": "Copyright 2005 by Pascal Hurni <pascal_hurni@fastmail.fm>",
+    "implementation": "REBOL 前言、原生词元、嵌套字面和方括号折叠的 Swift 适配"
+  },
   "texLexing": {
     "project": "Lexilla",
     "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexTeX.cxx",

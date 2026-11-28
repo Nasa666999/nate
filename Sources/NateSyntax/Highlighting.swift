@@ -131,6 +131,7 @@ public struct SyntaxState: Sendable, Equatable {
     var escript = EScriptLexicalCache()
     var forth = ForthLexicalCache()
     var mmixal = MMIXALLexicalCache()
+    var rebol = RebolLexicalCache()
 
     /// 业务作用：为行间词法传播建立中性状态。
     /// 参数说明: 无。
@@ -172,6 +173,7 @@ public struct SyntaxScanner: Sendable {
     let escriptRules: EScriptRules?
     let forthRules: NativeOrderedWordRules?
     let mmixalRules: NativeOrderedWordRules?
+    let rebolRules: NativeOrderedWordRules?
 
     /// 业务作用：一次后台分析固定语言资源并复用关键字集合，逐行传播不重复构建整份资源。
     /// 参数说明:
@@ -240,6 +242,7 @@ public struct SyntaxScanner: Sendable {
                 styleIDs: 0...17,
                 deadline: self.deadline
             ) : nil
+        rebolRules = RebolLexing.rules(language: language, deadline: self.deadline)
         scriptRules =
             ["javascript.js", "typescript"].contains(language.id)
             ? ScriptRules(language: language, deadline: self.deadline) : nil
@@ -249,7 +252,7 @@ public struct SyntaxScanner: Sendable {
                 "srec", "tehex", "tex", "latex", "lisp", "scheme", "c", "cpp", "rust", "yaml", "powershell",
                 "objc", "r", "lua", "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab",
                 "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
-                "forth", "mmixal",
+                "forth", "mmixal", "rebol",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer

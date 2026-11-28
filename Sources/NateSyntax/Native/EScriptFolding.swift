@@ -1,9 +1,6 @@
 import NateCore
 
 enum EScriptFolding {
-    private static let numberMask = 4095
-    private static let whiteFlag = 4096
-    private static let headerFlag = 8192
 
     private struct Group {
         let range: ByteRange
@@ -34,39 +31,12 @@ enum EScriptFolding {
         var budget = ANSILexingBudget(deadline: deadline, maximumSteps: 134_217_728)
         let tree = snapshot.text
         let metadata = try levels(tree: tree, language: language, compact: true, budget: &budget)
-        var ends = Array(repeating: metadata.count - 1, count: metadata.count)
-        var open: [Int] = []
-        for (line, entry) in metadata.enumerated() {
-            try budget.consume()
-            let level = entry & numberMask
-            while let previous = open.last, level <= metadata[previous] & numberMask {
-                ends[previous] = line - 1
-                open.removeLast()
-            }
-            if entry & headerFlag != 0 {
-                open.append(line)
-            }
-        }
-        var result: [FoldRegion] = []
-        for (line, entry) in metadata.enumerated() where entry & headerFlag != 0 {
-            try budget.consume()
-            let end = ends[line]
-            if end > line {
-                guard result.count < 65_536 else {
-                    throw NateError.message("eScript 折叠超过 65536 个完整范围。")
-                }
-                result.append(
-                    FoldRegion(
-                        range: ByteRange(tree.lineRange(line).lower, tree.lineRange(end).upper),
-                        startLine: line,
-                        endLine: end,
-                        level: 0
-                    )
-                )
-            }
-        }
-        try budget.check()
-        return result
+        return try NativeFoldLevels.regions(
+            metadata: metadata,
+            tree: tree,
+            languageName: "eScript",
+            budget: &budget
+        )
     }
 
     /// 业务作用：连续消费同一原文的原生类别，折叠层级必须服从真实前后字符和物理行结束符。
@@ -147,12 +117,13 @@ enum EScriptFolding {
                 }
                 if atEnd {
                     // 只有见到实际行结束才可标记可收起的标题，末行的未闭合结构不能继续隐藏正文。
-                    guard (0...numberMask).contains(state.nextLevel) else {
+                    guard (0...NativeFoldLevels.numberMask).contains(state.nextLevel) else {
                         throw NateError.message("eScript 折叠层级超出原生范围，正文保持可见。")
                     }
                     let flags =
                         state.visible
-                        ? (state.nextLevel > state.level ? headerFlag : 0) : (compact ? whiteFlag : 0)
+                        ? (state.nextLevel > state.level ? NativeFoldLevels.headerFlag : 0)
+                        : (compact ? NativeFoldLevels.whiteFlag : 0)
                     output.append(state.level | flags)
                     state.level = state.nextLevel
                     state.previousWord = ""
