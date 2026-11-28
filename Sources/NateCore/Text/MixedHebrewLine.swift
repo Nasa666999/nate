@@ -4,9 +4,12 @@ public struct MixedHebrewLine: Sendable {
     public let range: ByteRange
     public let characterCount: Int
     public let hasASCIIDigits: Bool
+    public let markedPairs: [UInt32]
+    public let markedDoubles: [UInt64]
     private let text: PieceTree
     private let identity: UUID
     private let leftToRightRuns: [Range<UInt32>]
+    private let markOffsets: HebrewMarkOffsets
     private static let maximumRuns = 131_072
     private static let maximumRunCharacters = 8_192
 
@@ -18,11 +21,13 @@ public struct MixedHebrewLine: Sendable {
     /// 参数说明:
     /// - source: 本次排版绑定的不可变原文根。
     /// - range: 不含结束符的完整物理行。
+    /// - permitsMarks: 布局能保留每个基字母最多两个已知附标时为真。
     /// - deadline: 正文扫描与布局准备共用的截止。
-    /// 返回：普通空格、基本希伯来字母、ASCII 拉丁字母和数字得到确认时提供索引，超出范围或含未确认字形时为空。
+    /// 返回：支持的希伯来字形、普通空格及 ASCII 拉丁字母或数字得到确认时提供索引，超出范围或含未知字形时为空。
     public init?(
         text source: PieceTree,
         range: ByteRange,
+        permitsMarks: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.upper > range.lower, range.upper <= source.byteCount,
@@ -42,18 +47,36 @@ public struct MixedHebrewLine: Sendable {
         var lastStrongLatin = false
         var canBridgeSpace = false
         var readsDigits = false
+        var clusters = HebrewMarkCollector()
+        var anchors: [HebrewMarkOffsets.Anchor] = []
+        var chunkStart = 0
+        var marks = 0
         do {
             try text.forEachChunk(maximumBytes: 65_536) { chunk in
                 try Self.verify(deadline)
                 let bytes = chunk.bytes()
                 var offset = 0
                 while offset < bytes.count {
+                    if permitsMarks, Int(unit).isMultiple(of: HebrewMarkOffsets.stride) {
+                        anchors.append(
+                            .init(
+                                byte: chunkStart + offset,
+                                marks: marks
+                            )
+                        )
+                    }
                     let byte = bytes[offset]
                     if byte == 32 {
+                        if permitsMarks {
+                            clusters.begin(nil)
+                        }
                         offset += 1
                     }
                     else if (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
                     {
+                        if permitsMarks {
+                            clusters.begin(nil)
+                        }
                         if byte > 57 {
                             lastStrongLatin = true
                         }
@@ -79,21 +102,35 @@ public struct MixedHebrewLine: Sendable {
                         offset += 1
                     }
                     else {
-                        guard offset + 1 < bytes.count, byte == 0xD7,
-                            (0x90...0xAA).contains(bytes[offset + 1])
+                        guard offset + 1 < bytes.count else {
+                            throw Qualification.unsupported
+                        }
+                        let following = bytes[offset + 1]
+                        if PlainHebrewLine.contains(byte, following: following) {
+                            if let start = runStart {
+                                runs.append(start..<runEnd)
+                                runStart = nil
+                            }
+                            lastStrongLatin = false
+                            canBridgeSpace = false
+                            if permitsMarks {
+                                clusters.begin(0x05D0 + UInt16(following - 144))
+                            }
+                        }
+                        else if permitsMarks, let mark = PlainHebrewLine.mark(byte, following: following),
+                            clusters.add(mark, permitsDouble: true)
+                        {
+                            // 附标延续前一个原文字形，即使分块在基字母和附标之间也保留同一方向。
+                            marks += 1
+                        }
                         else {
                             throw Qualification.unsupported
                         }
-                        if let start = runStart {
-                            runs.append(start..<runEnd)
-                            runStart = nil
-                        }
-                        lastStrongLatin = false
-                        canBridgeSpace = false
                         offset += 2
                     }
                     unit += 1
                 }
+                chunkStart += bytes.count
             }
         }
         catch Qualification.unsupported {
@@ -110,6 +147,9 @@ public struct MixedHebrewLine: Sendable {
         self.text = text
         characterCount = Int(unit)
         hasASCIIDigits = readsDigits
+        markedPairs = clusters.pairs.sorted()
+        markedDoubles = clusters.doubles.sorted()
+        markOffsets = HebrewMarkOffsets(anchors: clusters.pairs.isEmpty ? [] : anchors)
         identity = source.sourceIdentity
         leftToRightRuns = runs
     }
@@ -130,7 +170,7 @@ public struct MixedHebrewLine: Sendable {
         text.byteOffset(utf16: unit).map { range.lower + $0 }
     }
 
-    /// 业务作用：在同一原文识别字符逻辑列，用于制表与编辑而非视觉反转。
+    /// 业务作用：在同一原文识别逻辑 UTF-16 位置，供断行及方向范围索引使用。
     /// 参数说明:
     /// - byte: 完整正文中的绝对原字节位置。
     /// 返回：逻辑 UTF-16 端点，半个原标量或行外位置为空。
@@ -139,6 +179,59 @@ public struct MixedHebrewLine: Sendable {
             return nil
         }
         return text.utf16Offset(byte: byte - range.lower)
+    }
+
+    /// 业务作用：编辑光标由原字节定位逻辑列，附标随基字母共享一列。
+    /// 参数说明:
+    /// - byte: 完整正文中的实际 UTF-8 端点。
+    /// 返回：相对行首的逻辑列，越界或位于原字符内部时为空。
+    func column(atByte byte: Int) -> Int? {
+        guard (range.lower...range.upper).contains(byte) else {
+            return nil
+        }
+        return markOffsets.column(at: byte - range.lower, in: text)
+    }
+
+    /// 业务作用：由制表列定位完整字形末端，使原文替换范围不会截断附标组合。
+    /// 参数说明:
+    /// - column: 相对行首的逻辑编辑列。
+    /// 返回：该列最靠后的合法原字节端点，行外为空。
+    func byte(atColumn column: Int) -> Int? {
+        markOffsets.byte(at: column, in: text).map {
+            range.lower + $0
+        }
+    }
+
+    /// 业务作用：原生窗口保留完整希伯来字形簇，且不改变该簇在整行中的原始端点。
+    /// 参数说明:
+    /// - unit: 相对逻辑行首的 UTF-16 端点。
+    /// - roundingUp: 需要从组合内部扩到簇末时为真，否则回到基字母前。
+    /// 返回：原文的完整簇端点，行外为空。
+    public func clusterBoundary(at unit: Int, roundingUp: Bool) -> Int? {
+        guard (0...characterCount).contains(unit) else {
+            return nil
+        }
+        if markedPairs.isEmpty {
+            return unit
+        }
+        return PlainHebrewLine.completeMarkCluster(
+            in: text,
+            at: unit,
+            roundingUp: roundingUp,
+            hasDoubles: !markedDoubles.isEmpty
+        )
+    }
+
+    /// 业务作用：计算混排前缀的希伯来和 ASCII 字形数，两个方向复用实际字体各自的稳定步距。
+    /// 参数说明:
+    /// - unit: 相对逻辑行首的原 UTF-16 端点。
+    /// 返回：此前占据步距的两类字符数，原端点无效时为空。
+    public func counts(before unit: Int) -> (hebrew: Int, ascii: Int)? {
+        guard let byte = text.byteOffset(utf16: unit) else {
+            return nil
+        }
+        let doubleByte = byte - unit
+        return (doubleByte - markOffsets.count(before: unit, byte: byte, in: text), unit - doubleByte)
     }
 
     /// 业务作用：找到包含指定逻辑单位的从左到右完整范围，保留数值字串以及拉丁方向空格的归属。
@@ -173,11 +266,14 @@ public struct MixedHebrewLine: Sendable {
     /// - units: 视觉上累积覆盖的单位范围，按整行右端从右向左编号。
     /// 返回：至多三段真实原字节区间，未覆盖的同方向文字不进入可见结果。
     public func visibleByteRanges(_ units: Range<Int>) -> [ByteRange] {
-        guard units.lowerBound >= 0, units.upperBound <= characterCount, !units.isEmpty else {
+        guard !units.isEmpty,
+            let first = clusterBoundary(at: units.lowerBound, roundingUp: false),
+            let last = clusterBoundary(at: units.upperBound, roundingUp: true)
+        else {
             return []
         }
-        var start = units.lowerBound
-        var end = units.upperBound
+        var start = first
+        var end = last
         var ranges: [Range<Int>] = []
         var tail: Range<Int>?
         if let run = leftToRightRun(containing: start) {

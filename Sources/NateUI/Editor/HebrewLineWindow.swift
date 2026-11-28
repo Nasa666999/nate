@@ -32,8 +32,8 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.markedPairs
             case .tabbed(let line):
                 return line.hebrewMarkedPairs
-            case .mixed:
-                return []
+            case .mixed(let line):
+                return line.markedPairs
             }
         }
 
@@ -46,8 +46,8 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.markedDoubles
             case .tabbed(let line):
                 return line.hebrewMarkedDoubles
-            case .mixed:
-                return []
+            case .mixed(let line):
+                return line.markedDoubles
             }
         }
 
@@ -63,9 +63,12 @@ final class HebrewLineWindow: LongLineProjection {
             case .tabbed(let line):
                 return line.hebrewClusterBoundary(at: unit, roundingUp: roundingUp)
             case .mixed(let line):
-                let member = roundingUp ? unit - 1 : unit
+                guard let boundary = line.clusterBoundary(at: unit, roundingUp: roundingUp) else {
+                    return nil
+                }
+                let member = roundingUp ? boundary - 1 : boundary
                 guard let run = line.leftToRightRun(containing: member) else {
-                    return unit
+                    return boundary
                 }
                 return roundingUp ? run.upperBound : run.lowerBound
             }
@@ -115,10 +118,9 @@ final class HebrewLineWindow: LongLineProjection {
             case .tabbed(let line):
                 line.geometry(at: unit).map { (CGFloat($0.distance), CGFloat($0.phase)) }
             case .mixed(let line):
-                line.byte(at: unit).map { byte in
-                    let letters = byte - line.range.lower - unit
+                line.counts(before: unit).map { counts in
                     let distance =
-                        CGFloat(letters) * advances.letter + CGFloat(unit - letters) * advances.space
+                        CGFloat(counts.hebrew) * advances.letter + CGFloat(counts.ascii) * advances.space
                     return (distance, 0)
                 }
             }
@@ -303,7 +305,14 @@ final class HebrewLineWindow: LongLineProjection {
     /// 返回：当前已确认的光标矩形，几何证据失效时为空矩形。
     func caret(at local: Int, downstream: Bool) -> NSRect {
         let unit = min(characterCount, max(0, local))
-        project(covering: unit...min(characterCount, unit + 1))
+        var tail = unit
+        if case .mixed(let line) = source,
+            let boundary = line.clusterBoundary(at: unit, roundingUp: true)
+        {
+            // TextKit 在附标内部沿用后继字形的视觉插入点。把后继字形放进切片，才能保留真实的方向交界。
+            tail = boundary
+        }
+        project(covering: unit...min(characterCount, tail + 1))
         guard unavailableReason == nil else {
             return .zero
         }
@@ -500,11 +509,23 @@ final class HebrewLineWindow: LongLineProjection {
             return abs(right - left - distance) < 0.04 ? right : nil
         }
         let right = left + distance
-        let probes = [0, min(1, count - 1), count / 4, count / 2, count - count / 4 - 1, count - 1]
+        var probes = [0, min(1, count - 1), count / 4, count / 2, count - count / 4 - 1, count - 1]
+        if !line.markedPairs.isEmpty {
+            let rendered = layout.content.rendered.string.utf16
+            if let mark = rendered.firstIndex(where: { (0x05B0...0x05C7).contains($0) }) {
+                let offset = rendered.distance(from: rendered.startIndex, to: mark)
+                probes += [offset, min(offset + 1, count - 1)]
+            }
+        }
         for local in probes {
-            let unit = start + local
+            guard let unit = line.clusterBoundary(at: start + local, roundingUp: true) else {
+                return nil
+            }
             let expected: CGFloat
-            if let run = line.leftToRightRun(containing: unit),
+            if unit == end {
+                expected = left
+            }
+            else if let run = line.leftToRightRun(containing: unit),
                 let bound = source.geometry(at: run.upperBound, advances: advances)
             {
                 expected = right - (bound.distance - first) + CGFloat(unit - run.lowerBound) * advances.space
@@ -547,6 +568,10 @@ final class HebrewLineWindow: LongLineProjection {
             offsets = index...index + 1
         }
         else if !source.markedPairs.isEmpty {
+            if case .mixed = source {
+                // 混排的附标位置已在物理边缘确认时按后继字形方向核对。
+                return true
+            }
             guard let mark = units.firstIndex(where: { $0 != 32 && !(0x05D0...0x05EA).contains($0) }) else {
                 return true
             }

@@ -198,7 +198,12 @@ extension EditorView {
                     )
                     let mixed: MixedHebrewLine?
                     if hebrew == nil {
-                        mixed = try MixedHebrewLine(text: snapshot.text, range: key.range, deadline: deadline)
+                        mixed = try MixedHebrewLine(
+                            text: snapshot.text,
+                            range: key.range,
+                            permitsMarks: rightToLeftWrapWidth == nil,
+                            deadline: deadline
+                        )
                     }
                     else {
                         mixed = nil
