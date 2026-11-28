@@ -40,6 +40,7 @@ public struct BracketAnalysisLimits: Sendable {
 private struct BracketClass: Hashable {
     let opener: UInt8
     let style: String
+    let opaque: Bool
 }
 
 public struct BracketIndex: Sendable {
@@ -48,7 +49,7 @@ public struct BracketIndex: Sendable {
     public let structuralPairs: [StructuralBracketPair]
     private let entries: [Int: BracketMatch]
 
-    /// 业务作用：在完整快照上按括号类型和当前词法样式分别配对，保留未匹配位置用于明确反馈。
+    /// 业务作用：在完整快照上按括号类型、词法样式和结构资格分别配对，保留未匹配位置用于明确反馈。
     /// 参数说明:
     /// - snapshot: 本次分析的已提交原始正文。
     /// - language: 当前语言定义，为空时按纯文本识别。
@@ -134,7 +135,8 @@ public struct BracketIndex: Sendable {
                 }
                 let key = BracketClass(
                     opener: opener,
-                    style: style
+                    style: style,
+                    opaque: opaque
                 )
                 if byte == opener {
                     stacks[key, default: []].append(position)
@@ -144,7 +146,7 @@ public struct BracketIndex: Sendable {
                     )
                 }
                 else if let previous = stacks[key]?.popLast() {
-                    // 每种括号独立计数，词法样式不同的字符不能互相消耗配对深度。
+                    // 使用相同主题颜色的代码和字面转义仍各自计数，避免字面的开括号参与真实代码范围。
                     output[position] = BracketMatch(
                         position: position,
                         partner: previous

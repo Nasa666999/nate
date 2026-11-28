@@ -2,6 +2,16 @@ import NateCore
 
 protocol NativeByteStyle: RawRepresentable, Equatable, Sendable where RawValue == UInt8 {
     var kind: SyntaxKind { get }
+    var paletteID: UInt8 { get }
+}
+
+extension NativeByteStyle {
+    /// 业务作用：为同一主题颜色保留可独立判断的结构类别，例如字面内部仍采用运算符颜色的转义。
+    /// 参数说明: 无。
+    /// 返回：公开语言资源中的原生样式编号。
+    var paletteID: UInt8 {
+        rawValue
+    }
 }
 
 struct NativeByteStyleRun<Style: NativeByteStyle>: Equatable, Sendable {
@@ -78,7 +88,8 @@ enum NativeByteStyleProjection {
             if run.range.lower >= requested.upper {
                 break
             }
-            let id = String(run.style.rawValue)
+            let paletteID = run.style.paletteID
+            let id = String(paletteID)
             guard let style = styles[id], result.count < 65_536 else {
                 throw NateError.message("原生高亮缺少完整样式或超出 65536 个投影段。")
             }
@@ -93,7 +104,7 @@ enum NativeByteStyleProjection {
                     background: style.background,
                     fontStyle: style.fontStyle,
                     lexicalStyle: identifier + ":" + id,
-                    nativeStyle: run.style.rawValue
+                    nativeStyle: paletteID
                 )
             )
         }

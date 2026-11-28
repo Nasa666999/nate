@@ -26,7 +26,7 @@ public struct FoldIndex: Sendable {
         return [
             "python", "ini", "props", "diff", "registry", "ihex", "tex", "latex", "yaml", "lua", "mssql",
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
-            "ruby", "escript", "rebol", "avs",
+            "ruby", "escript", "rebol", "avs", "gui4cli",
         ]
         .contains(
             language?.id ?? ""
@@ -57,7 +57,7 @@ public struct FoldIndex: Sendable {
                 "python", "ini", "props", "diff", "c", "cpp", "registry", "ihex", "tex", "latex", "lisp",
                 "scheme", "rust", "yaml", "powershell", "objc", "r", "lua", "mssql", "sql", "css", "toml",
                 "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html", "ruby",
-                "escript", "rebol", "avs",
+                "escript", "rebol", "avs", "gui4cli",
             ].contains(
                 language?.id ?? ""
             ) || language?.usesSharedCLexer == true || udl != nil
@@ -86,6 +86,13 @@ public struct FoldIndex: Sendable {
         }
         else if let language, language.id == "avs" {
             candidates = try AviSynthFolding.regions(
+                snapshot: snapshot,
+                language: language,
+                deadline: deadline
+            )
+        }
+        else if let language, language.id == "gui4cli" {
+            candidates = try Gui4CliFolding.regions(
                 snapshot: snapshot,
                 language: language,
                 deadline: deadline

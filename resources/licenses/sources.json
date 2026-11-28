@@ -164,6 +164,15 @@
     "authors": ["Sergey Philippov"],
     "implementation": "Smalltalk 原生选择器、进制数、符号和跨行字面的 Swift 适配"
   },
+  "gui4cliLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexGui4Cli.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "copyright": "Copyright 1998-2002 by Neil Hodgson <neilh@scintilla.org>",
+    "authors": ["d. Keletsekis"],
+    "implementation": "Gui4Cli 原生命令词表、跨行字面和事件折叠的 Swift 适配"
+  },
   "texLexing": {
     "project": "Lexilla",
     "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexTeX.cxx",
