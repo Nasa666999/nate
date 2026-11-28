@@ -3,20 +3,34 @@ import Foundation
 public struct PlainHebrewLine: Sendable {
     public let range: ByteRange
     public let characterCount: Int
+    public let markedPairs: [UInt32]
     private let text: PieceTree
     private let sourceIdentity: UUID
+    private let markAnchors: [MarkAnchor]
+    private static let markAnchorStride = 2048
+
+    private struct MarkAnchor: Sendable {
+        let byte: Int
+        let marks: Int
+    }
 
     private enum Qualification: Error {
         case scalar
     }
 
-    /// 业务作用：确认物理行只含基本希伯来字母及普通空格，为右到左窗口保留原文和稳定的字形边界。
+    /// 业务作用：确认右到左窗口的稳定希伯来字形资格，按需收集单附标组合及它们的原字节位置。
     /// 参数说明:
     /// - source: 当前文档的固定原文树。
     /// - range: 排除物理结束符的完整行范围。
+    /// - permitsSingleMarks: 是否允许一个基本希伯来字母紧跟一个可识别附标。
     /// - deadline: 与其它排版准备共用的截止。
     /// 返回：至少一个基本希伯来字母且全部标量资格确认时提供索引。未知字形或方向字符时为空。
-    public init?(text source: PieceTree, range: ByteRange, deadline: ContinuousClock.Instant) throws {
+    public init?(
+        text source: PieceTree,
+        range: ByteRange,
+        permitsSingleMarks: Bool = false,
+        deadline: ContinuousClock.Instant
+    ) throws {
         guard range.lower >= 0, range.upper > range.lower, range.upper <= source.byteCount,
             range.count <= ASCIITabColumns.maximumBytes, source.isBoundary(range.lower),
             source.isBoundary(range.upper)
@@ -27,23 +41,49 @@ public struct PlainHebrewLine: Sendable {
         guard text.utf16Count < text.byteCount else {
             return nil
         }
+        var pairs: Set<UInt32> = []
+        var anchors: [MarkAnchor] = []
+        var chunkStart = 0
+        var units = 0
+        var marks = 0
+        var previousLetter: UInt16?
         do {
             try text.forEachChunk(maximumBytes: 65_536) { chunk in
-                // 完整资格先于坐标发布。分块遇到新脚本或附标时，整个原文范围交回通用排版。
+                // 全部字形先确认且分块保留前一个原始字母，未知内容不能取得任何分段坐标资格。
                 try Self.verify(deadline)
                 let raw = chunk.bytes()
                 var offset = 0
                 while offset < raw.count {
+                    if permitsSingleMarks, units.isMultiple(of: Self.markAnchorStride) {
+                        anchors.append(MarkAnchor(byte: chunkStart + offset, marks: marks))
+                    }
+                    units += 1
                     if raw[offset] == 32 {
                         offset += 1
+                        previousLetter = nil
                         continue
                     }
-                    guard offset + 1 < raw.count, Self.contains(raw[offset], following: raw[offset + 1])
+                    guard offset + 1 < raw.count else {
+                        throw Qualification.scalar
+                    }
+                    let first = raw[offset]
+                    let second = raw[offset + 1]
+                    if Self.contains(first, following: second) {
+                        previousLetter = 0x05D0 + UInt16(second - 144)
+                    }
+                    else if permitsSingleMarks, let previous = previousLetter,
+                        let scalar = Self.mark(first, following: second)
+                    {
+                        pairs.insert(UInt32(previous) << 16 | UInt32(scalar))
+                        marks += 1
+                        previousLetter = nil
+                    }
                     else {
                         throw Qualification.scalar
                     }
                     offset += 2
                 }
+                chunkStart += raw.count
             }
         }
         catch Qualification.scalar {
@@ -53,6 +93,8 @@ public struct PlainHebrewLine: Sendable {
         self.range = range
         self.text = text
         characterCount = text.utf16Count
+        markedPairs = pairs.sorted()
+        markAnchors = pairs.isEmpty ? [] : anchors
         sourceIdentity = source.sourceIdentity
     }
 
@@ -64,7 +106,7 @@ public struct PlainHebrewLine: Sendable {
         sourceIdentity == source.sourceIdentity
     }
 
-    /// 业务作用：按真实 UTF-16 位置裁剪长行窗口，任何边界均落在完整希伯来字母或空格之间。
+    /// 业务作用：将真实 UTF-16 位置恢复为原字节标量端点；窗口再通过簇边界避免剪开附标组合。
     /// 参数说明:
     /// - character: 相对逻辑行首的原 UTF-16 端点。
     /// 返回：完整正文中的绝对 UTF-8 位置，越界时为空。
@@ -72,15 +114,64 @@ public struct PlainHebrewLine: Sendable {
         text.byteOffset(utf16: character).map { range.lower + $0 }
     }
 
-    /// 业务作用：编辑光标由原字节定位逻辑列，右到左视觉顺序不改变 Tab 的编辑列定义。
+    /// 业务作用：编辑光标由原字节定位逻辑列，附标随基字母共享一个编辑列。
     /// 参数说明:
     /// - byte: 完整正文中的实际 UTF-8 端点。
     /// 返回：相对行首的列数。越界或位于多字节字符内部时为空。
-    func character(atByte byte: Int) -> Int? {
-        guard (range.lower...range.upper).contains(byte) else {
+    func column(atByte byte: Int) -> Int? {
+        guard (range.lower...range.upper).contains(byte),
+            let character = text.utf16Offset(byte: byte - range.lower)
+        else {
             return nil
         }
-        return text.utf16Offset(byte: byte - range.lower)
+        return character - countMarks(before: character, byte: byte - range.lower)
+    }
+
+    /// 业务作用：从真实逻辑列回到原字节边界，不能把光标移进附标组合内部。
+    /// 参数说明:
+    /// - column: 需要定位的实际逻辑列。
+    /// 返回：该列最靠后的合法原字节端点，超出整行时为空。
+    func byte(atColumn column: Int) -> Int? {
+        if markAnchors.isEmpty {
+            return byte(at: column)
+        }
+        guard column >= 0, let maximum = self.column(atByte: range.upper), column <= maximum else {
+            return nil
+        }
+        var low = 0
+        var high = characterCount + 1
+        while low + 1 < high {
+            let middle = low + (high - low) / 2
+            guard let byte = text.byteOffset(utf16: middle) else {
+                return nil
+            }
+            let cell = middle - countMarks(before: middle, byte: byte)
+            if cell <= column {
+                low = middle
+            }
+            else {
+                high = middle
+            }
+        }
+        return byte(at: low)
+    }
+
+    /// 业务作用：原生切片只从完整字形簇边界绘制，避免把原本贴附的希伯来附标变成单独字形。
+    /// 参数说明:
+    /// - character: 相对完整行的原 UTF-16 候选端点。
+    /// - roundingUp: 附标内部向后扩到完整组合时为真，向前扩回基字母时为假。
+    /// 返回：同一原文的完整簇边界，越界时为空。
+    public func clusterBoundary(at character: Int, roundingUp: Bool) -> Int? {
+        guard (0...characterCount).contains(character) else {
+            return nil
+        }
+        guard !markAnchors.isEmpty, let offset = text.byteOffset(utf16: character),
+            let first = text.byte(at: offset), let next = text.byte(at: offset + 1),
+            Self.mark(first, following: next) != nil
+        else {
+            return character
+        }
+        return character + (roundingUp ? 1 : -1)
     }
 
     /// 业务作用：计算逻辑前缀中两类字形的数量，字体步距可以分别计算且不读取整行。
@@ -91,9 +182,48 @@ public struct PlainHebrewLine: Sendable {
         guard let bytes = text.byteOffset(utf16: character) else {
             return nil
         }
-        // 已完整确认每个希伯来字母比其 UTF-16 位置多一个字节，空格在两个坐标系统各占一位。
-        let letters = bytes - character
-        return (letters, character - letters)
+        let doubleWidth = bytes - character
+        return (doubleWidth - countMarks(before: character, byte: bytes), character - doubleWidth)
+    }
+
+    /// 业务作用：从最近的原字节检查点确定前缀附标数，无需从原行首重复解码。
+    /// 参数说明:
+    /// - character: 已确认的相对原 UTF-16 位置。
+    /// - byte: 与同一位置匹配的相对原字节端点。
+    /// 返回：边界前存在的附标总数，未启用附标时为零。
+    private func countMarks(before character: Int, byte: Int) -> Int {
+        guard !markAnchors.isEmpty else {
+            return 0
+        }
+        let anchor = markAnchors[min(character / Self.markAnchorStride, markAnchors.count - 1)]
+        let raw = text.bytes(in: ByteRange(anchor.byte, byte))
+        var count = anchor.marks
+        var offset = 0
+        while offset < raw.count {
+            if raw[offset] == 32 {
+                offset += 1
+            }
+            else {
+                count += Self.mark(raw[offset], following: raw[offset + 1]) == nil ? 0 : 1
+                offset += 2
+            }
+        }
+        return count
+    }
+
+    /// 业务作用：限定候选单附标的实际希伯来标量，字体需对已出现的每一种组合进一步确认。
+    /// 参数说明:
+    /// - first: 当前候选标量的首原字节。
+    /// - following: 紧邻的下一原字节。
+    /// 返回：受支持的单附标标量；其它词形和控制字符为空。
+    private static func mark(_ first: UInt8, following: UInt8) -> UInt16? {
+        if first == 214, (176...189).contains(following) || following == 191 {
+            return 0x05B0 + UInt16(following - 176)
+        }
+        if first == 215, [129, 130, 132, 133, 135].contains(following) {
+            return 0x05C0 + UInt16(following - 128)
+        }
+        return nil
     }
 
     /// 业务作用：使希伯来文普通布局与真实制表证据使用相同的基本字母范围。

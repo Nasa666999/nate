@@ -454,7 +454,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         }
         let script: Script
         if let hebrew {
-            guard hebrew.source.range == range, hebrew.source.matches(text) else {
+            guard hebrew.source.range == range, hebrew.source.matches(text), hebrew.source.markedPairs.isEmpty
+            else {
                 return nil
             }
             script = .hebrew(hebrew.metrics)

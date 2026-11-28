@@ -20,6 +20,30 @@ final class HebrewLineWindow: LongLineProjection {
             }
         }
 
+        /// 业务作用：只确认当前完整原文实际出现的希伯来字母与单个附标的组合。
+        /// 参数说明: 无。
+        /// 返回：需要额外原生字体验证的组合，未使用附标时为空。
+        var markedPairs: [UInt32] {
+            if case .plain(let line) = self {
+                return line.markedPairs
+            }
+            return []
+        }
+
+        /// 业务作用：局部 TextKit 窗口只能从完整字形簇边界开始和结束。
+        /// 参数说明:
+        /// - unit: 完整逻辑行中的 UTF-16 候选端点。
+        /// - roundingUp: 向组合尾端扩张为真，向组合首端扩张为假。
+        /// 返回：不会将附标从基字母拆开的实际原文端点。
+        func clusterBoundary(at unit: Int, roundingUp: Bool) -> Int? {
+            switch self {
+            case .plain(let line):
+                return line.clusterBoundary(at: unit, roundingUp: roundingUp)
+            case .tabbed(let line):
+                return (0...line.characterCount).contains(unit) ? unit : nil
+            }
+        }
+
         /// 业务作用：只接纳属于当前原文和实际字体及制表设置的完整右到左索引。
         /// 参数说明:
         /// - text: 当前编辑视图的原文树。
@@ -135,13 +159,14 @@ final class HebrewLineWindow: LongLineProjection {
             language: language,
             adjustment: fontZoomAdjustment
         )
-        let sampleCount = min(128, source.characterCount)
         guard source.range == range,
             range.count > EditorNativeLayoutPolicy.maximumParagraphBytes,
             snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes,
             let metrics = HebrewAdvances(font: actual, appearance: appearance),
             source.matches(snapshot.text, tabWidth: tabWidth, advances: metrics),
+            metrics.proves(source.markedPairs, font: actual, appearance: appearance),
             let total = source.geometry(at: source.characterCount, advances: metrics),
+            let sampleCount = source.clusterBoundary(at: min(128, source.characterCount), roundingUp: true),
             let sample = source.byte(at: sampleCount),
             let sampleEnd = source.geometry(at: sampleCount, advances: metrics)
         else {
@@ -162,7 +187,7 @@ final class HebrewLineWindow: LongLineProjection {
         )
         guard native.isSingleVisualLine, native.characterCount == sampleCount,
             abs(native.caret(at: 0).minX - native.caret(at: sampleCount).minX - sampleEnd.distance) < 0.04,
-            Self.tabsMatch(native, source: source, advances: metrics, start: 0, distance: 0)
+            Self.sensitivePositionsMatch(native, source: source, advances: metrics, start: 0, distance: 0)
         else {
             return nil
         }
@@ -248,9 +273,16 @@ final class HebrewLineWindow: LongLineProjection {
         else {
             return []
         }
-        let first = max(units.lowerBound, position(at: viewport.maxX))
-        let last = min(units.upperBound, position(at: viewport.minX) + 1)
-        guard first < last, let lower = source.byte(at: first), let upper = source.byte(at: last) else {
+        guard
+            let first = source.clusterBoundary(
+                at: max(units.lowerBound, position(at: viewport.maxX)),
+                roundingUp: false
+            ),
+            let last = source.clusterBoundary(
+                at: min(units.upperBound, position(at: viewport.minX) + 1),
+                roundingUp: true
+            ), first < last, let lower = source.byte(at: first), let upper = source.byte(at: last)
+        else {
             return []
         }
         return [ByteRange(lower, upper)]
@@ -314,9 +346,14 @@ final class HebrewLineWindow: LongLineProjection {
             return
         }
         let count = min(characterCount, min(maximum, max(4096, needed + 1024)))
-        let start = min(characterCount - count, max(0, requested.lowerBound - (count - needed) / 2))
-        let end = start + count
-        guard let lower = source.byte(at: start), let upper = source.byte(at: end),
+        let nominalStart = min(characterCount - count, max(0, requested.lowerBound - (count - needed) / 2))
+        guard let start = source.clusterBoundary(at: nominalStart, roundingUp: false),
+            let proposedEnd = source.clusterBoundary(at: nominalStart + count, roundingUp: true),
+            let end = proposedEnd - start <= maximum
+                ? proposedEnd
+                : source.clusterBoundary(at: start + maximum, roundingUp: false),
+            end >= requested.upperBound,
+            let lower = source.byte(at: start), let upper = source.byte(at: end),
             let first = source.geometry(at: start, advances: metrics),
             let last = source.geometry(at: end, advances: metrics)
         else {
@@ -342,7 +379,13 @@ final class HebrewLineWindow: LongLineProjection {
         guard next.isSingleVisualLine, next.characterCount == end - start,
             abs(right - next.caret(at: end - start).minX - (last.distance - first.distance)) < 0.04,
             abs(next.height - native.height) < 0.04,
-            Self.tabsMatch(next, source: source, advances: metrics, start: start, distance: first.distance)
+            Self.sensitivePositionsMatch(
+                next,
+                source: source,
+                advances: metrics,
+                start: start,
+                distance: first.distance
+            )
         else {
             unavailableReason = "超长希伯来文行无法确认当前窗口的原生坐标。"
             return
@@ -353,31 +396,45 @@ final class HebrewLineWindow: LongLineProjection {
         unavailableReason = nil
     }
 
-    /// 业务作用：有 Tab 的局部原生段落必须重现第一个真实制表字符的两侧距离，防止整体宽度偶然一致。
+    /// 业务作用：局部原生段落必须重现首个实际 Tab 或附标组合的关键边缘，防止整体宽度偶然一致。
     /// 参数说明:
     /// - layout: 当前已经完成 TextKit 排版的有界片段。
     /// - source: 完整逻辑行的原生几何证据。
     /// - advances: 当前真实字体的字形距离。
     /// - start: 片段在完整逻辑行内的 UTF-16 起点。
     /// - distance: 完整行右端到片段右端的距离。
-    /// 返回：首个实际制表的两个端点均一致或片段无 Tab 时为真。
-    private static func tabsMatch(
+    /// 返回：首个特殊字形的原生端点一致，或当前片段无此类字形时为真。
+    private static func sensitivePositionsMatch(
         _ layout: LineLayout,
         source: Source,
         advances: HebrewAdvances,
         start: Int,
         distance: CGFloat
     ) -> Bool {
-        guard case .tabbed = source else {
-            return true
-        }
         let units = layout.content.rendered.string.utf16
-        guard let tab = units.firstIndex(of: 9) else {
+        let offsets: ClosedRange<Int>
+        if case .tabbed = source {
+            guard let tab = units.firstIndex(of: 9) else {
+                return true
+            }
+            let index = units.distance(from: units.startIndex, to: tab)
+            offsets = index...index + 1
+        }
+        else if !source.markedPairs.isEmpty {
+            guard let mark = units.firstIndex(where: { $0 != 32 && !(0x05D0...0x05EA).contains($0) }) else {
+                return true
+            }
+            let index = units.distance(from: units.startIndex, to: mark)
+            guard index > 0 else {
+                return false
+            }
+            offsets = index - 1...index + 1
+        }
+        else {
             return true
         }
-        let offset = units.distance(from: units.startIndex, to: tab)
         let right = layout.caret(at: 0).minX
-        return (offset...offset + 1).allSatisfy { unit in
+        return offsets.allSatisfy { unit in
             guard let expected = source.geometry(at: start + unit, advances: advances) else {
                 return false
             }
@@ -429,6 +486,52 @@ struct HebrewAdvances {
         }
         self.letter = letter
         self.space = space
+    }
+
+    /// 业务作用：复验实际字体的单附标组合，只有附标共享基字母位置且保持原始两种步距才可分段。
+    /// 参数说明:
+    /// - pairs: 正文已确认出现的全部基字母与单附标组合。
+    /// - font: 已经应用实际主题与缩放的原生字体。
+    /// - appearance: 当前编辑视图的真实外观。
+    /// 返回：全部组合在相邻字母及空格语境中保留原生插入点时为真。
+    func proves(_ pairs: [UInt32], font: NSFont, appearance: NSAppearance) -> Bool {
+        guard !pairs.isEmpty else {
+            return true
+        }
+        var sample = ""
+        for pair in pairs {
+            guard let base = UnicodeScalar(pair >> 16), let mark = UnicodeScalar(pair & 0xFFFF) else {
+                return false
+            }
+            let cluster = String(base) + String(mark)
+            sample += "ב" + cluster + "ג ב " + cluster + " ג "
+        }
+        let text = PieceTree(sample)
+        let layout = LineLayout(
+            snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: text),
+            range: ByteRange(0, text.byteCount),
+            font: font,
+            width: 1_000_000,
+            tokens: [],
+            rtl: true,
+            appearance: appearance
+        )
+        guard layout.isSingleVisualLine, layout.characterCount == text.utf16Count else {
+            return false
+        }
+        var x = layout.caret(at: 0).minX
+        for (index, unit) in sample.utf16.enumerated() {
+            if unit == 32 {
+                x -= space
+            }
+            else if (0x05D0...0x05EA).contains(unit) {
+                x -= letter
+            }
+            guard abs(layout.caret(at: index + 1).minX - x) < 0.025 else {
+                return false
+            }
+        }
+        return true
     }
 
     /// 业务作用：按实际两种字形步距计算距逻辑右端的像素位置，不扫描或调换原文。

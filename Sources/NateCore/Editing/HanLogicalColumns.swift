@@ -53,7 +53,7 @@ public enum HanLogicalColumns: Sendable {
         case .combining(let value):
             return value.cell(atByte: value.range.lower + offset)
         case .hebrew(let value):
-            return value.character(atByte: value.range.lower + offset)
+            return value.column(atByte: value.range.lower + offset)
         }
     }
 
@@ -74,7 +74,7 @@ public enum HanLogicalColumns: Sendable {
                 $0 - value.range.lower
             }
         case .hebrew(let value):
-            return value.byte(at: column).map { $0 - value.range.lower }
+            return value.byte(atColumn: column).map { $0 - value.range.lower }
         }
     }
 }
