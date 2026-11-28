@@ -38,6 +38,9 @@ enum UDLFolding {
             }
             let text = snapshot.text.text(in: range)
             let continuedLine = state.contexts.last?.style == "LINE COMMENTS"
+            // 未闭合块注释跨越末尾换行时，真正存在的空白末行仍属于相同注释，不能提前收束注释组。
+            let emptyBlockTail = range.count == 0 && state.contexts.contains { $0.style == "COMMENTS" }
+            let emptyLineContinuation = range.count == 0 && continuedLine
             let tokens = UDLLexer.highlight(
                 text,
                 base: range.lower,
@@ -71,11 +74,13 @@ enum UDLFolding {
                     }
                 }
             }
-            // 续行末端不构成新的独立行注释；保留词法样式不代表取得注释分组的起始资格。
-            let commentEligible = !continuedLine || state.contexts.last?.style == "LINE COMMENTS"
+            // 续行必须经真实行尾继续传播才可加入分组；无结束符的末行保留注释颜色，缺少独立折叠资格。
+            let ending = text.utf8.last
+            let commentEligible = !continuedLine
+                || ((ending == 10 || ending == 13) && state.contexts.last?.style == "LINE COMMENTS")
             let coverage = state.foldCommentCoverage
             let comment =
-                coverage?.hasComment == true && coverage?.hasCode == false
+                (coverage?.hasComment == true || emptyBlockTail) && coverage?.hasCode == false
                 && level == next && commentEligible
             if definition.allowFoldOfComments {
                 if commentBlock, !comment, previousComment {
@@ -97,7 +102,8 @@ enum UDLFolding {
                 Line(
                     level: minimum,
                     next: next,
-                    empty: state.foldWhite
+                    // 行注释最后的显式续行保留实际注释端点，不把缺少正文的后继附进紧凑折叠。
+                    empty: state.foldWhite && !emptyLineContinuation
                 )
             )
             previousComment = comment

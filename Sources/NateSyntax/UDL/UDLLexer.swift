@@ -175,6 +175,7 @@ public enum UDLLexer {
             let start = i
             var forwardBoundary = false
             var compactForward = false
+            var foldNeutralToken = false
             var ownedByComment = state.contexts.last?.inComment == true
             defer {
                 UDLPhysicalLine.advance(bytes[start..<i], state: &state)
@@ -187,7 +188,7 @@ public enum UDLLexer {
                     if ownedByComment {
                         state.foldCommentCoverage?.hasComment = true
                     }
-                    else if visible {
+                    else if visible, !foldNeutralToken {
                         state.foldCommentCoverage?.hasCode = true
                     }
                     // 前向符号消费后观察真实后继；已跳过的起止文字不再被当作普通正文重复计入紧凑层级。
@@ -431,6 +432,8 @@ public enum UDLLexer {
                     )
                     if let length = try candidate.length() {
                         i += length
+                        // 默认上下文的原生数值在进入普通代码之前消费，紧随的真实注释仍可延续上一注释行的折叠。
+                        foldNeutralToken = context == nil
                         emit(
                             &tokens,
                             start: base + start,
@@ -521,6 +524,8 @@ public enum UDLLexer {
                 i += op.utf8.count
                 forwardBoundary = true
                 compactForward = true
+                // 默认上下文的前向运算符与数值一样在确定普通代码之前消费，后续真实注释仍可参与连续折叠。
+                foldNeutralToken = context == nil
                 emit(
                     &tokens,
                     start: base + start,
