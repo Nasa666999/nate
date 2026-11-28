@@ -5,7 +5,7 @@ enum UDLFolding {
     private struct Line {
         var level: Int
         var next: Int
-        let empty: Bool
+        var empty: Bool
     }
 
     /// 业务作用：在同一完整正文和 UDL 词法上下文上建立行层级，折叠标记、注释分组与空白规则共用来源证据。
@@ -37,9 +37,11 @@ enum UDLFolding {
                 throw NateError.message("UDL 折叠单行超过 1 MiB。")
             }
             let text = snapshot.text.text(in: range)
-            let continuedLine = state.contexts.last?.style == "LINE COMMENTS"
+            // 多行字面可以延续行注释中的词法颜色，只有最外层真实注释决定后续物理行能否折叠成组。
+            let commentOwner = state.contexts.first { $0.style == "COMMENTS" || $0.style == "LINE COMMENTS" }
+            let continuedLine = commentOwner?.style == "LINE COMMENTS"
             // 未闭合块注释跨越末尾换行时，真正存在的空白末行仍属于相同注释，不能提前收束注释组。
-            let emptyBlockTail = range.count == 0 && state.contexts.contains { $0.style == "COMMENTS" }
+            let emptyBlockTail = range.count == 0 && commentOwner?.style == "COMMENTS"
             let emptyLineContinuation = range.count == 0 && continuedLine
             let tokens = UDLLexer.highlight(
                 text,
@@ -76,7 +78,8 @@ enum UDLFolding {
             }
             // 续行必须经真实行尾继续传播才可加入分组；无结束符的末行保留注释颜色，缺少独立折叠资格。
             let ending = text.utf8.last
-            let commentEligible = !continuedLine
+            let commentEligible =
+                !continuedLine
                 || ((ending == 10 || ending == 13) && state.contexts.last?.style == "LINE COMMENTS")
             let coverage = state.foldCommentCoverage
             let comment =
@@ -94,6 +97,8 @@ enum UDLFolding {
                 if !commentBlock, comment, previousComment, let previous = rows.indices.last {
                     next += 1
                     rows[previous].next = next
+                    // 前一行取得新注释组的标题资格，紧凑折叠必须在这个独立边界结束上一结构。
+                    rows[previous].empty = false
                     minimum = next
                     commentBlock = true
                 }
