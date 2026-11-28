@@ -11,6 +11,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     public let usesFullWidthFont: Bool
     public let mixedHanMetrics: MixedHanWrapMetrics?
     public let hebrewMarkedPairs: [UInt32]
+    public let hebrewMarkedDoubles: [UInt64]
     private let totalHeight: Double
 
     private struct Anchor: Sendable {
@@ -33,8 +34,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         case mixedHanTabs(MixedHanWrapMetrics, HanTabColumns.Metrics, contentEnd: Int, containsTab: Bool)
         case tabbed(width: Int, contentEnd: Int, narrowLetters: Bool)
         case combining(width: Int?, contentEnd: Int)
-        case hebrew(HebrewWrapMetrics, marked: Bool)
-        case hebrewTabs(HebrewWrapMetrics, HanTabColumns.Metrics, contentEnd: Int, marked: Bool)
+        case hebrew(HebrewWrapMetrics, markLimit: Int)
+        case hebrewTabs(HebrewWrapMetrics, HanTabColumns.Metrics, contentEnd: Int, markLimit: Int)
     }
 
     private let text: PieceTree
@@ -455,12 +456,12 @@ public struct ASCIIWordWrapIndex: Sendable {
         }
         let script: Script
         if let hebrew {
-            guard hebrew.source.range == range, hebrew.source.matches(text),
-                hebrew.source.markedDoubles.isEmpty
-            else {
+            guard hebrew.source.range == range, hebrew.source.matches(text) else {
                 return nil
             }
-            script = .hebrew(hebrew.metrics, marked: !hebrew.source.markedPairs.isEmpty)
+            let marks =
+                (hebrew.source.markedPairs.isEmpty ? 0 : 1) + (hebrew.source.markedDoubles.isEmpty ? 0 : 1)
+            script = .hebrew(hebrew.metrics, markLimit: marks)
         }
         else if let hebrewTabs {
             let source = hebrewTabs.source
@@ -474,7 +475,9 @@ public struct ASCIIWordWrapIndex: Sendable {
                 return nil
             }
             let end = try Self.finalContentEnd(in: text, range: range, deadline: deadline)
-            script = .hebrewTabs(metrics, grid, contentEnd: end, marked: !source.hebrewMarkedPairs.isEmpty)
+            let marks =
+                (source.hebrewMarkedPairs.isEmpty ? 0 : 1) + (source.hebrewMarkedDoubles.isEmpty ? 0 : 1)
+            script = .hebrewTabs(metrics, grid, contentEnd: end, markLimit: marks)
         }
         else if let han {
             guard han.range == range, han.matches(text) else {
@@ -624,6 +627,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         usesFullWidthFont = script == .han
         mixedHanMetrics = mixedHan
         hebrewMarkedPairs = hebrew?.source.markedPairs ?? hebrewTabs?.source.hebrewMarkedPairs ?? []
+        hebrewMarkedDoubles = hebrew?.source.markedDoubles ?? hebrewTabs?.source.hebrewMarkedDoubles ?? []
         totalHeight = height
     }
 

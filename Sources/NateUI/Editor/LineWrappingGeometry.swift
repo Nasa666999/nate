@@ -6,7 +6,8 @@ extension LineLayout {
     /// 参数说明:
     /// - metrics: 同一原文窗口使用的真实容器和字体步距。
     /// - tabWidth: 当前原文含真实 Tab 时的完整语言制表宽度。
-    /// - marked: 同源行已确认包含单附标组合时为真。
+    /// - marked: 当前同源行已确认包含基字母与附标组合时为真。
+    /// - doubleMarks: 当前同源行还包含基字母与两个附标的完整组合时为真。
     /// - indexedRows: 后台证明的每处完整原字节断点。
     /// - expected: 首个已发布窗口的纵向步距，为空时从第一条真实视觉行测量。
     /// 返回：供远端滚动和插入联动的原生行距；原始边界或实际排版不一致时为空。
@@ -14,6 +15,7 @@ extension LineLayout {
         _ metrics: HebrewWrapMetrics,
         tabWidth: Int?,
         marked: Bool,
+        doubleMarks: Bool = false,
         indexedRows: [ByteRange],
         expected: WrappedASCIIGeometry?
     ) -> WrappedASCIIGeometry? {
@@ -49,7 +51,13 @@ extension LineLayout {
             let distance: CGFloat
             if let grid {
                 let units = content.snapshot.text.text(in: bytes).utf16
-                guard let width = grid.hebrewVisualWidth(of: units, permitsSingleMarks: marked) else {
+                guard
+                    let width = grid.hebrewVisualWidth(
+                        of: units,
+                        permitsSingleMarks: marked,
+                        permitsDoubleMarks: doubleMarks
+                    )
+                else {
                     return nil
                 }
                 distance = CGFloat(width)

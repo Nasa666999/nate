@@ -189,7 +189,7 @@ extension EditorView {
                         text: snapshot.text,
                         range: key.range,
                         permitsSingleMarks: true,
-                        permitsDoubleMarks: rightToLeftWrapWidth == nil,
+                        permitsDoubleMarks: true,
                         deadline: deadline
                     )
                     return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil, hebrew: hebrew)
@@ -477,6 +477,7 @@ extension EditorView {
                                     spaceAdvance: space,
                                     tabWidth: width,
                                     permitsSingleMarks: true,
+                                    permitsDoubleMarks: true,
                                     deadline: deadline
                                 ) : nil
                             let wordWrap: ASCIIWordWrapIndex?

@@ -36,10 +36,12 @@ final class HebrewLineWindow: LongLineProjection {
         /// 参数说明: 无。
         /// 返回：完整双附标组合，当前来源无此字形时为空。
         var markedDoubles: [UInt64] {
-            if case .plain(let line) = self {
+            switch self {
+            case .plain(let line):
                 return line.markedDoubles
+            case .tabbed(let line):
+                return line.hebrewMarkedDoubles
             }
-            return []
         }
 
         /// 业务作用：局部 TextKit 窗口只能从完整字形簇边界开始和结束。

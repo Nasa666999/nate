@@ -67,16 +67,16 @@ extension ASCIIWordWrapIndex {
                     combinesMarks: true
                 )
             }
-            if case .hebrew(let metrics, let marked) = script {
-                return try nextHebrewRow(after: start, metrics: metrics, acceptsMarkedClusters: marked)
+            if case .hebrew(let metrics, let marks) = script {
+                return try nextHebrewRow(after: start, metrics: metrics, markLimit: marks)
             }
-            if case .hebrewTabs(let metrics, let grid, let contentEnd, let marked) = script {
+            if case .hebrewTabs(let metrics, let grid, let contentEnd, let marks) = script {
                 return try nextHebrewTabbedRow(
                     after: start,
                     metrics: metrics,
                     grid: grid,
                     contentEnd: contentEnd,
-                    acceptsMarkedClusters: marked
+                    markLimit: marks
                 )
             }
             if punctuation != nil {
@@ -124,12 +124,12 @@ extension ASCIIWordWrapIndex {
         /// 参数说明:
         /// - start: 前一已确认视觉行的末端或逻辑行首。
         /// - metrics: 当前真实容器宽度和两类字形步距。
-        /// - acceptsMarkedClusters: 同一来源已证明可含单个希伯来附标时为真。
+        /// - markLimit: 同一来源已确认每个字形簇可含的最多附标。
         /// 返回：包含实际尾随空格的原字节断点及字符数；不支持的字节或超长行整体拒绝。
         private mutating func nextHebrewRow(
             after start: Int,
             metrics: HebrewWrapMetrics,
-            acceptsMarkedClusters: Bool
+            markLimit: Int
         ) throws -> (
             end: Int, cells: Int
         ) {
@@ -155,7 +155,7 @@ extension ASCIIWordWrapIndex {
                     position += try hebrewClusterByteCount(
                         at: position,
                         first: first,
-                        acceptsMark: acceptsMarkedClusters
+                        markLimit: markLimit
                     )
                 }
                 letters = nextLetters
@@ -181,9 +181,9 @@ extension ASCIIWordWrapIndex {
         /// 参数说明:
         /// - position: 当前希伯来基字母的完整原字节起点。
         /// - first: 已从同一原文位置取得的首字节。
-        /// - acceptsMark: 整行索引已确认允许单附标时为真。
+        /// - markLimit: 整行索引确认每个字形簇可含的最多附标。
         /// 返回：基字母与可选附标的完整长度。源字节不属于该范围时抛错。
-        private mutating func hebrewClusterByteCount(at position: Int, first: UInt8, acceptsMark: Bool) throws
+        private mutating func hebrewClusterByteCount(at position: Int, first: UInt8, markLimit: Int) throws
             -> Int
         {
             guard position + 1 < range.upper,
@@ -191,12 +191,17 @@ extension ASCIIWordWrapIndex {
             else {
                 throw Refusal.character
             }
-            if acceptsMark, position + 3 < range.upper,
-                PlainHebrewLine.mark(byte(at: position + 2), following: byte(at: position + 3)) != nil
-            {
-                return 4
+            var size = 2
+            for _ in 0..<markLimit {
+                let next = position + size
+                guard next + 1 < range.upper,
+                    PlainHebrewLine.mark(byte(at: next), following: byte(at: next + 1)) != nil
+                else {
+                    break
+                }
+                size += 2
             }
-            return 2
+            return size
         }
 
         /// 业务作用：真实 Tab 以当前视觉行右端为原点，超宽 Tab 可作为独立视觉行且保持原字节。
@@ -205,14 +210,14 @@ extension ASCIIWordWrapIndex {
         /// - metrics: 当前实际容器的宽度及实测字形步距。
         /// - grid: 同一语言的像素制表栅格。
         /// - contentEnd: 整段最后一个非空白之后的原始端点。
-        /// - acceptsMarkedClusters: 允许保留已确认附着到单个基字母的一个附标。
+        /// - markLimit: 同一来源已确认每个字形簇可含的最多附标。
         /// 返回：真实视觉断点及字符数；出现未知字形或窗口容量不足时拒绝继续。
         private mutating func nextHebrewTabbedRow(
             after start: Int,
             metrics: HebrewWrapMetrics,
             grid: HanTabColumns.Metrics,
             contentEnd: Int,
-            acceptsMarkedClusters: Bool
+            markLimit: Int
         ) throws -> (end: Int, cells: Int) {
             var point = HanTabColumns.Cursor()
             var lastBreak: (end: Int, cells: Int)?
@@ -232,13 +237,15 @@ extension ASCIIWordWrapIndex {
                     : try hebrewClusterByteCount(
                         at: position,
                         first: scalar,
-                        acceptsMark: acceptsMarkedClusters
+                        markLimit: markLimit
                     )
                 var next = point
                 next.advance(scalar, using: grid, hebrew: true)
-                if byteCount == 4 {
+                if byteCount > 2 {
                     // 像素制表依赖完整字形步距，附标与基字母一同跨过且只扩展原字节和 UTF-16 端点。
-                    next.addHebrewMark()
+                    for _ in 0..<((byteCount - 2) / 2) {
+                        next.addHebrewMark()
+                    }
                 }
                 if next.distance(using: grid) > metrics.width {
                     if scalar == 9 {

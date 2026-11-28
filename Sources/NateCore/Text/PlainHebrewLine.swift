@@ -44,14 +44,11 @@ public struct PlainHebrewLine: Sendable {
         guard text.utf16Count < text.byteCount else {
             return nil
         }
-        var pairs: Set<UInt32> = []
-        var doubles: Set<UInt64> = []
+        var clusters = HebrewMarkCollector()
         var anchors: [MarkAnchor] = []
         var chunkStart = 0
         var units = 0
         var marks = 0
-        var previousLetter: UInt16?
-        var previousMark: UInt16?
         let readsMarks = permitsSingleMarks || permitsDoubleMarks
         do {
             try text.forEachChunk(maximumBytes: 65_536) { chunk in
@@ -66,8 +63,7 @@ public struct PlainHebrewLine: Sendable {
                     units += 1
                     if raw[offset] == 32 {
                         offset += 1
-                        previousLetter = nil
-                        previousMark = nil
+                        clusters.begin(nil)
                         continue
                     }
                     guard offset + 1 < raw.count else {
@@ -76,26 +72,11 @@ public struct PlainHebrewLine: Sendable {
                     let first = raw[offset]
                     let second = raw[offset + 1]
                     if Self.contains(first, following: second) {
-                        previousLetter = 0x05D0 + UInt16(second - 144)
-                        previousMark = nil
+                        clusters.begin(0x05D0 + UInt16(second - 144))
                     }
-                    else if readsMarks, let previous = previousLetter,
-                        let scalar = Self.mark(first, following: second)
+                    else if readsMarks, let scalar = Self.mark(first, following: second),
+                        clusters.add(scalar, permitsDouble: permitsDoubleMarks)
                     {
-                        if let previousMark {
-                            // 同一基字母最多附着两个已确认标量，资格失效时交回完整段落排版。
-                            guard permitsDoubleMarks else {
-                                throw Qualification.scalar
-                            }
-                            doubles.insert(
-                                UInt64(previous) << 32 | UInt64(previousMark) << 16 | UInt64(scalar)
-                            )
-                            previousLetter = nil
-                        }
-                        else {
-                            pairs.insert(UInt32(previous) << 16 | UInt32(scalar))
-                            previousMark = scalar
-                        }
                         marks += 1
                     }
                     else {
@@ -113,9 +94,9 @@ public struct PlainHebrewLine: Sendable {
         self.range = range
         self.text = text
         characterCount = text.utf16Count
-        markedPairs = pairs.sorted()
-        markedDoubles = doubles.sorted()
-        markAnchors = pairs.isEmpty ? [] : anchors
+        markedPairs = clusters.pairs.sorted()
+        markedDoubles = clusters.doubles.sorted()
+        markAnchors = clusters.pairs.isEmpty ? [] : anchors
         sourceIdentity = source.sourceIdentity
     }
 
@@ -186,7 +167,31 @@ public struct PlainHebrewLine: Sendable {
         guard (0...characterCount).contains(character) else {
             return nil
         }
-        guard !markAnchors.isEmpty, let offset = text.byteOffset(utf16: character),
+        if markAnchors.isEmpty {
+            return character
+        }
+        return Self.completeMarkCluster(
+            in: text,
+            at: character,
+            roundingUp: roundingUp,
+            hasDoubles: !markedDoubles.isEmpty
+        )
+    }
+
+    /// 业务作用：不换行和真实 Tab 窗口共用原字节簇边界，分块不会把附标从基字母拆开。
+    /// 参数说明:
+    /// - text: 当前已经确认附标资格的完整行切片。
+    /// - character: 当前行内的实际 UTF-16 端点。
+    /// - roundingUp: 向簇末尾扩张为真。
+    /// - hasDoubles: 当前原文确实含双附标时为真。
+    /// 返回：此位置的完整簇端点，普通边界保留原位置。
+    static func completeMarkCluster(
+        in text: PieceTree,
+        at character: Int,
+        roundingUp: Bool,
+        hasDoubles: Bool
+    ) -> Int {
+        guard let offset = text.byteOffset(utf16: character),
             let first = text.byte(at: offset), let next = text.byte(at: offset + 1),
             Self.mark(first, following: next) != nil
         else {
@@ -194,7 +199,7 @@ public struct PlainHebrewLine: Sendable {
         }
         let direction = roundingUp ? 1 : -1
         let neighbor = offset + 2 * direction
-        if !markedDoubles.isEmpty, let first = text.byte(at: neighbor),
+        if hasDoubles, let first = text.byte(at: neighbor),
             let second = text.byte(at: neighbor + 1),
             Self.mark(first, following: second) != nil
         {
@@ -279,5 +284,44 @@ public struct PlainHebrewLine: Sendable {
         guard ContinuousClock.now < deadline else {
             throw NateError.message("超长希伯来文行测量超过五秒预算。")
         }
+    }
+}
+
+struct HebrewMarkCollector {
+    private(set) var pairs: Set<UInt32> = []
+    private(set) var doubles: Set<UInt64> = []
+    private var base: UInt16?
+    private var first: UInt16?
+
+    /// 业务作用：新的真实字符结束前一字形的附标资格，分块本身不重置字形。
+    /// 参数说明:
+    /// - letter: 新的基字母。普通空白与真实 Tab 传空值。
+    /// 返回：只有新的实际基字母获得继续接收原文附标的资格。
+    mutating func begin(_ letter: UInt16?) {
+        base = letter
+        first = nil
+    }
+
+    /// 业务作用：记录必须交给实际字体验证的完整附标组合，孤立或超出范围的附标不能进入窗口索引。
+    /// 参数说明:
+    /// - mark: 已识别的候选附标标量。
+    /// - permitsDouble: 当前窗口可保留同一基字母的第二附标时为真。
+    /// 返回：附标属于当前完整字形时记录其原始顺序并返回真。
+    mutating func add(_ mark: UInt16, permitsDouble: Bool) -> Bool {
+        guard let base else {
+            return false
+        }
+        if let first {
+            guard permitsDouble else {
+                return false
+            }
+            doubles.insert(UInt64(base) << 32 | UInt64(first) << 16 | UInt64(mark))
+            begin(nil)
+        }
+        else {
+            pairs.insert(UInt32(base) << 16 | UInt32(mark))
+            first = mark
+        }
+        return true
     }
 }

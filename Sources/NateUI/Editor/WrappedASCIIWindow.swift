@@ -136,7 +136,12 @@ final class WrappedASCIIWindow: LongLineProjection {
                 let measured = HebrewAdvances(font: actual, appearance: appearance),
                 Double(measured.letter) == hebrew.letterAdvance,
                 Double(measured.space) == hebrew.spaceAdvance,
-                measured.proves(wordIndex?.hebrewMarkedPairs ?? [], font: actual, appearance: appearance)
+                measured.proves(
+                    wordIndex?.hebrewMarkedPairs ?? [],
+                    doubles: wordIndex?.hebrewMarkedDoubles ?? [],
+                    font: actual,
+                    appearance: appearance
+                )
             else {
                 return nil
             }
@@ -653,6 +658,7 @@ final class WrappedASCIIWindow: LongLineProjection {
                 hebrew,
                 tabWidth: wordIndex?.tabWidth,
                 marked: wordIndex?.hebrewMarkedPairs.isEmpty == false,
+                doubleMarks: wordIndex?.hebrewMarkedDoubles.isEmpty == false,
                 indexedRows: indexedRows,
                 expected: expected
             )

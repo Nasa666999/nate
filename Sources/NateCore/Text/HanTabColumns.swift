@@ -60,28 +60,33 @@ public struct HanTabColumns: Sendable {
         /// 参数说明:
         /// - units: 一条完整视觉行中的实际希伯来字母、普通空格、可选附标与真实 Tab。
         /// - permitsSingleMarks: 已证明允许基字母后附着一个希伯来附标时为真。
+        /// - permitsDoubleMarks: 已证明允许基字母后最多附着两个希伯来附标时为真。
         /// 返回：当前右端至真实行末的像素距离；词形或范围不受支持时为空。
-        public func hebrewVisualWidth(of units: String.UTF16View, permitsSingleMarks: Bool = false) -> Double?
-        {
+        public func hebrewVisualWidth(
+            of units: String.UTF16View,
+            permitsSingleMarks: Bool = false,
+            permitsDoubleMarks: Bool = false
+        ) -> Double? {
             guard units.count <= ASCIIWordWrapIndex.maximumRowBytes else {
                 return nil
             }
             var cursor = Cursor()
-            var canAttach = false
+            let markLimit = permitsDoubleMarks ? 2 : (permitsSingleMarks ? 1 : 0)
+            var remaining = 0
             for unit in units {
                 switch unit {
                 case 9:
                     cursor.advance(9, using: self, hebrew: true)
-                    canAttach = false
+                    remaining = 0
                 case 32:
                     cursor.addASCII(1)
-                    canAttach = false
+                    remaining = 0
                 case 0x05D0...0x05EA:
                     cursor.addHan(byteCount: 2)
-                    canAttach = permitsSingleMarks
-                case let mark where canAttach && PlainHebrewLine.isMark(mark):
+                    remaining = markLimit
+                case let mark where remaining > 0 && PlainHebrewLine.isMark(mark):
                     cursor.addHebrewMark()
-                    canAttach = false
+                    remaining -= 1
                 default:
                     return nil
                 }
@@ -216,6 +221,7 @@ public struct HanTabColumns: Sendable {
     public let containsTab: Bool
     public let narrowScalars: [UInt16]
     public let hebrewMarkedPairs: [UInt32]
+    public let hebrewMarkedDoubles: [UInt64]
     private let sourceIdentity: UUID
     private let text: PieceTree
     private let checkpoints: [Cursor]
@@ -284,6 +290,7 @@ public struct HanTabColumns: Sendable {
     /// - spaceAdvance: 实测普通空格宽度，真实 Tab 使用同一制表间距。
     /// - tabWidth: 当前语言的逻辑制表宽度。
     /// - permitsSingleMarks: 当前窗口支持同一基字母后最多一个实测附标时为真。
+    /// - permitsDoubleMarks: 当前窗口支持同一基字母后最多两个实测附标时为真。
     /// - deadline: 此行的原字节及字体资格准备共同截止。
     /// 返回：同一正文的基本字母、真实 Tab 和允许的单附标均通过时返回有界索引。
     public static func hebrew(
@@ -293,6 +300,7 @@ public struct HanTabColumns: Sendable {
         spaceAdvance: Double,
         tabWidth: Int,
         permitsSingleMarks: Bool = false,
+        permitsDoubleMarks: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
         guard let metrics = Metrics(asciiAdvance: spaceAdvance, hanAdvance: letterAdvance, tabWidth: tabWidth)
@@ -307,6 +315,7 @@ public struct HanTabColumns: Sendable {
             permitsTablessMixedText: false,
             hebrewLetters: true,
             permitsSingleMarks: permitsSingleMarks,
+            permitsDoubleMarks: permitsDoubleMarks,
             deadline: deadline
         )
     }
@@ -320,6 +329,7 @@ public struct HanTabColumns: Sendable {
     /// - permitsTablessMixedText: 是否允许软换行下已证明的全角和窄字母无 Tab 混排。
     /// - hebrewLetters: 是否采用独立的希伯来文及空格资格规则。
     /// - permitsSingleMarks: 希伯来文范围是否允许单附标组合。
+    /// - permitsDoubleMarks: 希伯来文范围是否允许完整双附标组合。
     /// - deadline: 本次资格检查共用的截止。
     /// 返回：整行已确认时提供索引。缺少字符、宽度或来源证据时为空。
     private init?(
@@ -330,6 +340,7 @@ public struct HanTabColumns: Sendable {
         permitsTablessMixedText: Bool,
         hebrewLetters: Bool,
         permitsSingleMarks: Bool = false,
+        permitsDoubleMarks: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.count <= ASCIITabColumns.maximumBytes,
@@ -346,8 +357,8 @@ public struct HanTabColumns: Sendable {
         var foundSecondWidth = false
         var foundTab = false
         var narrow: Set<UInt16> = []
-        var markedPairs: Set<UInt32> = []
-        var precedingLetter: UInt16?
+        var clusters = HebrewMarkCollector()
+        let readsMarks = permitsSingleMarks || permitsDoubleMarks
         checkpoints.reserveCapacity(1 + slice.utf16Count / Self.interval)
         do {
             try slice.forEachChunk(maximumBytes: 65_536) { chunk in
@@ -372,7 +383,7 @@ public struct HanTabColumns: Sendable {
                     if byte == 9 || byte == 32 || !hebrewLetters && (33...126).contains(byte) {
                         size = 1
                         foundTab = foundTab || byte == 9
-                        precedingLetter = nil
+                        clusters.begin(nil)
                     }
                     else if hebrewLetters {
                         guard index + 1 < bytes.count else {
@@ -380,18 +391,16 @@ public struct HanTabColumns: Sendable {
                         }
                         let second = bytes[index + 1]
                         if PlainHebrewLine.contains(byte, following: second) {
-                            precedingLetter = UInt16(byte & 31) << 6 | UInt16(second & 63)
+                            clusters.begin(UInt16(byte & 31) << 6 | UInt16(second & 63))
                             foundSecondWidth = true
                         }
-                        else if permitsSingleMarks, let base = precedingLetter,
-                            let mark = PlainHebrewLine.mark(byte, following: second)
-                        {
-                            markedPairs.insert(UInt32(base) << 16 | UInt32(mark))
-                            // 证据只授予完整基字母附着一次，孤立附标或连续附标留给完整段落排版。
-                            precedingLetter = nil
-                        }
                         else {
-                            throw UnsupportedText.scalar
+                            // 只有完整字形才能获得制表距离资格，未证实附着关系时交回普通排版。
+                            guard readsMarks, let mark = PlainHebrewLine.mark(byte, following: second),
+                                clusters.add(mark, permitsDouble: permitsDoubleMarks)
+                            else {
+                                throw UnsupportedText.scalar
+                            }
                         }
                         size = 2
                     }
@@ -445,7 +454,8 @@ public struct HanTabColumns: Sendable {
         hasFullWidthCharacters = foundSecondWidth && !hebrewLetters
         containsTab = foundTab
         narrowScalars = narrow.sorted()
-        hebrewMarkedPairs = markedPairs.sorted()
+        hebrewMarkedPairs = clusters.pairs.sorted()
+        hebrewMarkedDoubles = clusters.doubles.sorted()
         sourceIdentity = source.root.identity
         text = slice
         self.checkpoints = checkpoints
@@ -489,13 +499,15 @@ public struct HanTabColumns: Sendable {
         guard (0...characterCount).contains(character) else {
             return nil
         }
-        guard !hebrewMarkedPairs.isEmpty, let byte = text.byteOffset(utf16: character),
-            let first = text.byte(at: byte), let second = text.byte(at: byte + 1),
-            PlainHebrewLine.mark(first, following: second) != nil
-        else {
+        if hebrewMarkedPairs.isEmpty {
             return character
         }
-        return roundingUp ? character + 1 : character - 1
+        return PlainHebrewLine.completeMarkCluster(
+            in: text,
+            at: character,
+            roundingUp: roundingUp,
+            hasDoubles: !hebrewMarkedDoubles.isEmpty
+        )
     }
 
     /// 业务作用：用原始字节制表坐标截取远处窗口，Tab 内仍指向其前的真实端点。
