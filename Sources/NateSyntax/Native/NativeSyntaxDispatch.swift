@@ -9,6 +9,14 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 连续反斜杠行绑定当前原文与词表，改变语言后立即撤销先前续行的分类资格。
+        guard state.csound.rules == nil || language.id == "csound" else {
+            state.diagnostic = "词法语言已改变，不能继续 Csound 的原状态。"
+            return []
+        }
+        if language.id == "csound" {
+            return rowHighlight(text, base: base, rules: csoundRules, cache: \.csound, state: &state)
+        }
         // 命令起点和未闭合引号仅属于同一 Gui4Cli 语言及正文，切换语言后撤销此续接资格。
         guard state.gui4cli.rules == nil || language.id == "gui4cli" else {
             state.diagnostic = "词法语言已改变，不能继续 Gui4Cli 的原状态。"

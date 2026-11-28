@@ -134,6 +134,7 @@ public struct SyntaxState: Sendable, Equatable {
     var avisynth = NativeRowCache<AviSynthScanner>()
     var smalltalk = NativeRowCache<SmalltalkScanner>()
     var gui4cli = NativeRowCache<Gui4CliScanner>()
+    var csound = NativeRowCache<CsoundScanner>()
     var mmixal = MMIXALLexicalCache()
     var rebol = RebolLexicalCache()
 
@@ -180,6 +181,7 @@ public struct SyntaxScanner: Sendable {
     let avisynthRules: NativeOrderedWordRules?
     let smalltalkRules: NativeOrderedWordRules?
     let gui4cliRules: NativeOrderedWordRules?
+    let csoundRules: NativeOrderedWordRules?
     let mmixalRules: NativeOrderedWordRules?
     let rebolRules: NativeOrderedWordRules?
 
@@ -252,6 +254,7 @@ public struct SyntaxScanner: Sendable {
             ) : nil
         avisynthRules = AviSynthScanner.configured(language, deadline: self.deadline)
         gui4cliRules = Gui4CliScanner.configured(language, deadline: self.deadline)
+        csoundRules = CsoundScanner.configured(language, deadline: self.deadline)
         smalltalkRules =
             language.id == "smalltalk"
             ? NativeOrderedWordRules(
@@ -281,7 +284,7 @@ public struct SyntaxScanner: Sendable {
                 "srec", "tehex", "tex", "latex", "lisp", "scheme", "c", "cpp", "rust", "yaml", "powershell",
                 "objc", "r", "lua", "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab",
                 "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
-                "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli",
+                "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer
@@ -290,7 +293,7 @@ public struct SyntaxScanner: Sendable {
             "makefile", "rust", "yaml", "powershell", "objc", "r", "lua", "javascript.js", "typescript",
             "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab", "asm", "fortran",
             "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript", "forth", "kix", "avs",
-            "smalltalk", "gui4cli",
+            "smalltalk", "gui4cli", "csound",
         ]
         .contains(language.id) {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。

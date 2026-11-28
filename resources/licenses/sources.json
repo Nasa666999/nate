@@ -173,6 +173,15 @@
     "authors": ["d. Keletsekis"],
     "implementation": "Gui4Cli 原生命令词表、跨行字面和事件折叠的 Swift 适配"
   },
+  "csoundLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexCsound.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "copyright": "Copyright 1998-2003 by Neil Hodgson <neilh@scintilla.org>",
+    "authors": ["Georg Ritter"],
+    "implementation": "Csound 原生词表、反斜杠续行和乐器折叠的 Swift 适配"
+  },
   "texLexing": {
     "project": "Lexilla",
     "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexTeX.cxx",

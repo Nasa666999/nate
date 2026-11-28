@@ -134,24 +134,7 @@ enum EScriptLexing {
         at start: Int,
         budget: inout ANSILexingBudget
     ) throws -> (range: ByteRange, bytes: [UInt8]) {
-        var end = start
-        while end < tree.byteCount {
-            try budget.consume()
-            let row = tree.lineRange(tree.lineNumber(at: end))
-            guard row.lower == end, row.upper > end, row.upper - start <= 1_048_576 else {
-                throw NateError.message("eScript 高亮需要完整物理行首，且连续行组最多 1 MiB。")
-            }
-            end = row.upper
-            let final = tree.byte(at: end - 1)
-            let ending = final == 10 && tree.byte(at: end - 2) == 13 ? 2 : 1
-            if (final != 10 && final != 13) || tree.byte(at: end - ending - 1) != 92 {
-                break
-            }
-        }
-        guard end > start else {
-            throw NateError.invalidRange
-        }
-        let range = ByteRange(start, end)
+        let range = try NativeBackslashLines.range(in: tree, at: start, budget: &budget)
         return (range, tree.bytes(in: range))
     }
 }

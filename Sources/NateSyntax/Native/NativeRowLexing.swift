@@ -7,11 +7,12 @@ protocol NativeRowLexer {
 
     static var identifier: String { get }
     static var initial: Mode { get }
+    static var readsBackslashContinuations: Bool { get }
 
     /// 业务作用：适配按完整物理行推进的原生词法器，显示片段不承担跨行语法判断。
     /// 参数说明:
-    /// - bytes: 包含实际换行符的物理行原字节。
-    /// - bodyEnd: 此行正文的相对字节端点。
+    /// - bytes: 含实际换行符的完整物理行或连续行组原字节。
+    /// - bodyEnd: 最后一物理行正文末端相对于行组起点的字节位置。
     /// - initial: 同一来源上一行确认的传播状态。
     /// - rules: 与请求绑定的完整词表及样式。
     /// - budget: 原文分类与样式发布的共同额度。
@@ -23,6 +24,44 @@ protocol NativeRowLexer {
         rules: NativeOrderedWordRules,
         budget: inout ANSILexingBudget
     ) throws -> (styles: [Style], ending: Mode)
+}
+
+extension NativeRowLexer {
+    /// 业务作用：按实际词法器的续行规则取得完整正文，普通词法器沿物理行建立检查点。
+    /// 参数说明: 无。
+    /// 返回：需要用原字节反斜杠及紧邻换行合并输入时为真。
+    static var readsBackslashContinuations: Bool {
+        false
+    }
+}
+
+enum NativeBackslashLines {
+    /// 业务作用：按真实物理行及紧邻换行的反斜杠取得完整词法输入，防止提前提交词表候选。
+    /// 参数说明:
+    /// - tree: 此操作固定的原始正文。
+    /// - start: 要读取的首个物理行实际起点。
+    /// - budget: 读取、分类和发布共同使用的额度。
+    /// 返回：连续原字节范围；超出 1 MiB、起点无效或额度耗尽时抛错。
+    static func range(in tree: PieceTree, at start: Int, budget: inout ANSILexingBudget) throws -> ByteRange {
+        var end = start
+        while end < tree.byteCount {
+            try budget.consume()
+            let row = tree.lineRange(tree.lineNumber(at: end))
+            guard row.lower == end, row.upper > end, row.upper - start <= 1_048_576 else {
+                throw NateError.message("原生高亮需要完整物理行首，且连续行组最多 1 MiB。")
+            }
+            end = row.upper
+            let final = tree.byte(at: end - 1)
+            let ending = final == 10 && tree.byte(at: end - 2) == 13 ? 2 : 1
+            if (final != 10 && final != 13) || tree.byte(at: end - ending - 1) != 92 {
+                break
+            }
+        }
+        guard end > start else {
+            throw NateError.invalidRange
+        }
+        return ByteRange(start, end)
+    }
 }
 
 struct NativeRowCache<Lexer: NativeRowLexer>: Equatable, Sendable {
@@ -122,7 +161,7 @@ enum NativeRowLexing<Lexer: NativeRowLexer> {
         return result
     }
 
-    /// 业务作用：先确认完整物理行的原始状态，防止视口切片成为字面或名称的虚假文件末尾。
+    /// 业务作用：先确认完整物理行或续行组的原始状态，防止视口切片成为字面或名称的虚假文件末尾。
     /// 参数说明:
     /// - start: 当前完整物理行的实际原字节起点。
     /// - tree: 已确认的完整不可变正文。
@@ -138,16 +177,24 @@ enum NativeRowLexing<Lexer: NativeRowLexer> {
         budget: inout ANSILexingBudget
     ) throws {
         try budget.check()
-        let line = tree.lineNumber(at: start)
-        let range = tree.lineRange(line)
-        guard range.lower == start, range.upper > start, range.count <= 1_048_576 else {
-            throw NateError.message("原生高亮需要完整物理行首，且单行最多 1 MiB。")
+        let range: ByteRange
+        let lastLine: Int
+        if Lexer.readsBackslashContinuations {
+            range = try NativeBackslashLines.range(in: tree, at: start, budget: &budget)
+            lastLine = tree.lineNumber(at: range.upper - 1)
         }
-        let body = tree.lineRange(line, includeEnding: false)
+        else {
+            lastLine = tree.lineNumber(at: start)
+            range = tree.lineRange(lastLine)
+            guard range.lower == start, range.upper > start, range.count <= 1_048_576 else {
+                throw NateError.message("原生高亮需要完整物理行首，且单行最多 1 MiB。")
+            }
+        }
+        let body = tree.lineRange(lastLine, includeEnding: false)
         let bytes = tree.bytes(in: range)
         let result = try Lexer.scan(
             bytes,
-            bodyEnd: body.count,
+            bodyEnd: body.upper - start,
             initial: cache.mode,
             rules: rules,
             budget: &budget
