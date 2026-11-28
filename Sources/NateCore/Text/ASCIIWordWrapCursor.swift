@@ -67,6 +67,9 @@ extension ASCIIWordWrapIndex {
                     combinesMarks: true
                 )
             }
+            if case .hebrew(let metrics) = script {
+                return try nextHebrewRow(after: start, metrics: metrics)
+            }
             if punctuation != nil {
                 return try nextPunctuationRow(after: start, columns: columns)
             }
@@ -106,6 +109,59 @@ extension ASCIIWordWrapIndex {
                 cells += 1
             } while position < range.upper && byte(at: position) == 32
             return (position, cells)
+        }
+
+        /// 业务作用：在同一右到左段落上用两种实测步距产生视觉行，普通尾随空格保持在实际前一行。
+        /// 参数说明:
+        /// - start: 前一已确认视觉行的末端或逻辑行首。
+        /// - metrics: 当前真实容器宽度和两类字形步距。
+        /// 返回：包含实际尾随空格的原字节断点及字符数；不支持的字节或超长行整体拒绝。
+        private mutating func nextHebrewRow(after start: Int, metrics: HebrewWrapMetrics) throws -> (
+            end: Int, cells: Int
+        ) {
+            var position = start
+            var letters = 0
+            var spaces = 0
+            var lastSpace: (end: Int, cells: Int)?
+            while position < range.upper {
+                let first = byte(at: position)
+                let isSpace = first == 32
+                let nextLetters = letters + (isSpace ? 0 : 1)
+                let nextSpaces = spaces + (isSpace ? 1 : 0)
+                if position > start
+                    && metrics.distance(letters: nextLetters, spaces: nextSpaces) > metrics.width
+                {
+                    break
+                }
+                if isSpace {
+                    position += 1
+                    lastSpace = (position, nextLetters + nextSpaces)
+                }
+                else {
+                    guard position + 1 < range.upper,
+                        PlainHebrewLine.contains(first, following: byte(at: position + 1))
+                    else {
+                        throw Refusal.character
+                    }
+                    position += 2
+                }
+                letters = nextLetters
+                spaces = nextSpaces
+            }
+            if position < range.upper, byte(at: position) == 32 {
+                repeat {
+                    // 继续保留原生尾随空格，同时限制单个视觉行所需的窗口复制。
+                    guard position - start < ASCIIWordWrapIndex.maximumRowBytes else {
+                        throw Refusal.row
+                    }
+                    position += 1
+                    spaces += 1
+                } while position < range.upper && byte(at: position) == 32
+            }
+            else if position < range.upper, let lastSpace {
+                return lastSpace
+            }
+            return (position, letters + spaces)
         }
 
         /// 业务作用：按真实原生标点机会选择视觉行断点，保留实际可悬挂的空格及必要的强制分行。

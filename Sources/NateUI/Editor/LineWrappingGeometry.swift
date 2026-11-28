@@ -2,6 +2,58 @@ import AppKit
 import NateCore
 
 extension LineLayout {
+    /// 业务作用：以真实 TextKit 行逐一确认右到左断点、两类字形横距和纵向步距。
+    /// 参数说明:
+    /// - metrics: 同一原文窗口使用的真实容器和字体步距。
+    /// - indexedRows: 后台证明的每处完整原字节断点。
+    /// - expected: 首个已发布窗口的纵向步距，为空时从第一条真实视觉行测量。
+    /// 返回：供远端滚动和插入联动的原生行距；原始边界或实际排版不一致时为空。
+    func hebrewWrapping(
+        _ metrics: HebrewWrapMetrics,
+        indexedRows: [ByteRange],
+        expected: WrappedASCIIGeometry?
+    ) -> WrappedASCIIGeometry? {
+        guard unavailableReason == nil, orderedPositions, orderedHeights,
+            let first = nativeLines.first, nativeLines.count == indexedRows.count
+        else {
+            return nil
+        }
+        let top = expected?.firstTop ?? first.bounds.minY
+        let bottom = expected?.firstBottom ?? first.bounds.maxY
+        let pitch = expected?.pitch ?? first.bounds.height
+        guard pitch.isFinite, pitch > 0, bottom > top else {
+            return nil
+        }
+        let right = CGFloat(metrics.width)
+        for (index, row) in nativeLines.enumerated() {
+            let bytes = indexedRows[index]
+            guard let start = content.snapshot.text.utf16Offset(byte: bytes.lower),
+                let end = content.snapshot.text.utf16Offset(byte: bytes.upper)
+            else {
+                return nil
+            }
+            let characters = end - start
+            let letters = bytes.count - characters
+            let distance = CGFloat(metrics.distance(letters: letters, spaces: characters - letters))
+            let originY = CGFloat(index) * pitch
+            // RTL 的插入点沿真实右缘反向移动，只有两端和行高均重合时才可发布片段。
+            guard row.lower == start - originUTF16, row.upper == end - originUTF16,
+                abs(row.bounds.minY - (top + originY)) < 0.04,
+                abs(row.bounds.maxY - (bottom + originY)) < 0.04,
+                abs(row.caret(at: row.lower).minX - right) < 0.05,
+                abs(row.caret(at: row.upper).minX - (right - distance)) < 0.05
+            else {
+                return nil
+            }
+        }
+        return WrappedASCIIGeometry(
+            columns: metrics.columns,
+            pitch: pitch,
+            firstTop: top,
+            firstBottom: bottom
+        )
+    }
+
     /// 业务作用：每个原生视口都确认同一软换行步距和完整顺序，只有证明一致才可沿纵向平移。
     /// 参数说明:
     /// - advance: 当前字体已确认的单字形横向间距。

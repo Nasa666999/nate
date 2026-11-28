@@ -32,6 +32,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case mixedHanTabs(MixedHanWrapMetrics, HanTabColumns.Metrics, contentEnd: Int, containsTab: Bool)
         case tabbed(width: Int, contentEnd: Int, narrowLetters: Bool)
         case combining(width: Int?, contentEnd: Int)
+        case hebrew(HebrewWrapMetrics)
     }
 
     private let text: PieceTree
@@ -55,6 +56,42 @@ public struct ASCIIWordWrapIndex: Sendable {
             return width
         }
         return nil
+    }
+
+    /// 业务作用：为右到左的原生窗口保留已经固定的两种字形步距和实际容器宽度。
+    /// 参数说明: 无。
+    /// 返回：希伯来语索引的原生度量，其它脚本为空。
+    public var hebrewMetrics: HebrewWrapMetrics? {
+        if case .hebrew(let metrics) = script {
+            return metrics
+        }
+        return nil
+    }
+
+    /// 业务作用：为只含基本希伯来字母及空格的长行建立真实原字节的右到左视觉断点。
+    /// 参数说明:
+    /// - text: 同一已提交不可变正文。
+    /// - range: 完整逻辑行的原字节范围，排除物理行结束符。
+    /// - source: 与完整原文相符的希伯来字形资格。
+    /// - metrics: 已由当前原生视图确认的横向度量。
+    /// - deadline: 来源与全部断点共享的准备截止。
+    /// 返回：同一原文的全部视觉行范围；改动、超量或取消时整体拒绝。
+    public static func withHebrewWords(
+        text: PieceTree,
+        range: ByteRange,
+        source: PlainHebrewLine,
+        metrics: HebrewWrapMetrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        try Self(
+            text: text,
+            range: range,
+            columns: metrics.columns,
+            narrow: nil,
+            han: nil,
+            hebrew: (source, metrics),
+            deadline: deadline
+        )
     }
 
     /// 业务作用：固定等宽 ASCII 文本的真实字间断行，在接近视口的位置保留完整的原字节起点。
@@ -358,6 +395,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// - tabs: 可选的同源原始 ASCII 制表证明。
     /// - narrowTabs: 可选的已确认包含独立窄字母或全角字形的同源制表证明。
     /// - combining: 可选的同源组合字形边界及制表网格。
+    /// - hebrew: 可选的同源希伯来字母证据及真实容器度量。
     /// - allowsPunctuation: 已请求逐页解释原生可用标点断行时为真。
     /// - deadline: 准备任务的共同截止。
     /// 返回：字体类别和所有边界已经核对的完整索引，超量或非法字符时拒绝。
@@ -371,6 +409,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         tabs: ASCIITabColumns? = nil,
         narrowTabs: HanTabColumns? = nil,
         combining: PlainCombiningLine? = nil,
+        hebrew: (source: PlainHebrewLine, metrics: HebrewWrapMetrics)? = nil,
         allowsPunctuation: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
@@ -380,7 +419,13 @@ public struct ASCIIWordWrapIndex: Sendable {
             return nil
         }
         let script: Script
-        if let han {
+        if let hebrew {
+            guard hebrew.source.range == range, hebrew.source.matches(text) else {
+                return nil
+            }
+            script = .hebrew(hebrew.metrics)
+        }
+        else if let han {
             guard han.range == range, han.matches(text) else {
                 return nil
             }
@@ -521,7 +566,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         maximumRowLength = widest
         characterCount =
             han?.characterCount ?? narrow?.characterCount ?? narrowTabs?.characterCount
-            ?? combining?.characterCount ?? range.count
+            ?? combining?.characterCount ?? hebrew?.source.characterCount ?? range.count
         self.narrowScalars = narrowScalars
         combiningPairs = combining?.combiningPairs ?? []
         usesFullWidthFont = script == .han

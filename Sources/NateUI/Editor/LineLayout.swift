@@ -129,7 +129,9 @@ final class LineLayout {
                 tabWidth: tabWidth
             )
         }
-        else if !nativeASCII, !rtl, tokens.isEmpty, viewport != nil, mustWrap {
+        else if !nativeASCII, tokens.isEmpty, viewport != nil, mustWrap,
+            !rtl || wideTabs?.wordWrap?.hebrewMetrics != nil
+        {
             wideLine = WrappedASCIIWindow(
                 snapshot: snapshot,
                 range: range,
@@ -432,8 +434,9 @@ final class LineLayout {
     /// 业务作用：空白标记只读取当前视口覆盖的真实视觉行，不因一个逻辑行很长就展开全部正文。
     /// 参数说明:
     /// - viewport: 相对逻辑段落起点的实际视口。
+    /// - clipsOrderedText: 调用方已确认当前窗口全部字形均为单向且每字形占一个 UTF-16 单元时为真。
     /// 返回：完整 UTF-8 可见范围列表，不改变逻辑行或原选择。
-    func visibleByteRanges(in viewport: NSRect) -> [ByteRange] {
+    func visibleByteRanges(in viewport: NSRect, clipsOrderedText: Bool = false) -> [ByteRange] {
         guard unavailableReason == nil else {
             return []
         }
@@ -443,8 +446,8 @@ final class LineLayout {
         var ranges: [ByteRange] = []
         for row in nativeLines where row.bounds.maxY > viewport.minY && row.bounds.minY < viewport.maxY {
             let visible =
-                horizontallyOrderedASCII
-                ? row.visibleASCIICharacters(in: viewport)
+                horizontallyOrderedASCII || clipsOrderedText
+                ? row.visibleOrderedCharacters(in: viewport)
                 : NSRange(location: row.lower, length: row.upper - row.lower)
             if let range = content.snapshot.text.byteRange(
                 NSRange(location: originUTF16 + visible.location, length: visible.length)

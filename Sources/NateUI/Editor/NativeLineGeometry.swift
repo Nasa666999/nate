@@ -63,11 +63,11 @@ struct NativeLineGeometry {
         )
     }
 
-    /// 业务作用：已证明左到右 ASCII 的视觉行通过原生命中裁剪标记范围，尾随空格不展开到整段。
+    /// 业务作用：以同一方向且每个字形占一个 UTF-16 单元的原生行裁剪视口，尾随空格不展开到整段。
     /// 参数说明:
     /// - viewport: 已包含标记宽度余量的逻辑段落视口。
-    /// 返回：原生行内的连续 UTF-16 范围；调用方必须先排除双向文字和非 ASCII 原文。
-    func visibleASCIICharacters(in viewport: NSRect) -> NSRange {
+    /// 返回：原生行内的连续 UTF-16 范围；调用方须先确认全部字形符合单向顺序。
+    func visibleOrderedCharacters(in viewport: NSRect) -> NSRange {
         guard viewport.minX.isFinite, viewport.maxX.isFinite else {
             return NSRange(location: lower, length: 0)
         }

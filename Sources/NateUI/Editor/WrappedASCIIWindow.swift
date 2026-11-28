@@ -42,7 +42,10 @@ final class WrappedASCIIWindow: LongLineProjection {
         wordIndex?.characterCount ?? range.count / fixedByteWidth
     }
     var width: CGFloat {
-        CGFloat(max(metrics.columns, wordIndex?.maximumRowLength ?? 0)) * advance
+        if wordIndex?.hebrewMetrics != nil {
+            return containerWidth
+        }
+        return CGFloat(max(metrics.columns, wordIndex?.maximumRowLength ?? 0)) * advance
     }
     var height: CGFloat {
         if let variable = wordIndex?.variableOffset(at: rowCount) {
@@ -89,6 +92,7 @@ final class WrappedASCIIWindow: LongLineProjection {
             adjustment: fontZoomAdjustment
         )
         let mixed = wordIndex?.mixedHanMetrics
+        let hebrew = wordIndex?.hebrewMetrics
         let han: NativeHanLineFont?
         if mixed != nil {
             guard ideographs.map({ $0.range == range && $0.matches(snapshot.text) }) != false,
@@ -119,11 +123,21 @@ final class WrappedASCIIWindow: LongLineProjection {
         guard range.count > EditorNativeLayoutPolicy.maximumParagraphBytes,
             snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes,
             containerWidth.isFinite, containerWidth > 0,
-            let advance = (mixed == nil ? han?.advance : nil)
+            let advance = hebrew.map({ CGFloat($0.letterAdvance) }) ?? (mixed == nil ? han?.advance : nil)
                 ?? NativeMonospaceGeometry.uniformAdvance(actual, appearance: appearance),
-            containerWidth / advance <= 8192, let lineOrigin = snapshot.text.utf16Offset(byte: range.lower)
+            hebrew != nil || containerWidth / advance <= 8192,
+            let lineOrigin = snapshot.text.utf16Offset(byte: range.lower)
         else {
             return nil
+        }
+        if let hebrew {
+            // 视图字体或宽度已变化时不能沿旧索引回放原生断点。
+            guard hebrew.width == Double(containerWidth),
+                let measured = HebrewAdvances(font: actual, appearance: appearance),
+                Double(measured.letter) == hebrew.letterAdvance, Double(measured.space) == hebrew.spaceAdvance
+            else {
+                return nil
+            }
         }
         if let mixed {
             // 后台纵坐标和断点只属于同一容器与两种字体，重新定位前须确认原测量仍匹配。
@@ -172,14 +186,16 @@ final class WrappedASCIIWindow: LongLineProjection {
             {
                 return nil
             }
-            guard
-                let grid = Self.referenceGeometry(
+            let grid =
+                hebrew == nil
+                ? Self.referenceGeometry(
                     font: actual,
                     width: containerWidth,
                     appearance: appearance,
                     hanFont: mixed == nil ? han : nil
-                ),
-                wordIndex.range == range, wordIndex.matches(snapshot.text, columns: grid.columns),
+                ) : nil
+            guard let columns = hebrew?.columns ?? grid?.columns,
+                wordIndex.range == range, wordIndex.matches(snapshot.text, columns: columns),
                 let first = wordIndex.rows(startingAt: 0, count: 1)?.first
             else {
                 return nil
@@ -207,10 +223,15 @@ final class WrappedASCIIWindow: LongLineProjection {
             language: language,
             fontZoomAdjustment: fontZoomAdjustment,
             hanFont: han,
-            tabWidth: wordIndex?.tabWidth ?? 4
+            tabWidth: wordIndex?.tabWidth ?? 4,
+            rightToLeft: hebrew != nil
         )
-        guard
-            let metrics = native.uniformWrapping(
+        let measured: WrappedASCIIGeometry?
+        if let hebrew, let indexedRows {
+            measured = native.hebrewWrapping(hebrew, indexedRows: indexedRows, expected: nil)
+        }
+        else {
+            measured = native.uniformWrapping(
                 advance: advance,
                 expected: expected,
                 indexedRows: indexedRows,
@@ -219,7 +240,8 @@ final class WrappedASCIIWindow: LongLineProjection {
                 combiningLetters: wordIndex?.combiningPairs.isEmpty == false,
                 mixedHan: mixed
             )
-        else {
+        }
+        guard let metrics = measured else {
             return nil
         }
         self.snapshot = snapshot
@@ -402,7 +424,10 @@ final class WrappedASCIIWindow: LongLineProjection {
         guard unavailableReason == nil else {
             return []
         }
-        return native.visibleByteRanges(in: viewport.offsetBy(dx: 0, dy: -offsetY))
+        return native.visibleByteRanges(
+            in: viewport.offsetBy(dx: 0, dy: -offsetY),
+            clipsOrderedText: wordIndex?.hebrewMetrics != nil
+        )
     }
 
     /// 业务作用：在完整逻辑行的正确纵坐标呈现局部原生段落。
@@ -447,7 +472,9 @@ final class WrappedASCIIWindow: LongLineProjection {
         guard (0...characterCount).contains(character) else {
             return nil
         }
-        if wordIndex?.narrowScalars.isEmpty == false || wordIndex?.mixedHanMetrics != nil {
+        if wordIndex?.narrowScalars.isEmpty == false || wordIndex?.mixedHanMetrics != nil
+            || wordIndex?.hebrewMetrics != nil
+        {
             return snapshot.text.byteOffset(utf16: lineOriginUTF16 + character)
         }
         return range.lower + character * fixedByteWidth
@@ -499,6 +526,7 @@ final class WrappedASCIIWindow: LongLineProjection {
                 range.lower + min(characterCount, last * metrics.columns) * fixedByteWidth
             )
         }
+        let hebrew = wordIndex?.hebrewMetrics
         let candidate = Self.layout(
             snapshot: snapshot,
             range: segment,
@@ -509,11 +537,16 @@ final class WrappedASCIIWindow: LongLineProjection {
             language: language,
             fontZoomAdjustment: fontZoomAdjustment,
             hanFont: hanFont,
-            tabWidth: wordIndex?.tabWidth ?? 4
+            tabWidth: wordIndex?.tabWidth ?? 4,
+            rightToLeft: hebrew != nil
         )
         // 不同片段都必须重现原来的断行端点和像素几何，失配时不会发布旧窗口之外的坐标。
-        guard
-            candidate.uniformWrapping(
+        let measured: WrappedASCIIGeometry?
+        if let hebrew, let indexedRows {
+            measured = candidate.hebrewWrapping(hebrew, indexedRows: indexedRows, expected: metrics)
+        }
+        else {
+            measured = candidate.uniformWrapping(
                 advance: advance,
                 expected: metrics,
                 indexedRows: indexedRows,
@@ -521,8 +554,9 @@ final class WrappedASCIIWindow: LongLineProjection {
                 narrowLetters: wordIndex?.narrowScalars.isEmpty == false,
                 combiningLetters: wordIndex?.combiningPairs.isEmpty == false,
                 mixedHan: wordIndex?.mixedHanMetrics
-            ) != nil
-        else {
+            )
+        }
+        guard measured != nil else {
             unavailableReason = "超长软换行的原生断行位置无法确认，已暂停当前呈现。"
             return
         }
@@ -537,7 +571,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         unavailableReason = nil
     }
 
-    /// 业务作用：在当前真实宽度下用 TextKit 排版实际原文片段，关闭会破坏已确认等距的字距和连字。
+    /// 业务作用：在当前真实宽度和方向下用 TextKit 排版同一原文片段，等宽字体沿确认的字距呈现。
     /// 参数说明:
     /// - snapshot: 当前完整固定正文。
     /// - range: 当前有界原始字节段。
@@ -549,6 +583,7 @@ final class WrappedASCIIWindow: LongLineProjection {
     /// - fontZoomAdjustment: 所属视图真实缩放差值。
     /// - hanFont: 纯基本统一汉字采用的已确认字体。
     /// - tabWidth: 该段落使用的完整原生制表设置。
+    /// - rightToLeft: 按原生右到左段落和希伯来字形启用时为真。
     /// 返回：绑定原字节的真实 TextKit 软换行段落。
     private static func layout(
         snapshot: DocumentSnapshot,
@@ -560,7 +595,8 @@ final class WrappedASCIIWindow: LongLineProjection {
         language: String?,
         fontZoomAdjustment: CGFloat,
         hanFont: NativeHanLineFont? = nil,
-        tabWidth: Int = 4
+        tabWidth: Int = 4,
+        rightToLeft: Bool = false
     ) -> LineLayout {
         LineLayout(
             snapshot: snapshot,
@@ -569,9 +605,10 @@ final class WrappedASCIIWindow: LongLineProjection {
             fontZoomAdjustment: fontZoomAdjustment,
             width: width,
             tokens: [],
-            rtl: false,
+            rtl: rightToLeft,
             appearance: appearance,
-            nativeASCII: true,
+            softWrapping: rightToLeft,
+            nativeASCII: !rightToLeft,
             nativeHanFont: hanFont,
             tabWidth: tabWidth,
             theme: theme,

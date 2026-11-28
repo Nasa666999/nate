@@ -77,7 +77,7 @@ extension EditorView {
     /// - range: 当前真实逻辑行的完整原字节范围。
     /// 返回：已确认的索引、测量中的明确说明或原生回退状态，不在主线程顺序测量超长正文。
     func wideTabPreparation(snapshot: DocumentSnapshot, range: ByteRange) -> EditorWideTabLayout.Entry {
-        guard !rtl || !wrapLines, composition == nil,
+        guard composition == nil,
             range.count > EditorNativeLayoutPolicy.maximumParagraphBytes,
             snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes
         else {
@@ -95,7 +95,16 @@ extension EditorView {
             return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
         }
         if wideTabLayout.task == nil {
-            if wrapLines {
+            if wrapLines, rtl {
+                prepareWideLine(
+                    snapshot: snapshot,
+                    key: key,
+                    width: tabSettings.width,
+                    rightToLeft: true,
+                    rightToLeftWrapWidth: nativeBodyLayoutWidth
+                )
+            }
+            else if wrapLines {
                 let actual = EditorThemePresentation.baseFont(
                     font,
                     theme: editorTheme?.definition,
@@ -159,6 +168,7 @@ extension EditorView {
     /// - key: 测量开始时固定的视图布局来源。
     /// - width: 当前真实 Tab 宽度。
     /// - rightToLeft: 是否为独立的右到左长行准备原文资格。
+    /// - rightToLeftWrapWidth: 右到左软换行使用的实际容器，为空时采用单行视觉布局。
     /// - wrappingColumns: 自动换行时实测的列数、制表与混排字体度量。
     /// 返回：同一来源内替换暂未排版窗口，迟到、取消或超量时保留原文和选择。
     private func prepareWideLine(
@@ -166,6 +176,7 @@ extension EditorView {
         key: EditorWideTabLayout.Key,
         width: Int,
         rightToLeft: Bool = false,
+        rightToLeftWrapWidth: CGFloat? = nil,
         wrappingColumns: (
             narrow: Int, fullWidth: Int?, tabMetrics: HanTabColumns.Metrics?, mixedHan: MixedHanWrapMetrics?
         )? = nil
@@ -436,7 +447,42 @@ extension EditorView {
                     onCancel: { worker.cancel() }
                 )
                 try Task.checkCancellation()
-                if rightToLeft, measured.hebrew == nil, let self, self.wideTabKey(key.range) == key {
+                if rightToLeft, let width = rightToLeftWrapWidth, let hebrew = measured.hebrew,
+                    let self, self.wideTabKey(key.range) == key
+                {
+                    let actual = EditorThemePresentation.baseFont(
+                        self.font,
+                        theme: self.editorTheme?.definition,
+                        language: self.language?.id,
+                        adjustment: self.fontZoomAdjustment
+                    )
+                    // 只在同一视图已确认两类字形步距后准备像素断点，迟到的宽度不能投影到当前页面。
+                    if let advances = HebrewAdvances(font: actual, appearance: self.effectiveAppearance),
+                        let metrics = HebrewWrapMetrics(
+                            width: Double(width),
+                            letterAdvance: Double(advances.letter),
+                            spaceAdvance: Double(advances.space)
+                        )
+                    {
+                        let index = Task.detached(priority: .userInitiated) {
+                            try ASCIIWordWrapIndex.withHebrewWords(
+                                text: snapshot.text,
+                                range: key.range,
+                                source: hebrew,
+                                metrics: metrics,
+                                deadline: deadline
+                            )
+                        }
+                        measured.wordWrap = try await withTaskCancellationHandler(
+                            operation: { try await index.value },
+                            onCancel: { index.cancel() }
+                        )
+                        try Task.checkCancellation()
+                    }
+                }
+                if rightToLeft, rightToLeftWrapWidth == nil, measured.hebrew == nil,
+                    let self, self.wideTabKey(key.range) == key
+                {
                     let actual = EditorThemePresentation.baseFont(
                         self.font,
                         theme: self.editorTheme?.definition,
@@ -501,7 +547,8 @@ extension EditorView {
             self.layouts = self.layouts.filter { $0.value.unavailableReason == nil }
             self.needsDisplay = true
             guard let entry, self.wideTabKey(key.range) == key,
-                self.wrapLines == (wrappingColumns != nil), self.rtl == rightToLeft, self.composition == nil
+                self.wrapLines == (wrappingColumns != nil || rightToLeftWrapWidth != nil),
+                self.rtl == rightToLeft, self.composition == nil
             else {
                 return
             }
