@@ -198,6 +198,14 @@
     "authors": ["Neil Hodgson", "Udo Lechner"],
     "implementation": "BlitzBasic、PureBasic 和 FreeBASIC 的原生词表、文档注释与行首折叠的 Swift 适配"
   },
+  "matlabLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexMatlab.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": ["José Fonseca", "Christoph Dalitz", "John Donoghue", "Andrey Smolyakov", "Neil Hodgson"],
+    "implementation": "MATLAB 字面、转置、参数块、类成员与原生折叠的 Swift 适配"
+  },
   "texLexing": {
     "project": "Lexilla",
     "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexTeX.cxx",

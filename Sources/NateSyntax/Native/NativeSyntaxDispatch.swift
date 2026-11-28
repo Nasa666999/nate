@@ -27,6 +27,14 @@ extension SyntaxScanner {
         case nil:
             break
         }
+        // 只有同一 MATLAB 正文可以继承索引、参数块及跨行注释状态。
+        guard state.matlab.rules == nil || language.id == "matlab" else {
+            state.diagnostic = "词法语言已改变，不能继续 MATLAB 的原状态。"
+            return []
+        }
+        if language.id == "matlab" {
+            return rowHighlight(text, base: base, rules: matlabRules, cache: \.matlab, state: &state)
+        }
         // 块注释与双方括号原文只可在当前 Hollywood 语言和同一正文中继续传播。
         guard state.hollywood.rules == nil || language.id == "hollywood" else {
             state.diagnostic = "词法语言已改变，不能继续 Hollywood 的原状态。"
