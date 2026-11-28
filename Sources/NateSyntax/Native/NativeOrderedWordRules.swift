@@ -143,4 +143,19 @@ struct NativeOrderedWordRules: Sendable {
         }
         return nil
     }
+
+    /// 业务作用：为各词法列分别查询原生词表，保留源名称的 ASCII 大小写。
+    /// 参数说明:
+    /// - bytes: 原字节名称，调用方已移除不参与查询的语法前缀。
+    /// - position: 当前语法区域对应的词表次序。
+    /// - budget: 分类及词表查找的共同额度。
+    /// 返回：实际组内匹配为真，额度失效时抛错。
+    func contains(
+        _ bytes: ArraySlice<UInt8>,
+        in position: Int,
+        budget: inout ANSILexingBudget
+    ) throws -> Bool {
+        let word = Array(bytes.prefix(99).prefix(while: { $0 != 0 }))
+        return try groups[position].contains(word, budget: &budget)
+    }
 }

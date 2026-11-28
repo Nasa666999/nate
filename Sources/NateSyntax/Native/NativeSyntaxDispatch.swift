@@ -9,6 +9,21 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 文件行首可能延续字面的结束动作，语言改变必须收回旧检查点的使用资格。
+        guard state.mmixal.rules == nil || language.id == "mmixal" else {
+            state.diagnostic = "词法语言已改变，不能继续 MMIXAL 的原状态。"
+            return []
+        }
+        if language.id == "mmixal" {
+            return MMIXALLexing.highlight(
+                text,
+                base: base,
+                snapshot: snapshot,
+                rules: mmixalRules,
+                deadline: deadline,
+                state: &state
+            )
+        }
         // Forth 仍可持有原正文的定义和字面，切到其它语言后立即收回续接资格。
         guard state.forth.rules == nil || language.id == "forth" else {
             state.diagnostic = "词法语言已改变，不能继续 Forth 的原状态。"

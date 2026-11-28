@@ -120,6 +120,15 @@
     "copyright": "Copyright 1998-2003 by Neil Hodgson <neilh@scintilla.org>",
     "implementation": "Forth 原始名称、注释、数字、定义与字面的 Swift 适配"
   },
+  "mmixalLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexMMIXAL.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "copyright": "Copyright 1998-2003 by Neil Hodgson <neilh@scintilla.org>",
+    "authors": ["Christoph Hösler"],
+    "implementation": "MMIXAL 列式操作码、操作数、寄存器、预定义符号和字面的 Swift 适配"
+  },
   "texLexing": {
     "project": "Lexilla",
     "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexTeX.cxx",
