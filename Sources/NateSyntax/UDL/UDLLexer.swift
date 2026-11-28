@@ -8,6 +8,7 @@ public struct UDLContext: Sendable, Equatable {
     var lineOnly: Bool
     var continues: [String] = []
     var ruleGroup = 0
+    var inComment = false
 
     /// 业务作用：同一样式的不同开端具有各自的起止与转义证据，不能共用另一位置的匹配索引。
     /// 参数说明: 无。
@@ -17,12 +18,18 @@ public struct UDLContext: Sendable, Equatable {
     }
 }
 
+struct UDLFoldCommentCoverage: Sendable, Equatable {
+    var hasComment = false
+    var hasCode = false
+}
+
 public struct UDLState: Sendable, Equatable {
     var contexts: [UDLContext] = []
     var ruleGeneration: UUID?
     var atLineStart = true
     var hasVisible = false
     var foldWhite = true
+    var foldCommentCoverage: UDLFoldCommentCoverage?
     var wordContinuation: UDLWordContinuation?
     public fileprivate(set) var diagnostic: String?
 
@@ -131,6 +138,9 @@ public enum UDLLexer {
     ) throws -> [SyntaxToken] {
         let bytes = Array(text.utf8)
         state.foldWhite = true
+        if state.foldCommentCoverage != nil {
+            state.foldCommentCoverage = UDLFoldCommentCoverage()
+        }
         try budget.consume(bytes.count)
         let commentRules = try UDLForwardRules(
             words: definition.lists["Comments"] ?? [],
@@ -165,19 +175,28 @@ public enum UDLLexer {
             let start = i
             var forwardBoundary = false
             var compactForward = false
+            var ownedByComment = state.contexts.last?.inComment == true
             defer {
                 UDLPhysicalLine.advance(bytes[start..<i], state: &state)
                 if i > start {
                     backwardStart = forwardBoundary || bytes[i - 1] > 0 && bytes[i - 1] < 33
+                    let visible =
+                        (!compactForward || state.foldCommentCoverage != nil)
+                        && bytes[start..<i].contains(where: { $0 == 0 || $0 >= 33 })
+                    // 数字和嵌套分隔符可以有自己的呈现样式，折叠仍沿包含它们的真实注释范围确认。
+                    if ownedByComment {
+                        state.foldCommentCoverage?.hasComment = true
+                    }
+                    else if visible {
+                        state.foldCommentCoverage?.hasCode = true
+                    }
                     // 前向符号消费后观察真实后继；已跳过的起止文字不再被当作普通正文重复计入紧凑层级。
                     if compactForward {
                         if i == bytes.count || bytes[i] == 0 || bytes[i] >= 33 {
                             state.foldWhite = false
                         }
                     }
-                    else if bytes[start..<i].contains(where: {
-                        $0 == 0 || $0 >= 33
-                    }) {
+                    else if visible {
                         state.foldWhite = false
                     }
                 }
@@ -289,11 +308,13 @@ public enum UDLLexer {
                         ends: commentRules.patterns(field: 4, group: opener.group),
                         escapes: [],
                         lineOnly: false,
-                        ruleGroup: opener.group
+                        ruleGroup: opener.group,
+                        inComment: true
                     )
                 )
                 i += opener.text.utf8.count
                 entered = true
+                ownedByComment = true
                 compactForward = true
             }
             else if nesting & 0x200 != 0,
@@ -318,11 +339,13 @@ public enum UDLLexer {
                         escapes: [],
                         lineOnly: true,
                         continues: commentRules.patterns(field: 1, group: opener.group),
-                        ruleGroup: opener.group
+                        ruleGroup: opener.group,
+                        inComment: true
                     )
                 )
                 i += opener.text.utf8.count
                 entered = true
+                ownedByComment = true
             }
             else {
                 for group in 0..<8 where nesting & (1 << group) != 0 {
@@ -341,7 +364,8 @@ public enum UDLLexer {
                                 ends: ends,
                                 escapes: delimiterRules.patterns(field: group * 3 + 1, group: opener.group),
                                 lineOnly: false,
-                                ruleGroup: opener.group
+                                ruleGroup: opener.group,
+                                inComment: ownedByComment
                             )
                         )
                         i += opener.text.utf8.count

@@ -23,6 +23,9 @@ enum UDLFolding {
             throw NateError.message("UDL 折叠超过 64 MiB 或一百万物理行。")
         }
         var state = UDLState()
+        if definition.allowFoldOfComments {
+            state.foldCommentCoverage = UDLFoldCommentCoverage()
+        }
         var rows: [Line] = []
         var level = 0
         var commentBlock = false
@@ -68,32 +71,12 @@ enum UDLFolding {
                     }
                 }
             }
-            let bytes = Array(text.utf8)
-            var tokenIndex = 0, pureComment = true, sawComment = false
-            for index in bytes.indices {
-                if index & 255 == 0 {
-                    try check(deadline)
-                }
-                let position = range.lower + index
-                while tokenIndex < tokens.count, tokens[tokenIndex].range.upper <= position {
-                    tokenIndex += 1
-                }
-                let token = tokenIndex < tokens.count ? tokens[tokenIndex] : nil
-                let comment = token?.kind == .comment && token?.foldMarker?.insideComment != false
-                if comment {
-                    sawComment = true
-                }
-                if bytes[index] == 0 || bytes[index] >= 33 {
-                    if !comment {
-                        pureComment = false
-                    }
-                }
-            }
             // 续行末端不构成新的独立行注释；保留词法样式不代表取得注释分组的起始资格。
             let commentEligible = !continuedLine || state.contexts.last?.style == "LINE COMMENTS"
+            let coverage = state.foldCommentCoverage
             let comment =
-                definition.allowFoldOfComments && pureComment && sawComment && level == next
-                && commentEligible
+                coverage?.hasComment == true && coverage?.hasCode == false
+                && level == next && commentEligible
             if definition.allowFoldOfComments {
                 if commentBlock, !comment, previousComment {
                     next = max(0, next - 1)

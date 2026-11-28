@@ -113,7 +113,8 @@ struct UDLQuotedReplay {
                                 ? [] : rules.patterns(field: field + 1, group: opener.group),
                             lineOnly: line,
                             continues: line ? rules.patterns(field: 1, group: opener.group) : [],
-                            ruleGroup: opener.group
+                            ruleGroup: opener.group,
+                            inComment: comment || line || context?.inComment == true
                         )
                     )
                 }
