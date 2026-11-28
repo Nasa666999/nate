@@ -48,6 +48,15 @@ extension RegexParser {
         case 88 where !inClass:
             usesCombining = true
             return .combining
+        case 78:
+            guard take(123) else {
+                throw diagnostic("命名字符需要完整的花括号")
+            }
+            let name = try readUntil(125)
+            guard let symbol = RegexCollatingElement.lookup(name), symbol.second == nil else {
+                throw diagnostic("命名字符需要一个有效的 UTF-16 排序元素")
+            }
+            return .literal(symbol.first)
         case 75: return inClass ? .literal(c) : .resetStart
         case 99:
             guard index < units.count else {
