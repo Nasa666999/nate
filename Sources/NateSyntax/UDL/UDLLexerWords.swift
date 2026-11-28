@@ -33,7 +33,7 @@ extension UDLLexer {
             merge: pending.action == nil,
             foldMarker: pending.action.map {
                 let action: SyntaxFoldAction =
-                    $0 == .close && base + position == pending.end ? .close : .continuation
+                    ($0 == .close || pending.isForward) && base + position == pending.end ? $0 : .continuation
                 return SyntaxFoldMarker(
                     action: action,
                     insideComment: pending.insideComment
@@ -46,7 +46,7 @@ extension UDLLexer {
                 next: pending.end,
                 end: tail.end,
                 style: tail.style,
-                action: nil,
+                action: tail.action,
                 insideComment: pending.insideComment,
                 documentID: pending.documentID,
                 revision: pending.revision,
@@ -124,7 +124,8 @@ extension UDLLexer {
             }
             return UDLWordTail(
                 end: upper,
-                style: $0.style
+                style: $0.style,
+                action: $0.action
             )
         }
         if end > base + bytes.count, let source {
@@ -143,14 +144,28 @@ extension UDLLexer {
         }
         else if let tail, tail.end > end {
             let upper = min(base + bytes.count, tail.end)
-            emit(&tokens, start: end, end: upper, style: tail.style, definition: definition)
+            // 只有确实覆盖完整前向标记的片段能应用其结构动作，部分片段保留所属范围。
+            emit(
+                &tokens,
+                start: end,
+                end: upper,
+                style: tail.style,
+                definition: definition,
+                merge: tail.action == nil,
+                foldMarker: tail.action.map {
+                    SyntaxFoldMarker(
+                        action: upper == tail.end ? $0 : .continuation,
+                        insideComment: insideComment
+                    )
+                }
+            )
             position = upper - base
             if tail.end > upper, let source {
                 state.wordContinuation = UDLWordContinuation(
                     next: upper,
                     end: tail.end,
                     style: tail.style,
-                    action: nil,
+                    action: tail.action,
                     insideComment: insideComment,
                     documentID: source.id,
                     revision: source.revision,

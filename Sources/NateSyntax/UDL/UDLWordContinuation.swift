@@ -3,6 +3,7 @@ import Foundation
 struct UDLWordTail: Sendable, Equatable {
     let end: Int
     let style: String
+    let action: SyntaxFoldAction?
 }
 
 struct UDLWordContinuation: Sendable, Equatable {

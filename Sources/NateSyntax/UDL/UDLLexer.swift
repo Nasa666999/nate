@@ -442,6 +442,7 @@ public enum UDLLexer {
                     nesting: nesting,
                     comments: commentRules,
                     delimiters: delimiterRules,
+                    folders: folders,
                     definition: definition,
                     budget: budget
                 )

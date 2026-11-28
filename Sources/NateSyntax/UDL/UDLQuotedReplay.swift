@@ -6,6 +6,7 @@ struct UDLQuotedReplay {
     let style: String
     let pop: Bool
     let push: UDLContext?
+    var action: SyntaxFoldAction?
 
     /// 业务作用：短语首段遇到前向边界时，保留该动作在短语着色之后执行的原始顺序。
     /// 参数说明:
@@ -15,6 +16,7 @@ struct UDLQuotedReplay {
     /// - nesting: 当前样式允许的嵌套位。
     /// - comments: 保留对应位置的注释规则。
     /// - delimiters: 保留对应位置的分隔符规则。
+    /// - folders: 绑定当前定义的前向折叠规则。
     /// - definition: 当前固定 UDL。
     /// - budget: 本行扫描共同预算。
     /// 返回：首个前向动作的后继消费与上下文职责；先遇到空白时没有延后动作。
@@ -25,6 +27,7 @@ struct UDLQuotedReplay {
         nesting: UInt32,
         comments: UDLForwardRules,
         delimiters: UDLForwardRules,
+        folders: UDLFoldRules,
         definition: UDLDefinition,
         budget: UDLScanBudget
     ) throws -> UDLQuotedReplay? {
@@ -129,6 +132,22 @@ struct UDLQuotedReplay {
                     style: "OPERATORS",
                     pop: false,
                     push: nil
+                )
+            }
+            // 前向折叠也会触发对左侧短语的判定，不能跨过真实折叠标记去重放更晚的注释或引号。
+            if let folder = try folders.match(
+                bytes: bytes,
+                offset: position,
+                context: context?.ruleKey,
+                nesting: nesting,
+                budget: budget
+            ) {
+                return UDLQuotedReplay(
+                    length: folder.text.utf8.count,
+                    style: folder.style,
+                    pop: false,
+                    push: nil,
+                    action: folder.action
                 )
             }
             position += 1
