@@ -162,6 +162,14 @@ public enum UDLLexer {
         )
         let numbers = try UDLNumberRules(definition: definition, budget: budget)
         let folders = UDLFoldRules(definition: definition)
+        let forwardStarts =
+            bytes.count >= 256
+            ? try UDLASCIIForwardStarts(
+                definition: definition,
+                comments: comments,
+                delimiters: delimiters,
+                budget: budget
+            ) : nil
         var numberEnds: [String: Set<UInt8>] = [:]
         var numberBlocked: [String: Int] = [:]
         var tokens: [SyntaxToken] = []
@@ -538,6 +546,12 @@ public enum UDLLexer {
             i += 1
             while i < bytes.count && bytes[i] & 0xC0 == 0x80 {
                 i += 1
+            }
+            // 普通 ASCII 已消耗词起点。同一连续段在下一个前向标记或真实边界之前仍只产生默认呈现。
+            if let forwardStarts, context == nil, state.wordContinuation == nil,
+                (33...126).contains(bytes[start])
+            {
+                i = try forwardStarts.ordinaryEnd(in: bytes, after: i, budget: budget)
             }
             emit(
                 &tokens,

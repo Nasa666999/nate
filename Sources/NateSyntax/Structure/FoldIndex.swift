@@ -55,7 +55,7 @@ public struct FoldIndex: Sendable {
             throw NateError.staleRevision
         }
         let allowed = Self.openers(for: language?.id ?? "")
-        let basic = language.flatMap { NativeBasicLanguage(rawValue: $0.id) }
+        let basic = NativeBasicLanguage(rawValue: language?.id ?? "")
         let deadline = ContinuousClock.now.advanced(
             by: [
                 "python", "ini", "props", "diff", "c", "cpp", "registry", "ihex", "tex", "latex", "lisp",
