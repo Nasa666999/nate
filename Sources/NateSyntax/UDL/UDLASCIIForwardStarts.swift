@@ -14,14 +14,13 @@ struct UDLASCIIForwardStarts {
         delimiters: [Int: [String]],
         budget: UDLScanBudget
     ) throws {
-        let groups =
-            [comments[0] ?? [], comments[3] ?? [], definition.lists["Operators1"] ?? []]
-            + (0..<8).map { index in
-                delimiters[index * 3] ?? []
-            }
-            + UDLFoldRules.actions.map { action in
-                definition.lists["Folders in code1, " + action] ?? []
-            }
+        var groups: [[String]] = [comments[0] ?? [], comments[3] ?? [], definition.lists["Operators1"] ?? []]
+        for index in 0..<8 {
+            groups.append(delimiters[index * 3] ?? [])
+        }
+        for action in UDLFoldRules.actions {
+            groups.append(definition.lists["Folders in code1, " + action] ?? [])
+        }
         var starts = Array(repeating: false, count: 128)
         for pattern in groups.joined() {
             try budget.consume()
