@@ -35,6 +35,19 @@ struct CancellableMatcher {
         min(contextEnd ?? input.count, input.count)
     }
 
+    /// 业务作用：正则行边界、点号与软全文末端采用 Boost 的同一行分隔符定义。
+    /// 参数说明:
+    /// - unit: 当前原始 UTF-16 输入单位。
+    /// 返回：此单位是正则逻辑行分隔符时为真。
+    static func isLineSeparator(_ unit: UInt16) -> Bool {
+        switch unit {
+        case 10, 12, 13, 0x85, 0x2028, 0x2029:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// 业务作用：在每个执行步骤限制计算、内存和取消延迟。
     /// 参数说明: 无。
     /// 返回：超过预算或取消立即终止整次搜索，不伪装成无结果。
@@ -73,7 +86,7 @@ struct CancellableMatcher {
             return next
         case .any:
             guard state.position < inputEnd,
-                state.dot || ![10, 13, 0x85, 0x2028, 0x2029].contains(input[state.position])
+                state.dot || !Self.isLineSeparator(input[state.position])
             else {
                 return nil
             }
@@ -81,7 +94,7 @@ struct CancellableMatcher {
             return next
         case .linebreak:
             guard state.position < inputEnd,
-                [10, 11, 12, 13, 0x85, 0x2028, 0x2029].contains(input[state.position])
+                input[state.position] == 11 || Self.isLineSeparator(input[state.position])
             else {
                 return nil
             }
@@ -105,6 +118,8 @@ struct CancellableMatcher {
                 next.position += 1
             }
             return next
+        case .collatedSet(let set):
+            return try consumeCollatedSet(set, state)
         case .characterClass(let kinds, let inverted, let ranges):
             guard state.position < inputEnd else {
                 return nil
@@ -211,10 +226,15 @@ struct CancellableMatcher {
             let accepted: Bool
             switch anchor {
             case "^":
-                accepted = p == 0 || state.multiline && (before == 10 || (before == 13 && after != 10))
+                accepted =
+                    p == 0
+                    || state.multiline
+                        && before.map(Self.isLineSeparator) == true && !(before == 13 && after == 10)
             case "$":
                 accepted =
-                    p == inputEnd || state.multiline && (after == 13 || (after == 10 && before != 13))
+                    p == inputEnd
+                    || state.multiline
+                        && after.map(Self.isLineSeparator) == true && !(before == 13 && after == 10)
             case "A": accepted = p == 0
             case "z": accepted = p == inputEnd
             case "Z": accepted = p >= softEnd

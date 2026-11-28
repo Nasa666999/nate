@@ -112,7 +112,7 @@ public enum SearchEngine {
         matcher.softEnd = matcher.inputEnd
         // 定位软末端也属于实际搜索计算，长换行尾部必须共用执行步数、取消与截止预算。
         while matcher.softEnd > 0,
-            [10, 13, 0x85, 0x2028, 0x2029].contains(input[matcher.softEnd - 1])
+            CancellableMatcher.isLineSeparator(input[matcher.softEnd - 1])
         {
             try matcher.checkpoint()
             matcher.softEnd -= 1

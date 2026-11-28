@@ -1,7 +1,7 @@
 import Foundation
 
 extension CancellableMatcher {
-    /// 业务作用：保留 Boost 对组合单元表达式的起点筛选，分支和重复不能凭额外候选改变首个命中。
+    /// 业务作用：保持 Boost 的组合单元与软全文末端起点筛选，分支不能借入额外候选。
     /// 参数说明:
     /// - node: 即将进入的表达式。
     /// - state: 候选起点及当前大小写规则。
@@ -12,7 +12,7 @@ extension CancellableMatcher {
         state: MatchState,
         following: [RegexInstruction] = []
     ) throws -> Bool {
-        guard compiled.usesCombining else {
+        guard compiled.usesCombining || compiled.usesSoftBufferEnd else {
             return true
         }
         // 原起点表只有 256 个条目，宽字符直接进入实际匹配，不能把筛选扩展到 Unicode 全域。
@@ -89,7 +89,7 @@ extension CancellableMatcher {
                     }
                 case .any:
                     return state.position < inputEnd
-                case .linebreak, .characterClass:
+                case .linebreak, .characterClass, .collatedSet:
                     return try consume(node, state) != nil
                 case .reference, .namedReference:
                     return true
@@ -149,6 +149,11 @@ extension CancellableMatcher {
                 case .anchor(let anchor):
                     if anchor == "z" {
                         return state.position == inputEnd
+                    }
+                    if anchor == "Z" {
+                        // 原生起点表只从 CR、LF 或 NUL 尝试软末端，已经开始的匹配仍检查完整尾部。
+                        return state.position == inputEnd
+                            || [0, 10, 13].contains(input[state.position])
                     }
                     if anchor == "$" {
                         return state.position == inputEnd

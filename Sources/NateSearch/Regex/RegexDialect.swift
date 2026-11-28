@@ -9,6 +9,7 @@ indirect enum RegexNode: Sendable {
     case any, linebreak, combining
     case anchor(String)
     case characterClass(String, Bool, [ClosedRange<UInt16>])
+    case collatedSet(RegexCollatedSet)
     case sequence([RegexNode])
     case alternate([RegexNode])
     case resetAlternate([RegexNode])
@@ -38,6 +39,7 @@ struct CompiledRegex: Sendable {
     var names: [String: [Int]]
     var groups: [Int: RegexNode]
     var usesCombining = false
+    var usesSoftBufferEnd = false
 }
 
 struct RegexParser {
@@ -56,6 +58,7 @@ struct RegexParser {
     var compileDeadline = ContinuousClock.now.advanced(by: .seconds(2))
     var compileSteps = 0
     var usesCombining = false
+    var usesSoftBufferEnd = false
 
     /// 业务作用：编译 Boost 风格表达式，非法语法在任何修改前失败。
     /// 参数说明:
@@ -111,7 +114,8 @@ struct RegexParser {
             root: root,
             names: parser.names,
             groups: parser.groups,
-            usesCombining: parser.usesCombining
+            usesCombining: parser.usesCombining,
+            usesSoftBufferEnd: parser.usesSoftBufferEnd
         )
     }
 
@@ -340,6 +344,7 @@ struct RegexParser {
     func fixedWidth(_ node: RegexNode) -> Int? {
         switch node {
         case .literal, .any, .characterClass: return 1
+        case .collatedSet(let set): return set.hasDigraphs ? nil : 1
         case .quoted(let units): return units.count
         case .directive, .empty, .anchor, .assertion, .resetStart, .control: return 0
         case .capture(_, let n), .atomic(let n), .flags(_, _, _, let n): return fixedWidth(n)

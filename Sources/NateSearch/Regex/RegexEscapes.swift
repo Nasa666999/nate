@@ -1,6 +1,12 @@
 import Foundation
 import NateCore
 
+private enum RegexClassItem {
+    case literal(RegexCollatingElement, named: Bool)
+    case equivalent(RegexCollatingElement)
+    case classification(String)
+}
+
 extension RegexParser {
     /// 业务作用：解析转义但不借用 Foundation 的不同正则方言。
     /// 参数说明:
@@ -41,7 +47,10 @@ extension RegexParser {
         case 100, 68, 119, 87, 115, 83, 104, 72, 118, 86, 108, 76, 117, 85:
             return .characterClass(String(decoding: [c], as: UTF16.self), false, [])
         case 98: return inClass ? .literal(8) : .anchor("b")
-        case 66, 65, 90, 122, 71, 60, 62:
+        case 90 where !inClass:
+            usesSoftBufferEnd = true
+            return .anchor("Z")
+        case 66, 65, 122, 71, 60, 62:
             return inClass ? .literal(c) : .anchor(String(decoding: [c], as: UTF16.self))
         case 82: return inClass ? .literal(c) : .linebreak
         case 67 where !inClass: return .any
@@ -160,60 +169,144 @@ extension RegexParser {
     /// 返回：字符类；未闭合时失败。
     mutating func characterClass() throws -> RegexNode {
         let inverted = take(94)
-        var ranges: [ClosedRange<UInt16>] = []
+        var singles: Set<RegexCollatingElement> = []
+        var ranges: [RegexCollatedRange] = []
+        var ordinary: [ClosedRange<UInt16>] = []
+        var primary: Set<UInt16> = []
         var kinds = ""
+        var usesCollation = false
         var first = true
         while index < units.count && (units[index] != 93 || first) {
             try checkpoint()
             first = false
-            var node: RegexNode
-            if index + 1 < units.count, units[index] == 91, units[index + 1] == 58 {
-                index += 2
-                let negative = take(94)
-                let name = try readUntil(58)
-                guard take(93) else {
-                    throw diagnostic("POSIX 字符类未闭合")
-                }
-                node = .characterClass(try classKind(name, inverted: negative), false, [])
-            }
-            else if take(92) {
-                node = try escape(inClass: true)
-            }
-            else {
-                node = .literal(units[index])
-                index += 1
-            }
-            if case .characterClass(let kind, _, _) = node {
+            switch try classItem() {
+            case .classification(let kind):
                 kinds += kind
-            }
-            else if case .literal(let a) = node {
-                if index + 1 < units.count && units[index] == 45 && units[index + 1] != 93 {
-                    index += 1
-                    let endpoint: RegexNode
-                    if take(92) {
-                        endpoint = try escape(inClass: true)
-                    }
-                    else {
-                        endpoint = .literal(units[index])
-                        index += 1
-                    }
-                    guard case .literal(let b) = endpoint else {
-                        throw diagnostic("字符范围端点必须是字面字符")
-                    }
-                    guard a <= b else {
-                        throw diagnostic("字符范围倒置")
-                    }
-                    ranges.append(a...b)
+            case .equivalent(let element):
+                usesCollation = true
+                if element.second == nil {
+                    primary.insert(RegexCollatingElement.translated(element.first, sensitive: false))
                 }
                 else {
-                    ranges.append(a...a)
+                    // 双单位等价项同时保留自身的直接匹配，其主排序值不能用单单位代替。
+                    singles.insert(element)
+                }
+            case .literal(let a, let named):
+                usesCollation = usesCollation || named
+                if index + 1 < units.count && units[index] == 45 && units[index + 1] != 93 {
+                    index += 1
+                    guard case .literal(let b, let namedEnd) = try classItem() else {
+                        throw diagnostic("字符范围端点必须是字面字符")
+                    }
+                    usesCollation = usesCollation || namedEnd
+                    ranges.append(RegexCollatedRange(lower: a, upper: b))
+                    if a.second != nil {
+                        singles.insert(a)
+                    }
+                    if b.second != nil {
+                        singles.insert(b)
+                    }
+                    if a.first <= b.first {
+                        ordinary.append(a.first...b.first)
+                    }
+                }
+                else {
+                    singles.insert(a)
+                    ordinary.append(a.first...a.first)
                 }
             }
         }
         guard take(93) else {
             throw diagnostic("字符类未闭合")
         }
-        return .characterClass(kinds, inverted, ranges)
+        if usesCollation {
+            let sensitive = modes.sensitive
+            guard
+                ranges.allSatisfy({
+                    $0.lower.order(sensitive: sensitive) <= $0.upper.order(sensitive: sensitive)
+                })
+            else {
+                throw diagnostic("排序元素范围倒置")
+            }
+            let sorted = singles.sorted { $0.order(sensitive: true) < $1.order(sensitive: true) }
+            return .collatedSet(
+                RegexCollatedSet(
+                    singles: sorted,
+                    ranges: ranges,
+                    primary: primary,
+                    kinds: kinds,
+                    inverted: inverted,
+                    hasDigraphs: sorted.contains { $0.second != nil }
+                )
+            )
+        }
+        guard ranges.allSatisfy({ $0.lower.first <= $0.upper.first }) else {
+            throw diagnostic("字符范围倒置")
+        }
+        return .characterClass(kinds, inverted, ordinary)
+    }
+
+    /// 业务作用：保留字符类的每个词元身份，POSIX 属性、排序名称和原文字面按各自语法解析。
+    /// 参数说明: 无。
+    /// 返回：完整词元，缺少匹配的标记或字段时报告表达式位置。
+    private mutating func classItem() throws -> RegexClassItem {
+        if index + 1 < units.count, units[index] == 91 {
+            switch units[index + 1] {
+            case 58:
+                index += 2
+                let negative = take(94)
+                let name = try readUntil(58)
+                guard take(93) else {
+                    throw diagnostic("POSIX 字符类未闭合")
+                }
+                return .classification(try classKind(name, inverted: negative))
+            case 46:
+                index += 2
+                return .literal(try classCollatingElement(until: 46), named: true)
+            case 61:
+                index += 2
+                return .equivalent(try classCollatingElement(until: 61))
+            default:
+                break
+            }
+        }
+        if take(92) {
+            switch try escape(inClass: true) {
+            case .literal(let unit):
+                return .literal(RegexCollatingElement(first: unit, second: nil), named: false)
+            case .characterClass(let kinds, _, _):
+                return .classification(kinds)
+            default:
+                throw diagnostic("字符类转义无有效单元")
+            }
+        }
+        let value = units[index]
+        index += 1
+        return .literal(RegexCollatingElement(first: value, second: nil), named: false)
+    }
+
+    /// 业务作用：按实际排序词元的界定符读取固定名称，首字符可以与界定符相同。
+    /// 参数说明:
+    /// - delimiter: 排序元素的点号或等价类的等号。
+    /// 返回：完整单单位或双单位元素，未知名称或结束标记不足时抛错。
+    private mutating func classCollatingElement(until delimiter: UInt16) throws -> RegexCollatingElement {
+        guard index < units.count else {
+            throw diagnostic("排序元素缺少名称")
+        }
+        let start = index
+        index += 1
+        while index < units.count, units[index] != delimiter {
+            try checkpoint()
+            index += 1
+        }
+        let name = String(decoding: units[start..<index], as: UTF16.self)
+        guard take(delimiter), take(93) else {
+            throw diagnostic("排序元素未闭合")
+        }
+        guard let element = RegexCollatingElement.lookup(name) else {
+            throw diagnostic("未知排序元素")
+        }
+        return element
     }
 
     /// 业务作用：把 Boost 的具名字符类归一为执行器中的独立分类，不接受不存在的 Unicode 类别别名。

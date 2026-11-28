@@ -122,7 +122,8 @@ extension CancellableMatcher {
                     switch node {
                     case .directive, .empty:
                         break
-                    case .literal, .any, .linebreak, .combining, .characterClass, .anchor, .reference:
+                    case .literal, .any, .linebreak, .combining, .characterClass, .collatedSet, .anchor,
+                        .reference:
                         guard let next = try consume(node, path.state) else {
                             continue backtrack
                         }

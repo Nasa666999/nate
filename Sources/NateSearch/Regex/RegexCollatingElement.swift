@@ -1,4 +1,4 @@
-struct RegexCollatingElement: Sendable {
+struct RegexCollatingElement: Hashable, Sendable {
     let first: UInt16
     let second: UInt16?
 
@@ -39,5 +39,23 @@ struct RegexCollatingElement: Sendable {
             return Self(first: unit, second: nil)
         }
         return nil
+    }
+
+    /// 业务作用：保持固定排序表在当前大小写开关下比较原 UTF-16 单位的先后关系。
+    /// 参数说明:
+    /// - sensitive: 按指定大小写比较时为真。
+    /// 返回：先比较第一单位，再按可选的第二单位比较的整数次序。
+    func order(sensitive: Bool) -> UInt32 {
+        UInt32(Self.translated(first, sensitive: sensitive)) << 16
+            | UInt32(Self.translated(second ?? 0, sensitive: sensitive))
+    }
+
+    /// 业务作用：固定排序表仅对 ASCII 大小写进行原生折叠，避免等价类隐式改变 Unicode 字符身份。
+    /// 参数说明:
+    /// - unit: 字符类比较的实际 UTF-16 单位。
+    /// - sensitive: 是否按原大小写比较。
+    /// 返回：当前排序规则采用的原单位或 ASCII 小写。
+    static func translated(_ unit: UInt16, sensitive: Bool) -> UInt16 {
+        !sensitive && (65...90).contains(unit) ? unit + 32 : unit
     }
 }
