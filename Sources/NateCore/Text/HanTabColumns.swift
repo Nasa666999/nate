@@ -198,7 +198,7 @@ public struct HanTabColumns: Sendable {
         /// - bytes: 已验证的当前稀疏索引块。
         /// - index: 块内的完整标量起点。
         /// - metrics: 当前语言和字体的真实制表度量。
-        /// - hebrew: 当前索引是否只处理已验证的希伯来文。
+        /// - hebrew: 当前索引是否用希伯来字形作为第二种宽度。
         /// 返回：推进一个真实字符；附标只推进原文端点。
         mutating func advance(in bytes: [UInt8], at index: Int, using metrics: Metrics, hebrew: Bool) {
             if hebrew, index + 1 < bytes.count,
@@ -291,6 +291,7 @@ public struct HanTabColumns: Sendable {
     /// - tabWidth: 当前语言的逻辑制表宽度。
     /// - permitsSingleMarks: 当前窗口支持同一基字母后最多一个实测附标时为真。
     /// - permitsDoubleMarks: 当前窗口支持同一基字母后最多两个实测附标时为真。
+    /// - permitsASCIIWords: 当前混排来源允许用窄字距显示 ASCII 字母和数字时为真。
     /// - deadline: 此行的原字节及字体资格准备共同截止。
     /// 返回：同一正文的基本字母、真实 Tab 和允许的单附标均通过时返回有界索引。
     public static func hebrew(
@@ -301,6 +302,7 @@ public struct HanTabColumns: Sendable {
         tabWidth: Int,
         permitsSingleMarks: Bool = false,
         permitsDoubleMarks: Bool = false,
+        permitsASCIIWords: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
         guard let metrics = Metrics(asciiAdvance: spaceAdvance, hanAdvance: letterAdvance, tabWidth: tabWidth)
@@ -316,6 +318,7 @@ public struct HanTabColumns: Sendable {
             hebrewLetters: true,
             permitsSingleMarks: permitsSingleMarks,
             permitsDoubleMarks: permitsDoubleMarks,
+            permitsASCIIWords: permitsASCIIWords,
             deadline: deadline
         )
     }
@@ -330,6 +333,7 @@ public struct HanTabColumns: Sendable {
     /// - hebrewLetters: 是否采用独立的希伯来文及空格资格规则。
     /// - permitsSingleMarks: 希伯来文范围是否允许单附标组合。
     /// - permitsDoubleMarks: 希伯来文范围是否允许完整双附标组合。
+    /// - permitsASCIIWords: 是否允许已知的希伯来文与 ASCII 字母数字混排。
     /// - deadline: 本次资格检查共用的截止。
     /// 返回：整行已确认时提供索引。缺少字符、宽度或来源证据时为空。
     private init?(
@@ -341,6 +345,7 @@ public struct HanTabColumns: Sendable {
         hebrewLetters: Bool,
         permitsSingleMarks: Bool = false,
         permitsDoubleMarks: Bool = false,
+        permitsASCIIWords: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.count <= ASCIITabColumns.maximumBytes,
@@ -380,7 +385,9 @@ public struct HanTabColumns: Sendable {
                 while index < bytes.count {
                     let byte = bytes[index]
                     let size: Int
-                    if byte == 9 || byte == 32 || !hebrewLetters && (33...126).contains(byte) {
+                    if byte == 9 || byte == 32 || !hebrewLetters && (33...126).contains(byte)
+                        || permitsASCIIWords && PieceNode.isASCIIAlphanumeric(byte)
+                    {
                         size = 1
                         foundTab = foundTab || byte == 9
                         clusters.begin(nil)

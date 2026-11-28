@@ -547,7 +547,9 @@ public struct ASCIIWordWrapIndex: Sendable {
         }
         else if let mixedHebrew {
             // 扫描器只解读已确认的同根字节，未确认的方向控制符不能取得视觉行发布资格。
-            guard mixedHebrew.source.range == range, mixedHebrew.source.matches(text) else {
+            guard !mixedHebrew.source.containsTab,
+                mixedHebrew.source.range == range, mixedHebrew.source.matches(text)
+            else {
                 return nil
             }
             let marks =

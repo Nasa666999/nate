@@ -6,20 +6,20 @@ final class HebrewLineWindow: LongLineProjection {
     enum Source {
         case plain(PlainHebrewLine)
         case tabbed(HanTabColumns)
-        case mixed(MixedHebrewLine)
+        case mixed(MixedHebrewLine, tabGrid: HanTabColumns? = nil)
 
         var range: ByteRange {
             switch self {
             case .plain(let line): line.range
             case .tabbed(let line): line.range
-            case .mixed(let line): line.range
+            case .mixed(let line, _): line.range
             }
         }
         var characterCount: Int {
             switch self {
             case .plain(let line): line.characterCount
             case .tabbed(let line): line.characterCount
-            case .mixed(let line): line.characterCount
+            case .mixed(let line, _): line.characterCount
             }
         }
 
@@ -32,7 +32,7 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.markedPairs
             case .tabbed(let line):
                 return line.hebrewMarkedPairs
-            case .mixed(let line):
+            case .mixed(let line, _):
                 return line.markedPairs
             }
         }
@@ -46,7 +46,7 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.markedDoubles
             case .tabbed(let line):
                 return line.hebrewMarkedDoubles
-            case .mixed(let line):
+            case .mixed(let line, _):
                 return line.markedDoubles
             }
         }
@@ -62,7 +62,7 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.clusterBoundary(at: unit, roundingUp: roundingUp)
             case .tabbed(let line):
                 return line.hebrewClusterBoundary(at: unit, roundingUp: roundingUp)
-            case .mixed(let line):
+            case .mixed(let line, _):
                 guard let boundary = line.clusterBoundary(at: unit, roundingUp: roundingUp) else {
                     return nil
                 }
@@ -72,6 +72,28 @@ final class HebrewLineWindow: LongLineProjection {
                 }
                 return roundingUp ? run.upperBound : run.lowerBound
             }
+        }
+
+        /// 业务作用：只为已确认的混排制表片段补上相邻强方向，未验证的附加原文只参与排版。
+        /// 参数说明:
+        /// - required: 本次需要完整显示或命中的原始 UTF-16 范围。
+        /// - capacity: 当前原生窗口可以排版的最多原始单位。
+        /// 返回：可用范围和其实际排版范围。缺少真实强字符或超过预算时为空。
+        func mixedTabWindow(
+            around required: Range<Int>,
+            capacity: Int
+        ) -> (checked: Range<Int>, native: Range<Int>)? {
+            guard case .mixed(let line, let tabGrid) = self, tabGrid != nil,
+                let lower = clusterBoundary(at: required.lowerBound, roundingUp: false),
+                let upper = clusterBoundary(at: required.upperBound, roundingUp: true),
+                let context = line.tabContext(for: lower..<upper, capacity: capacity),
+                let start = clusterBoundary(at: context.lowerBound, roundingUp: false),
+                let end = clusterBoundary(at: context.upperBound, roundingUp: true),
+                end - start <= capacity
+            else {
+                return nil
+            }
+            return (lower..<upper, start..<end)
         }
 
         /// 业务作用：只接纳属于当前原文和实际字体及制表设置的完整右到左索引。
@@ -88,8 +110,17 @@ final class HebrewLineWindow: LongLineProjection {
                 return line.matches(text, tabWidth: tabWidth) && line.containsTab
                     && Double(advances.letter) == line.metrics.hanAdvance
                     && Double(advances.space) == line.metrics.asciiAdvance
-            case .mixed(let line):
-                return line.matches(text)
+            case .mixed(let line, let tabGrid):
+                guard line.matches(text), line.containsTab == (tabGrid != nil) else {
+                    return false
+                }
+                guard let tabGrid else {
+                    return true
+                }
+                return tabGrid.range == line.range && tabGrid.containsTab
+                    && tabGrid.matches(text, tabWidth: tabWidth)
+                    && Double(advances.letter) == tabGrid.metrics.hanAdvance
+                    && Double(advances.space) == tabGrid.metrics.asciiAdvance
             }
         }
 
@@ -101,7 +132,7 @@ final class HebrewLineWindow: LongLineProjection {
             switch self {
             case .plain(let line): line.byte(at: unit)
             case .tabbed(let line): line.byte(at: unit)
-            case .mixed(let line): line.byte(at: unit)
+            case .mixed(let line, _): line.byte(at: unit)
             }
         }
 
@@ -114,11 +145,14 @@ final class HebrewLineWindow: LongLineProjection {
         func geometry(at unit: Int, advances: HebrewAdvances) -> (distance: CGFloat, phase: CGFloat)? {
             switch self {
             case .plain(let line):
-                advances.distance(in: line, through: unit).map { ($0, 0) }
+                return advances.distance(in: line, through: unit).map { ($0, 0) }
             case .tabbed(let line):
-                line.geometry(at: unit).map { (CGFloat($0.distance), CGFloat($0.phase)) }
-            case .mixed(let line):
-                line.counts(before: unit).map { counts in
+                return line.geometry(at: unit).map { (CGFloat($0.distance), CGFloat($0.phase)) }
+            case .mixed(let line, let tabGrid):
+                if let tabGrid {
+                    return tabGrid.geometry(at: unit).map { (CGFloat($0.distance), CGFloat($0.phase)) }
+                }
+                return line.counts(before: unit).map { counts in
                     let distance =
                         CGFloat(counts.hebrew) * advances.letter + CGFloat(counts.ascii) * advances.space
                     return (distance, 0)
@@ -131,10 +165,15 @@ final class HebrewLineWindow: LongLineProjection {
         /// - phase: 窗口右端在完整行里的实际制表偏量。
         /// 返回：需要显式停靠时返回局部距离；已位于停靠点或无 Tab 时使用原生默认布局。
         func firstTabStop(after phase: CGFloat) -> CGFloat? {
-            guard phase > 0, case .tabbed(let line) = self else {
+            guard phase > 0 else {
                 return nil
             }
-            return CGFloat(line.metrics.interval) - phase
+            switch self {
+            case .tabbed(let line), .mixed(_, tabGrid: let line?):
+                return CGFloat(line.metrics.interval) - phase
+            default:
+                return nil
+            }
         }
     }
 
@@ -149,6 +188,7 @@ final class HebrewLineWindow: LongLineProjection {
     private let metrics: HebrewAdvances
     private var native: LineLayout
     private var units: Range<Int>
+    private var tabWindowUnits: Range<Int>?
     private var offsetX: CGFloat
     private(set) var unavailableReason: String?
     let width: CGFloat
@@ -157,7 +197,12 @@ final class HebrewLineWindow: LongLineProjection {
         native.height
     }
     var renderedRange: ByteRange {
-        native.range
+        if let tabWindowUnits, let first = source.byte(at: tabWindowUnits.lowerBound),
+            let last = source.byte(at: tabWindowUnits.upperBound)
+        {
+            return ByteRange(first, last)
+        }
+        return native.range
     }
     var content: EditorContentManager {
         native.content
@@ -198,6 +243,23 @@ final class HebrewLineWindow: LongLineProjection {
             language: language,
             adjustment: fontZoomAdjustment
         )
+        let sampleLimit = min(128, source.characterCount)
+        let tabSample: (checked: Range<Int>, native: Range<Int>)?
+        if case .mixed(_, let grid) = source, grid != nil {
+            // 初始原生样本也要保留真实前后强方向，否则不能据其坐标放行整个制表窗口。
+            guard
+                let measured = source.mixedTabWindow(
+                    around: 0..<sampleLimit,
+                    capacity: EditorNativeLayoutPolicy.maximumWindowCharacters
+                )
+            else {
+                return nil
+            }
+            tabSample = measured
+        }
+        else {
+            tabSample = nil
+        }
         guard source.range == range,
             range.count > EditorNativeLayoutPolicy.maximumParagraphBytes,
             snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes,
@@ -210,13 +272,14 @@ final class HebrewLineWindow: LongLineProjection {
                 appearance: appearance
             ),
             let total = source.geometry(at: source.characterCount, advances: metrics),
-            let sampleCount = source.clusterBoundary(at: min(128, source.characterCount), roundingUp: true),
+            let sampleCount = tabSample?.native.upperBound
+                ?? source.clusterBoundary(at: sampleLimit, roundingUp: true),
             let sample = source.byte(at: sampleCount),
             let sampleEnd = source.geometry(at: sampleCount, advances: metrics)
         else {
             return nil
         }
-        if case .mixed(let line) = source,
+        if case .mixed(let line, _) = source,
             !metrics.provesLeftToRightText(
                 usesDigits: line.hasASCIIDigits,
                 font: actual,
@@ -262,6 +325,7 @@ final class HebrewLineWindow: LongLineProjection {
         self.fontZoomAdjustment = fontZoomAdjustment
         self.tabWidth = tabWidth
         self.metrics = metrics
+        tabWindowUnits = tabSample?.checked
         width = total.distance
         self.native = native
         units = 0..<sampleCount
@@ -306,7 +370,7 @@ final class HebrewLineWindow: LongLineProjection {
     func caret(at local: Int, downstream: Bool) -> NSRect {
         let unit = min(characterCount, max(0, local))
         var tail = unit
-        if case .mixed(let line) = source,
+        if case .mixed(let line, _) = source,
             let boundary = line.clusterBoundary(at: unit, roundingUp: true)
         {
             // TextKit 在附标内部沿用后继字形的视觉插入点。把后继字形放进切片，才能保留真实的方向交界。
@@ -329,6 +393,28 @@ final class HebrewLineWindow: LongLineProjection {
         guard unavailableReason == nil, last > first else {
             return []
         }
+        if case .mixed(let line, let tabGrid?) = source,
+            let origin = snapshot.text.utf16Offset(byte: line.range.lower),
+            let lower = snapshot.text.utf16Offset(byte: first),
+            let upper = snapshot.text.utf16Offset(byte: last),
+            let bounds = native.nativeLines.first?.bounds
+        {
+            // TextKit 会将混排末尾真实 Tab 的矩形延展到不属于选区的方向字串，选区按已复验的字形及实际栅格取界。
+            return line.visualUnitRanges((lower - origin)..<(upper - origin)).compactMap { units in
+                guard let start = tabGrid.geometry(at: units.lowerBound),
+                    let end = tabGrid.geometry(at: units.upperBound),
+                    end.distance > start.distance
+                else {
+                    return nil
+                }
+                return NSRect(
+                    x: width - CGFloat(end.distance),
+                    y: bounds.minY,
+                    width: CGFloat(end.distance - start.distance),
+                    height: bounds.height
+                )
+            }
+        }
         return native.selectionRects(ByteRange(first, last)).map { $0.offsetBy(dx: offsetX, dy: 0) }
     }
 
@@ -342,9 +428,10 @@ final class HebrewLineWindow: LongLineProjection {
         else {
             return []
         }
-        if case .mixed(let line) = source {
-            let first = max(units.lowerBound, position(at: viewport.maxX))
-            let last = min(units.upperBound, position(at: viewport.minX) + 1)
+        if case .mixed(let line, _) = source {
+            let confirmed = tabWindowUnits ?? units
+            let first = max(confirmed.lowerBound, position(at: viewport.maxX))
+            let last = min(confirmed.upperBound, position(at: viewport.minX) + 1)
             guard first < last else {
                 return []
             }
@@ -371,7 +458,9 @@ final class HebrewLineWindow: LongLineProjection {
     /// - context: 实际的原生绘制上下文。
     /// 返回：仅绘制已经验证可见的原生正文。
     func draw(at origin: NSPoint, in context: CGContext) {
-        native.draw(at: NSPoint(x: origin.x + offsetX, y: origin.y), in: context)
+        drawConfirmed(at: origin, in: context) { translated in
+            native.draw(at: translated, in: context)
+        }
     }
 
     /// 业务作用：选区前景复用与正文相同的实际字形、方向及平移量。
@@ -381,7 +470,43 @@ final class HebrewLineWindow: LongLineProjection {
     /// - context: 已裁剪为原选区字形矩形的绘制上下文。
     /// 返回：只调整选区前景，不改变编码或字形映射。
     func drawForeground(at origin: NSPoint, color: NSColor, in context: CGContext) {
-        native.drawForeground(at: NSPoint(x: origin.x + offsetX, y: origin.y), color: color, in: context)
+        drawConfirmed(at: origin, in: context) { translated in
+            native.drawForeground(at: translated, color: color, in: context)
+        }
+    }
+
+    /// 业务作用：使用原生排版的真实字形绘制，并排除仅用于恢复双向语境的额外原文。
+    /// 参数说明:
+    /// - origin: 当前逻辑行在实际绘制坐标中的起点。
+    /// - context: 本次原生绘制上下文。
+    /// - body: 接收平移后坐标的原生正文或选区绘制。
+    /// 返回：只开放方向与制表均核对过的实际区域；证据缺失时不绘制。
+    private func drawConfirmed(at origin: NSPoint, in context: CGContext, body: (NSPoint) -> Void) {
+        let translated = NSPoint(x: origin.x + offsetX, y: origin.y)
+        guard let tabWindowUnits else {
+            body(translated)
+            return
+        }
+        guard let start = source.geometry(at: tabWindowUnits.lowerBound, advances: metrics),
+            let end = source.geometry(at: tabWindowUnits.upperBound, advances: metrics)
+        else {
+            return
+        }
+        // 上下文可以含未用于实际视口的方向片段，只对已经证明的整个字串范围开放绘制。
+        let clip = context.boundingBoxOfClipPath
+        context.saveGState()
+        defer {
+            context.restoreGState()
+        }
+        context.clip(
+            to: NSRect(
+                x: origin.x + width - end.distance,
+                y: clip.minY,
+                width: end.distance - start.distance,
+                height: clip.height
+            )
+        )
+        body(translated)
     }
 
     /// 业务作用：二分查找从逻辑右端到所给物理 x 不超过的完整原文字符数。
@@ -412,7 +537,8 @@ final class HebrewLineWindow: LongLineProjection {
     /// - requested: 必须完整覆盖的逻辑 UTF-16 端点范围。
     /// 返回：更新安全的原生窗口。原文、几何或容量不符时保留旧数据并撤回坐标权限。
     private func project(covering requested: ClosedRange<Int>) {
-        if requested.lowerBound >= units.lowerBound, requested.upperBound <= units.upperBound {
+        let checked = tabWindowUnits ?? units
+        if requested.lowerBound >= checked.lowerBound, requested.upperBound <= checked.upperBound {
             unavailableReason = nil
             return
         }
@@ -424,11 +550,41 @@ final class HebrewLineWindow: LongLineProjection {
         }
         let count = min(characterCount, min(maximum, max(4096, needed + 1024)))
         let nominalStart = min(characterCount - count, max(0, requested.lowerBound - (count - needed) / 2))
-        guard let start = source.clusterBoundary(at: nominalStart, roundingUp: false),
-            let proposedEnd = source.clusterBoundary(at: nominalStart + count, roundingUp: true),
-            let end = proposedEnd - start <= maximum
-                ? proposedEnd
-                : source.clusterBoundary(at: start + maximum, roundingUp: false),
+        let nativeUnits: Range<Int>
+        let verified: Range<Int>?
+        if case .mixed(_, let grid) = source, grid != nil {
+            let first = min(requested.lowerBound, characterCount - 1)
+            let required = first..<max(first + 1, requested.upperBound)
+            // 优先保留相邻编辑所需的正常窗口，超量时只查本次实际请求需要的真实双向上下文。
+            guard
+                let window = source.mixedTabWindow(
+                    around: nominalStart..<(nominalStart + count),
+                    capacity: maximum
+                )
+                    ?? source.mixedTabWindow(around: required, capacity: maximum)
+            else {
+                unavailableReason = "超长制表混排行缺少有界的实际方向上下文。"
+                return
+            }
+            nativeUnits = window.native
+            verified = window.checked
+        }
+        else {
+            guard let start = source.clusterBoundary(at: nominalStart, roundingUp: false),
+                let proposedEnd = source.clusterBoundary(at: nominalStart + count, roundingUp: true),
+                let end = proposedEnd - start <= maximum
+                    ? proposedEnd
+                    : source.clusterBoundary(at: start + maximum, roundingUp: false)
+            else {
+                unavailableReason = "超长希伯来文行缺少有效的原字节边界。"
+                return
+            }
+            nativeUnits = start..<end
+            verified = nil
+        }
+        let start = nativeUnits.lowerBound
+        let end = nativeUnits.upperBound
+        guard
             end >= requested.upperBound,
             let lower = source.byte(at: start), let upper = source.byte(at: end),
             let first = source.geometry(at: start, advances: metrics),
@@ -474,7 +630,8 @@ final class HebrewLineWindow: LongLineProjection {
             unavailableReason = "超长希伯来文行无法确认当前窗口的原生坐标。"
             return
         }
-        units = start..<end
+        units = nativeUnits
+        tabWindowUnits = verified
         offsetX = width - first.distance - right
         native = next
         unavailableReason = nil
@@ -504,12 +661,19 @@ final class HebrewLineWindow: LongLineProjection {
             return nil
         }
         let left = layout.caret(at: count).minX
-        guard case .mixed(let line) = source else {
+        guard case .mixed(let line, let tabGrid) = source else {
             let right = layout.caret(at: 0).minX
             return abs(right - left - distance) < 0.04 ? right : nil
         }
         let right = left + distance
         var probes = [0, min(1, count - 1), count / 4, count / 2, count - count / 4 - 1, count - 1]
+        if tabGrid != nil {
+            let rendered = layout.content.rendered.string.utf16
+            if let tab = rendered.firstIndex(of: 9) {
+                let offset = rendered.distance(from: rendered.startIndex, to: tab)
+                probes += [offset, min(offset + 1, count - 1)]
+            }
+        }
         if !line.markedPairs.isEmpty {
             let rendered = layout.content.rendered.string.utf16
             if let mark = rendered.firstIndex(where: { (0x05B0...0x05C7).contains($0) }) {

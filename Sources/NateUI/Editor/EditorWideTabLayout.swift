@@ -40,11 +40,11 @@ final class EditorWideTabLayout {
             if let hebrew {
                 return .hebrew(hebrew)
             }
-            if let mixedHebrew {
-                return .mixedHebrew(mixedHebrew)
-            }
             if let hebrewTabs {
                 return .tabbed(hebrewTabs)
+            }
+            if let mixedHebrew {
+                return .mixedHebrew(mixedHebrew)
             }
             return han.map(HanLogicalColumns.plain)
         }
@@ -198,12 +198,20 @@ extension EditorView {
                     )
                     let mixed: MixedHebrewLine?
                     if hebrew == nil {
-                        mixed = try MixedHebrewLine(
+                        let candidate = try MixedHebrewLine(
                             text: snapshot.text,
                             range: key.range,
                             permitsMarks: true,
+                            permitsTabs: rightToLeftWrapWidth == nil,
                             deadline: deadline
                         )
+                        // 含附标的制表混排需要独立确认字形与点击，未取得组合的原生坐标时交回通用排版。
+                        if let candidate, !candidate.containsTab || candidate.markedPairs.isEmpty {
+                            mixed = candidate
+                        }
+                        else {
+                            mixed = nil
+                        }
                     }
                     else {
                         mixed = nil
@@ -472,7 +480,8 @@ extension EditorView {
                 )
                 try Task.checkCancellation()
                 if rightToLeft,
-                    rightToLeftWrapWidth != nil || measured.hebrew == nil && measured.mixedHebrew == nil,
+                    rightToLeftWrapWidth != nil || measured.mixedHebrew?.containsTab == true
+                        || measured.hebrew == nil && measured.mixedHebrew == nil,
                     let self, self.wideTabKey(key.range) == key
                 {
                     let actual = EditorThemePresentation.baseFont(
@@ -493,7 +502,7 @@ extension EditorView {
                         let index = Task.detached(priority: .userInitiated) {
                             () throws -> (HanTabColumns?, ASCIIWordWrapIndex?) in
                             let tabs =
-                                plain == nil && mixed == nil
+                                plain == nil && (mixed == nil || mixed?.containsTab == true)
                                 ? try HanTabColumns.hebrew(
                                     text: snapshot.text,
                                     range: key.range,
@@ -502,6 +511,7 @@ extension EditorView {
                                     tabWidth: width,
                                     permitsSingleMarks: true,
                                     permitsDoubleMarks: true,
+                                    permitsASCIIWords: mixed?.containsTab == true,
                                     deadline: deadline
                                 ) : nil
                             let wordWrap: ASCIIWordWrapIndex?

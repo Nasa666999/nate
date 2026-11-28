@@ -114,9 +114,9 @@ final class LineLayout {
         originUTF16 = origin
         let mustWrap = softWrapping && wideTabs?.singleVisualLine != true
         let hebrewSource =
-            wideTabs?.hebrewTabs.map(HebrewLineWindow.Source.tabbed)
+            wideTabs?.mixedHebrew.map { HebrewLineWindow.Source.mixed($0, tabGrid: wideTabs?.hebrewTabs) }
+            ?? wideTabs?.hebrewTabs.map(HebrewLineWindow.Source.tabbed)
             ?? wideTabs?.hebrew.map(HebrewLineWindow.Source.plain)
-            ?? wideTabs?.mixedHebrew.map(HebrewLineWindow.Source.mixed)
         if !nativeASCII, rtl, !mustWrap, tokens.isEmpty, viewport != nil, let hebrewSource {
             wideLine = HebrewLineWindow(
                 snapshot: snapshot,
