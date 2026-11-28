@@ -4,6 +4,7 @@ public struct PlainHebrewLine: Sendable {
     public let range: ByteRange
     public let characterCount: Int
     public let markedPairs: [UInt32]
+    public let markedDoubles: [UInt64]
     private let text: PieceTree
     private let sourceIdentity: UUID
     private let markAnchors: [MarkAnchor]
@@ -18,17 +19,19 @@ public struct PlainHebrewLine: Sendable {
         case scalar
     }
 
-    /// 业务作用：确认右到左窗口的稳定希伯来字形资格，按需收集单附标组合及它们的原字节位置。
+    /// 业务作用：确认右到左窗口的稳定希伯来字形资格，按需收集附标组合及原字节位置。
     /// 参数说明:
     /// - source: 当前文档的固定原文树。
     /// - range: 排除物理结束符的完整行范围。
     /// - permitsSingleMarks: 是否允许一个基本希伯来字母紧跟一个可识别附标。
+    /// - permitsDoubleMarks: 是否允许同一基字母带最多两个可识别附标。
     /// - deadline: 与其它排版准备共用的截止。
     /// 返回：至少一个基本希伯来字母且全部标量资格确认时提供索引。未知字形或方向字符时为空。
     public init?(
         text source: PieceTree,
         range: ByteRange,
         permitsSingleMarks: Bool = false,
+        permitsDoubleMarks: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.upper > range.lower, range.upper <= source.byteCount,
@@ -42,11 +45,14 @@ public struct PlainHebrewLine: Sendable {
             return nil
         }
         var pairs: Set<UInt32> = []
+        var doubles: Set<UInt64> = []
         var anchors: [MarkAnchor] = []
         var chunkStart = 0
         var units = 0
         var marks = 0
         var previousLetter: UInt16?
+        var previousMark: UInt16?
+        let readsMarks = permitsSingleMarks || permitsDoubleMarks
         do {
             try text.forEachChunk(maximumBytes: 65_536) { chunk in
                 // 全部字形先确认且分块保留前一个原始字母，未知内容不能取得任何分段坐标资格。
@@ -54,13 +60,14 @@ public struct PlainHebrewLine: Sendable {
                 let raw = chunk.bytes()
                 var offset = 0
                 while offset < raw.count {
-                    if permitsSingleMarks, units.isMultiple(of: Self.markAnchorStride) {
+                    if readsMarks, units.isMultiple(of: Self.markAnchorStride) {
                         anchors.append(MarkAnchor(byte: chunkStart + offset, marks: marks))
                     }
                     units += 1
                     if raw[offset] == 32 {
                         offset += 1
                         previousLetter = nil
+                        previousMark = nil
                         continue
                     }
                     guard offset + 1 < raw.count else {
@@ -70,13 +77,26 @@ public struct PlainHebrewLine: Sendable {
                     let second = raw[offset + 1]
                     if Self.contains(first, following: second) {
                         previousLetter = 0x05D0 + UInt16(second - 144)
+                        previousMark = nil
                     }
-                    else if permitsSingleMarks, let previous = previousLetter,
+                    else if readsMarks, let previous = previousLetter,
                         let scalar = Self.mark(first, following: second)
                     {
-                        pairs.insert(UInt32(previous) << 16 | UInt32(scalar))
+                        if let previousMark {
+                            // 同一基字母最多附着两个已确认标量，资格失效时交回完整段落排版。
+                            guard permitsDoubleMarks else {
+                                throw Qualification.scalar
+                            }
+                            doubles.insert(
+                                UInt64(previous) << 32 | UInt64(previousMark) << 16 | UInt64(scalar)
+                            )
+                            previousLetter = nil
+                        }
+                        else {
+                            pairs.insert(UInt32(previous) << 16 | UInt32(scalar))
+                            previousMark = scalar
+                        }
                         marks += 1
-                        previousLetter = nil
                     }
                     else {
                         throw Qualification.scalar
@@ -94,6 +114,7 @@ public struct PlainHebrewLine: Sendable {
         self.text = text
         characterCount = text.utf16Count
         markedPairs = pairs.sorted()
+        markedDoubles = doubles.sorted()
         markAnchors = pairs.isEmpty ? [] : anchors
         sourceIdentity = source.sourceIdentity
     }
@@ -171,7 +192,15 @@ public struct PlainHebrewLine: Sendable {
         else {
             return character
         }
-        return character + (roundingUp ? 1 : -1)
+        let direction = roundingUp ? 1 : -1
+        let neighbor = offset + 2 * direction
+        if !markedDoubles.isEmpty, let first = text.byte(at: neighbor),
+            let second = text.byte(at: neighbor + 1),
+            Self.mark(first, following: second) != nil
+        {
+            return character + 2 * direction
+        }
+        return character + direction
     }
 
     /// 业务作用：计算逻辑前缀中两类字形的数量，字体步距可以分别计算且不读取整行。

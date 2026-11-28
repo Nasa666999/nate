@@ -20,7 +20,7 @@ final class HebrewLineWindow: LongLineProjection {
             }
         }
 
-        /// 业务作用：只确认当前完整原文实际出现的希伯来字母与单个附标的组合。
+        /// 业务作用：为实际字体准备当前原文出现的基字母与第一附标组合。
         /// 参数说明: 无。
         /// 返回：需要额外原生字体验证的组合，未使用附标时为空。
         var markedPairs: [UInt32] {
@@ -30,6 +30,16 @@ final class HebrewLineWindow: LongLineProjection {
             case .tabbed(let line):
                 return line.hebrewMarkedPairs
             }
+        }
+
+        /// 业务作用：保留当前正文出现的基字母与两个连续附标的完整组合。
+        /// 参数说明: 无。
+        /// 返回：完整双附标组合，当前来源无此字形时为空。
+        var markedDoubles: [UInt64] {
+            if case .plain(let line) = self {
+                return line.markedDoubles
+            }
+            return []
         }
 
         /// 业务作用：局部 TextKit 窗口只能从完整字形簇边界开始和结束。
@@ -166,7 +176,12 @@ final class HebrewLineWindow: LongLineProjection {
             snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes,
             let metrics = HebrewAdvances(font: actual, appearance: appearance),
             source.matches(snapshot.text, tabWidth: tabWidth, advances: metrics),
-            metrics.proves(source.markedPairs, font: actual, appearance: appearance),
+            metrics.proves(
+                source.markedPairs,
+                doubles: source.markedDoubles,
+                font: actual,
+                appearance: appearance
+            ),
             let total = source.geometry(at: source.characterCount, advances: metrics),
             let sampleCount = source.clusterBoundary(at: min(128, source.characterCount), roundingUp: true),
             let sample = source.byte(at: sampleCount),
@@ -449,6 +464,7 @@ final class HebrewLineWindow: LongLineProjection {
 struct HebrewAdvances {
     let letter: CGFloat
     let space: CGFloat
+    private let height: CGFloat
 
     /// 业务作用：用同一原生字体确认全部基本希伯来字母相邻语境及空格的插入点，避免把字体级联差异放大到远处。
     /// 参数说明:
@@ -488,26 +504,54 @@ struct HebrewAdvances {
         }
         self.letter = letter
         self.space = space
+        height = layout.height
     }
 
-    /// 业务作用：复验实际字体的单附标组合，只有附标共享基字母位置且保持原始两种步距才可分段。
+    /// 业务作用：复验实际字体的附标组合，字形簇内部与末端必须使用同一像素坐标和相同字形步距。
     /// 参数说明:
     /// - pairs: 正文已确认出现的全部基字母与单附标组合。
+    /// - doubles: 正文已确认出现的全部基字母与两个附标的组合。
     /// - font: 已经应用实际主题与缩放的原生字体。
     /// - appearance: 当前编辑视图的真实外观。
     /// 返回：全部组合在相邻字母及空格语境中保留原生插入点时为真。
-    func proves(_ pairs: [UInt32], font: NSFont, appearance: NSAppearance) -> Bool {
-        guard !pairs.isEmpty else {
-            return true
-        }
+    func proves(_ pairs: [UInt32], doubles: [UInt64] = [], font: NSFont, appearance: NSAppearance) -> Bool {
+        let groups = pairs.map { UInt64($0) << 16 } + doubles
         var sample = ""
-        for pair in pairs {
-            guard let base = UnicodeScalar(pair >> 16), let mark = UnicodeScalar(pair & 0xFFFF) else {
+        for (index, group) in groups.enumerated() {
+            guard let base = UnicodeScalar(UInt32(group >> 32)),
+                let first = UnicodeScalar(UInt32((group >> 16) & 0xFFFF))
+            else {
                 return false
             }
-            let cluster = String(base) + String(mark)
+            var cluster = String(base) + String(first)
+            if group & 0xFFFF != 0 {
+                guard let second = UnicodeScalar(UInt32(group & 0xFFFF)) else {
+                    return false
+                }
+                cluster.unicodeScalars.append(second)
+            }
             sample += "ב" + cluster + "ג ב " + cluster + " ג "
+            if (index + 1).isMultiple(of: 256) {
+                guard agrees(sample, font: font, appearance: appearance, checksHeight: !doubles.isEmpty)
+                else {
+                    return false
+                }
+                sample.removeAll(keepingCapacity: true)
+            }
         }
+        return sample.isEmpty
+            || agrees(sample, font: font, appearance: appearance, checksHeight: !doubles.isEmpty)
+    }
+
+    /// 业务作用：在有界 TextKit 段落中逐端点确认已知字形，附标不会移动窗口或改变逻辑编辑列。
+    /// 参数说明:
+    /// - sample: 含相邻基字母及空格的原生组合样本。
+    /// - font: 当前实际编辑字体。
+    /// - appearance: 当前实际外观。
+    /// - checksHeight: 需要确认双附标同样保持原始行高时为真。
+    /// 返回：完整原生像素及行高一致时为真。
+    private func agrees(_ sample: String, font: NSFont, appearance: NSAppearance, checksHeight: Bool) -> Bool
+    {
         let text = PieceTree(sample)
         let layout = LineLayout(
             snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: text),
@@ -518,7 +562,9 @@ struct HebrewAdvances {
             rtl: true,
             appearance: appearance
         )
-        guard layout.isSingleVisualLine, layout.characterCount == text.utf16Count else {
+        guard layout.isSingleVisualLine, layout.characterCount == text.utf16Count,
+            !checksHeight || abs(layout.height - height) < 0.04
+        else {
             return false
         }
         var x = layout.caret(at: 0).minX

@@ -189,6 +189,7 @@ extension EditorView {
                         text: snapshot.text,
                         range: key.range,
                         permitsSingleMarks: true,
+                        permitsDoubleMarks: rightToLeftWrapWidth == nil,
                         deadline: deadline
                     )
                     return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil, hebrew: hebrew)
