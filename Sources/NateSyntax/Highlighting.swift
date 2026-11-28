@@ -132,6 +132,7 @@ public struct SyntaxState: Sendable, Equatable {
     var forth = NativeRowCache<ForthScanner>()
     var kixtart = NativeRowCache<KiXtartScanner>()
     var avisynth = NativeRowCache<AviSynthScanner>()
+    var smalltalk = NativeRowCache<SmalltalkScanner>()
     var mmixal = MMIXALLexicalCache()
     var rebol = RebolLexicalCache()
 
@@ -176,6 +177,7 @@ public struct SyntaxScanner: Sendable {
     let forthRules: NativeOrderedWordRules?
     let kixtartRules: NativeOrderedWordRules?
     let avisynthRules: NativeOrderedWordRules?
+    let smalltalkRules: NativeOrderedWordRules?
     let mmixalRules: NativeOrderedWordRules?
     let rebolRules: NativeOrderedWordRules?
 
@@ -247,6 +249,16 @@ public struct SyntaxScanner: Sendable {
                 deadline: self.deadline
             ) : nil
         avisynthRules = AviSynthScanner.configured(language, deadline: self.deadline)
+        smalltalkRules =
+            language.id == "smalltalk"
+            ? NativeOrderedWordRules(
+                language: language,
+                identifier: "smalltalk",
+                channels: ["instre1"],
+                styleIDs: 0...16,
+                comparisonBytes: 255,
+                deadline: self.deadline
+            ) : nil
         mmixalRules =
             language.id == "mmixal"
             ? NativeOrderedWordRules(
@@ -266,7 +278,7 @@ public struct SyntaxScanner: Sendable {
                 "srec", "tehex", "tex", "latex", "lisp", "scheme", "c", "cpp", "rust", "yaml", "powershell",
                 "objc", "r", "lua", "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab",
                 "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
-                "forth", "mmixal", "rebol", "kix", "avs",
+                "forth", "mmixal", "rebol", "kix", "avs", "smalltalk",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer
@@ -275,6 +287,7 @@ public struct SyntaxScanner: Sendable {
             "makefile", "rust", "yaml", "powershell", "objc", "r", "lua", "javascript.js", "typescript",
             "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab", "asm", "fortran",
             "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript", "forth", "kix", "avs",
+            "smalltalk",
         ]
         .contains(language.id) {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。

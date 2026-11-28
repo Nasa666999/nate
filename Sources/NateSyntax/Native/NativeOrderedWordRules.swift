@@ -15,11 +15,12 @@ struct NativeOrderedWordRules: Sendable {
         /// 业务作用：从一个已验证的词表准备原字节精确查询和前缀查询。
         /// 参数说明:
         /// - words: 一个完整且保留原始拼写的资源组。
+        /// - comparisonBytes: 对应词法器能交给词表比较的最大实际名称字节数。
         /// 返回：前缀长度按实际词表占用建立，超过原生比较容量的候选不参与查询。
-        init(_ words: [String]) {
-            spellings = Set(words.filter { $0.utf8.count <= 99 }.map { Array($0.utf8) })
+        init(_ words: [String], comparisonBytes: Int) {
+            spellings = Set(words.filter { $0.utf8.count <= comparisonBytes }.map { Array($0.utf8) })
             prefixes = Set(
-                words.lazy.filter { $0.utf8.first == 94 && $0.utf8.count <= 100 }.map {
+                words.lazy.filter { $0.utf8.first == 94 && $0.utf8.count <= comparisonBytes + 1 }.map {
                     Array($0.utf8.dropFirst())
                 }
             )
@@ -52,6 +53,7 @@ struct NativeOrderedWordRules: Sendable {
     let identity: Data
     let styles: [String: LanguageTokenStyle]
     private let groups: [WordGroup]
+    private let comparisonBytes: Int
 
     /// 业务作用：把原生词表优先级和完整样式固定到同一分析，配置变化后拒绝复用旧状态。
     /// 参数说明:
@@ -59,6 +61,7 @@ struct NativeOrderedWordRules: Sendable {
     /// - identifier: 该词法器可接受的实际语言身份。
     /// - channels: 按实际原生优先级给出的完整词表组。
     /// - styleIDs: 识别全部合法类别所需的数字样式。
+    /// - comparisonBytes: 该语言词法器原始比较缓冲区可用字节数。
     /// - deadline: 词表准备和源字节扫描的共同截止。
     /// 返回：至多 65536 个词、4 MiB 原字段及 8 MiB 编码的规则；资源缺失、超量或取消时为空。
     init?(
@@ -66,11 +69,13 @@ struct NativeOrderedWordRules: Sendable {
         identifier: String,
         channels: [String],
         styleIDs: ClosedRange<Int>,
+        comparisonBytes: Int = 99,
         deadline: ContinuousClock.Instant
     ) {
         guard language.id == identifier, let source = language.keywordGroups,
             let styles = language.lexicalStyles, styles.count <= 256,
             styleIDs.allSatisfy({ styles[String($0)] != nil }),
+            (1...255).contains(comparisonBytes),
             !Task.isCancelled, ContinuousClock.now < deadline
         else {
             return nil
@@ -121,7 +126,10 @@ struct NativeOrderedWordRules: Sendable {
         }
         self.identity = identity
         self.styles = styles
-        groups = words.map(WordGroup.init)
+        self.comparisonBytes = comparisonBytes
+        groups = words.map {
+            WordGroup($0, comparisonBytes: comparisonBytes)
+        }
         guard !Task.isCancelled, ContinuousClock.now < deadline else {
             return nil
         }
@@ -133,7 +141,7 @@ struct NativeOrderedWordRules: Sendable {
     /// - budget: 按原字节分类所处的共同额度。
     /// 返回：首个实际命中的组位置或空值；词元的完整正文仍使用原字节。
     func matchingGroup(for bytes: ArraySlice<UInt8>, budget: inout ANSILexingBudget) throws -> Int? {
-        let word = bytes.prefix(99).prefix(while: { $0 != 0 }).map { byte in
+        let word = bytes.prefix(comparisonBytes).prefix(while: { $0 != 0 }).map { byte in
             (65...90).contains(byte) ? byte + 32 : byte
         }
         for (position, group) in groups.enumerated() {
@@ -155,7 +163,7 @@ struct NativeOrderedWordRules: Sendable {
         in position: Int,
         budget: inout ANSILexingBudget
     ) throws -> Bool {
-        let word = Array(bytes.prefix(99).prefix(while: { $0 != 0 }))
+        let word = Array(bytes.prefix(comparisonBytes).prefix(while: { $0 != 0 }))
         return try groups[position].contains(word, budget: &budget)
     }
 }

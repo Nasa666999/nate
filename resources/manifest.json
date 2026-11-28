@@ -562,7 +562,7 @@
     },
     {
       "path" : "languages\/registry.json",
-      "sha256" : "822f86b24438e249254074d585697850f98c73dc38cfd19ccfeb85d1c5bd9cf4"
+      "sha256" : "44f93edfb2003ae68b822cb29f917df25d69358f8b39222f000d5a0d794fcff8"
     },
     {
       "path" : "licenses\/ASM-NOTICE.txt",
@@ -682,7 +682,7 @@
     },
     {
       "path" : "licenses\/sources.json",
-      "sha256" : "ab734963a71a64a987ec553a23ffaacb419ebc1fa05520ce88495ee3978145ae"
+      "sha256" : "4a849bfd4ec30ede6d7c4d5c62f4015780b152dca9cd1ba1d00310bf1bfed4ff"
     },
     {
       "path" : "themes\/dark.json",

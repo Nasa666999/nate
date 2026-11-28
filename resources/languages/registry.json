@@ -75355,7 +75355,109 @@
       "whileFalse:",
       "whileTrue",
       "whileTrue:"
-    ]
+    ],
+    "keywordGroups": {
+      "instre1": [
+        "ifTrue:",
+        "ifFalse:",
+        "whileTrue:",
+        "whileFalse:",
+        "ifNil:",
+        "ifNotNil:",
+        "whileTrue",
+        "whileFalse",
+        "repeat",
+        "isNil",
+        "notNil"
+      ]
+    },
+    "lexicalStyles": {
+      "0": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "1": {
+        "foreground": "#808080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "2": {
+        "foreground": "#FF8000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "3": {
+        "foreground": "#008000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "4": {
+        "foreground": "#408080",
+        "background": "#FFFFFF",
+        "fontStyle": 1
+      },
+      "5": {
+        "foreground": "#000080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "6": {
+        "foreground": "#8000FF",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "7": {
+        "foreground": "#8080FF",
+        "background": "#FFFFCC",
+        "fontStyle": 1
+      },
+      "8": {
+        "foreground": "#0080FF",
+        "background": "#ECFFEA",
+        "fontStyle": 1
+      },
+      "9": {
+        "foreground": "#8080C0",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "10": {
+        "foreground": "#800000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "11": {
+        "foreground": "#0000FF",
+        "background": "#FFFFFF",
+        "fontStyle": 1
+      },
+      "12": {
+        "foreground": "#808000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "13": {
+        "foreground": "#0080FF",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "14": {
+        "foreground": "#FF0000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "15": {
+        "foreground": "#808080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "16": {
+        "foreground": "#FF80C0",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      }
+    }
   },
   {
     "id": "fcST",
