@@ -29,7 +29,7 @@ public struct FoldIndex: Sendable {
         return [
             "python", "ini", "props", "diff", "registry", "ihex", "tex", "latex", "yaml", "lua", "mssql",
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
-            "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab",
+            "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno",
         ]
         .contains(
             language?.id ?? ""
@@ -61,7 +61,7 @@ public struct FoldIndex: Sendable {
                 "python", "ini", "props", "diff", "c", "cpp", "registry", "ihex", "tex", "latex", "lisp",
                 "scheme", "rust", "yaml", "powershell", "objc", "r", "lua", "mssql", "sql", "css", "toml",
                 "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html", "ruby",
-                "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab",
+                "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno",
             ].contains(
                 language?.id ?? ""
             ) || language?.usesSharedCLexer == true || basic != nil || udl != nil
@@ -101,6 +101,9 @@ public struct FoldIndex: Sendable {
                 language: language,
                 deadline: deadline
             )
+        }
+        else if let language, language.id == "inno" {
+            candidates = try InnoFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
         }
         else if let language, language.id == "matlab" {
             candidates = try MatlabFolding.regions(snapshot: snapshot, language: language, deadline: deadline)

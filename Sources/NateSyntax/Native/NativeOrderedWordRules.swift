@@ -75,7 +75,7 @@ struct NativeOrderedWordRules: Sendable {
         guard language.id == identifier, let source = language.keywordGroups,
             let styles = language.lexicalStyles, styles.count <= 256,
             styleIDs.allSatisfy({ styles[String($0)] != nil }),
-            (1...499).contains(comparisonBytes),
+            (1...1_048_576).contains(comparisonBytes),
             !Task.isCancelled, ContinuousClock.now < deadline
         else {
             return nil

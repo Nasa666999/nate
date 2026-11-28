@@ -206,6 +206,14 @@
     "authors": ["José Fonseca", "Christoph Dalitz", "John Donoghue", "Andrey Smolyakov", "Neil Hodgson"],
     "implementation": "MATLAB 字面、转置、参数块、类成员与原生折叠的 Swift 适配"
   },
+  "innoLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexInno.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": ["Friedrich Vedder", "Michael Heath"],
+    "implementation": "Inno Setup 分节、安装设置、预处理与 Pascal 词法的 Swift 适配"
+  },
   "texLexing": {
     "project": "Lexilla",
     "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexTeX.cxx",

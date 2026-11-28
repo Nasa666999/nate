@@ -9,6 +9,14 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 未完成的安装指令和 Pascal 注释只允许在原语言及原正文上延续。
+        guard state.inno.rules == nil || language.id == "inno" else {
+            state.diagnostic = "词法语言已改变，不能继续 Inno Setup 的原状态。"
+            return []
+        }
+        if language.id == "inno" {
+            return rowHighlight(text, base: base, rules: innoRules, cache: \.inno, state: &state)
+        }
         // 多行注释和已确认的原生名称只属于同一方言，变更语言后拒绝继承原状态。
         guard (state.blitzbasic.rules == nil || language.id == "blitzbasic"),
             (state.purebasic.rules == nil || language.id == "purebasic"),
