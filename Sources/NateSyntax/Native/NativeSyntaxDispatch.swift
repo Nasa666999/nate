@@ -9,6 +9,14 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 块注释与引号只有在继续处理 KiXtart 时才保留原来的续接资格。
+        guard state.kixtart.rules == nil || language.id == "kix" else {
+            state.diagnostic = "词法语言已改变，不能继续 KiXtart 的原状态。"
+            return []
+        }
+        if language.id == "kix" {
+            return rowHighlight(text, base: base, rules: kixtartRules, cache: \.kixtart, state: &state)
+        }
         // REBOL 的前言及嵌套字面只能在同一语言资源和连续原文中继承。
         guard state.rebol.rules == nil || language.id == "rebol" else {
             state.diagnostic = "词法语言已改变，不能继续 REBOL 的原状态。"
@@ -45,14 +53,7 @@ extension SyntaxScanner {
             return []
         }
         if language.id == "forth" {
-            return ForthLexing.highlight(
-                text,
-                base: base,
-                snapshot: snapshot,
-                rules: forthRules,
-                deadline: deadline,
-                state: &state
-            )
+            return rowHighlight(text, base: base, rules: forthRules, cache: \.forth, state: &state)
         }
         // eScript 的续行组可保留注释或字面，切换语言后旧的同源状态立即失效。
         guard state.escript.rules == nil || language.id == "escript" else {
@@ -428,5 +429,46 @@ extension SyntaxScanner {
             )
         }
         return nil
+    }
+
+    /// 业务作用：原生物理行词法只承接当前语言自己的状态，交叉语言或未确认来源不发布样式。
+    /// 参数说明:
+    /// - text: 当前待分类的连续原始片段。
+    /// - base: 片段在原文中的字节起点。
+    /// - rules: 本轮固定的语言词表和样式。
+    /// - cache: 当前语言在完整词法状态中的独立缓存位置。
+    /// - state: 持有各语言传播结果和诊断的独立状态。
+    /// 返回：完整且有界的类别投影。规则、原文或其它状态无效时只记录诊断。
+    private func rowHighlight<Lexer: NativeRowLexer>(
+        _ text: String,
+        base: Int,
+        rules: NativeOrderedWordRules?,
+        cache: WritableKeyPath<SyntaxState, NativeRowCache<Lexer>>,
+        state: inout SyntaxState
+    ) -> [SyntaxToken] {
+        guard state.diagnostic == nil else {
+            return []
+        }
+        var unrelated = state
+        unrelated[keyPath: cache] = NativeRowCache()
+        // 切换语言时旧模式仍可能持有未闭合字面，只有当前语言缓存通过完整复验才继续。
+        guard unrelated == SyntaxState() else {
+            state.diagnostic = "原生高亮不能继承其它语言的词法状态。"
+            return []
+        }
+        do {
+            return try NativeRowLexing<Lexer>.highlight(
+                text,
+                base: base,
+                snapshot: snapshot,
+                rules: rules,
+                deadline: deadline,
+                cache: &state[keyPath: cache]
+            )
+        }
+        catch {
+            state.diagnostic = error.localizedDescription
+            return []
+        }
     }
 }

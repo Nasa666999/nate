@@ -137,6 +137,15 @@
     "copyright": "Copyright 2005 by Pascal Hurni <pascal_hurni@fastmail.fm>",
     "implementation": "REBOL 前言、原生词元、嵌套字面和方括号折叠的 Swift 适配"
   },
+  "kixtartLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexKix.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "copyright": "Copyright 2004 by Manfred Becker <manfred@becker-trdf.de>",
+    "authors": ["Lee Wilmott"],
+    "implementation": "KiXtart 有序词表、变量、宏、单双引号及注释的 Swift 适配"
+  },
   "texLexing": {
     "project": "Lexilla",
     "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexTeX.cxx",

@@ -69,7 +69,10 @@ enum ForthMode: Equatable, Sendable {
     }
 }
 
-struct ForthScanner {
+struct ForthScanner: NativeRowLexer {
+    static let identifier = "forth"
+    static let initial = ForthMode.plain
+
     private static let wordStyles: [ForthStyle] = [
         .control, .keyword, .definition, .prewordOne, .prewordTwo, .string,
     ]
