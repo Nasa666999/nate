@@ -198,20 +198,13 @@ extension EditorView {
                     )
                     let mixed: MixedHebrewLine?
                     if hebrew == nil {
-                        let candidate = try MixedHebrewLine(
+                        mixed = try MixedHebrewLine(
                             text: snapshot.text,
                             range: key.range,
                             permitsMarks: true,
                             permitsTabs: rightToLeftWrapWidth == nil,
                             deadline: deadline
                         )
-                        // 含附标的制表混排需要独立确认字形与点击，未取得组合的原生坐标时交回通用排版。
-                        if let candidate, !candidate.containsTab || candidate.markedPairs.isEmpty {
-                            mixed = candidate
-                        }
-                        else {
-                            mixed = nil
-                        }
                     }
                     else {
                         mixed = nil

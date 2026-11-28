@@ -310,7 +310,8 @@ final class HebrewLineWindow: LongLineProjection {
                 start: 0,
                 end: sampleCount,
                 first: 0,
-                distance: sampleEnd.distance
+                distance: sampleEnd.distance,
+                checked: tabSample?.checked
             ),
             Self.sensitivePositionsMatch(native, source: source, advances: metrics, start: 0, distance: 0)
         else {
@@ -616,7 +617,8 @@ final class HebrewLineWindow: LongLineProjection {
                 start: start,
                 end: end,
                 first: first.distance,
-                distance: last.distance - first.distance
+                distance: last.distance - first.distance,
+                checked: verified
             ),
             abs(next.height - native.height) < 0.04,
             Self.sensitivePositionsMatch(
@@ -646,6 +648,7 @@ final class HebrewLineWindow: LongLineProjection {
     /// - end: 片段的整行相对 UTF-16 末端。
     /// - first: 整行右边缘到该片段物理右边缘的距离。
     /// - distance: 此片段的完整像素宽度。
+    /// - checked: 允许参与坐标核对并向编辑器公开的整行相对范围，空值表示核对整个片段。
     /// 返回：通过所有端点验证时取得局部物理右边缘，否则为空。
     private static func nativeRightEdge(
         _ layout: LineLayout,
@@ -654,7 +657,8 @@ final class HebrewLineWindow: LongLineProjection {
         start: Int,
         end: Int,
         first: CGFloat,
-        distance: CGFloat
+        distance: CGFloat,
+        checked: Range<Int>?
     ) -> CGFloat? {
         let count = end - start
         guard count > 0, layout.isSingleVisualLine, layout.characterCount == count else {
@@ -666,19 +670,29 @@ final class HebrewLineWindow: LongLineProjection {
             return abs(right - left - distance) < 0.04 ? right : nil
         }
         let right = left + distance
-        var probes = [0, min(1, count - 1), count / 4, count / 2, count - count / 4 - 1, count - 1]
+        // 边侧强方向字形只为已确认的窗口恢复顺序，它们自己的插入点可能受下一段上下文影响。
+        let lower = (checked?.lowerBound ?? start) - start
+        let upper = (checked?.upperBound ?? end) - start
+        let checkedCount = upper - lower
+        guard checkedCount > 0, lower >= 0, upper <= count else {
+            return nil
+        }
+        var probes = [lower, min(lower + 1, upper - 1), lower + checkedCount / 4,
+            lower + checkedCount / 2, upper - checkedCount / 4 - 1, upper - 1]
+        let rendered = layout.content.rendered.string.utf16
+        let firstUnit = rendered.index(rendered.startIndex, offsetBy: lower)
+        let endUnit = rendered.index(firstUnit, offsetBy: checkedCount)
+        let measured = rendered[firstUnit..<endUnit]
         if tabGrid != nil {
-            let rendered = layout.content.rendered.string.utf16
-            if let tab = rendered.firstIndex(of: 9) {
+            if let tab = measured.firstIndex(of: 9) {
                 let offset = rendered.distance(from: rendered.startIndex, to: tab)
-                probes += [offset, min(offset + 1, count - 1)]
+                probes += [offset, min(offset + 1, upper - 1)]
             }
         }
         if !line.markedPairs.isEmpty {
-            let rendered = layout.content.rendered.string.utf16
-            if let mark = rendered.firstIndex(where: { (0x05B0...0x05C7).contains($0) }) {
+            if let mark = measured.firstIndex(where: { (0x05B0...0x05C7).contains($0) }) {
                 let offset = rendered.distance(from: rendered.startIndex, to: mark)
-                probes += [offset, min(offset + 1, count - 1)]
+                probes += [offset, min(offset + 1, upper - 1)]
             }
         }
         for local in probes {
