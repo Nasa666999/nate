@@ -66,7 +66,7 @@ public struct StructuralIndentationPlan: Sendable {
                 || identifier == "cmake" || identifier == "autoit" || prepareLogicalLines != nil
                 || identifier == "yaml" || identifier == "toml" || identifier == "html" || identifier == "xml"
                 || identifier == "pascal" || identifier == "nim" || identifier == "vhdl"
-                || identifier == "tcl" || identifier == "verilog" || identifier == "erlang"
+                || identifier == "tcl" || identifier == "verilog" || identifier == "erlang" || identifier == "caml"
                 || fortran || lisp
                 || curly.contains(identifier))
         guard usesLanguageRules, let language else {
@@ -133,6 +133,16 @@ public struct StructuralIndentationPlan: Sendable {
         }
         if identifier == "verilog" {
             actions = try VerilogIndentationPlan.actions(
+                snapshot: snapshot,
+                language: language,
+                ranges: ranges,
+                deadline: deadline,
+                permit: permit
+            )
+            return
+        }
+        if identifier == "caml" {
+            actions = try CamlIndentationPlan.actions(
                 snapshot: snapshot,
                 language: language,
                 ranges: ranges,
