@@ -22659,7 +22659,147 @@
       "then",
       "type",
       "where"
-    ]
+    ],
+    "keywordGroups": {
+      "instre1": [
+        "as",
+        "case",
+        "class",
+        "data",
+        "default",
+        "deriving",
+        "do",
+        "else",
+        "hiding",
+        "if",
+        "import",
+        "in",
+        "infix",
+        "infixl",
+        "infixr",
+        "instance",
+        "let",
+        "module",
+        "newtype",
+        "of",
+        "proc",
+        "qualified",
+        "rec",
+        "then",
+        "type",
+        "where",
+        "_"
+      ],
+      "instre2": [],
+      "type1": []
+    },
+    "lexicalStyles": {
+      "0": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "1": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "2": {
+        "foreground": "#0000FF",
+        "background": "#FFFFFF",
+        "fontStyle": 1
+      },
+      "3": {
+        "foreground": "#800080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "4": {
+        "foreground": "#CA6500",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "5": {
+        "foreground": "#CA6500",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "6": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 1
+      },
+      "7": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "8": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "9": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "10": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "11": {
+        "foreground": "#000080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "12": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "13": {
+        "foreground": "#008000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "14": {
+        "foreground": "#008000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "15": {
+        "foreground": "#008000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "16": {
+        "foreground": "#008000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "17": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "18": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "19": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "20": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      }
+    }
   },
   {
     "id": "hollywood",

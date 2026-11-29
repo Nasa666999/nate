@@ -360,5 +360,27 @@
     "licenseFile": "Lexilla-LICENSE.txt",
     "authors": ["Nigel Hathaway"],
     "implementation": "PostScript 文档结构注释、名称、进制和字面的 Swift 适配"
+  },
+  "haskellLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexHaskell.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": [
+      "Tobias Engvall",
+      "Krasimir Angelov",
+      "kudah"
+    ],
+    "implementation": "Haskell 名称、字面、嵌套注释和缩进折叠的 Swift 适配"
+  },
+  "haskellCharacterCategory": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexlib/CharacterCategory.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": [
+      "Neil Hodgson"
+    ],
+    "implementation": "Haskell 使用的原生 Unicode 字符类别和源标量范围"
   }
 }

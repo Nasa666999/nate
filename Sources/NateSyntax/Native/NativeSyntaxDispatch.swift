@@ -9,6 +9,14 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // Haskell 的嵌套注释、预处理和字面只能从同一冻结正文及语言规则继续。
+        guard state.haskell.rules == nil || language.id == "haskell" else {
+            state.diagnostic = "词法语言已改变，不能继续 Haskell 的原状态。"
+            return []
+        }
+        if language.id == "haskell" {
+            return rowHighlight(text, base: base, rules: haskellRules, cache: \.haskell, state: &state)
+        }
         // 跨行的 PostScript 字面只承接同一原文及词表，语言切换后必须重新取得词法证据。
         guard state.postScript.rules == nil || language.id == "postscript" else {
             state.diagnostic = "词法语言已改变，不能继续 PostScript 的原状态。"

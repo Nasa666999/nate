@@ -80,6 +80,7 @@ public struct SyntaxToken: Sendable {
             || lexicalStyle == "ada:11"
             || lexicalStyle == "autoit:12"
             || lexicalStyle == "erlang:19" || lexicalStyle == "erlang:31"
+            || lexicalStyle == "haskell:17" || lexicalStyle == "haskell:18"
             || ["pascal:5", "pascal:6", "pascal:14"].contains(lexicalStyle)
     }
 }
@@ -151,6 +152,7 @@ public struct SyntaxState: Sendable, Equatable {
     var caml = NativeRowCache<CamlScanner>()
     var sas = NativeRowCache<SASScanner>()
     var postScript = NativeRowCache<PostScriptScanner>()
+    var haskell = NativeRowCache<HaskellScanner>()
     var mmixal = MMIXALLexicalCache()
     var rebol = RebolLexicalCache()
 
@@ -211,6 +213,7 @@ public struct SyntaxScanner: Sendable {
     let camlRules: NativeOrderedWordRules?
     let sasRules: NativeOrderedWordRules?
     let postScriptRules: NativeOrderedWordRules?
+    let haskellRules: NativeOrderedWordRules?
     let mmixalRules: NativeOrderedWordRules?
     let rebolRules: NativeOrderedWordRules?
 
@@ -297,6 +300,7 @@ public struct SyntaxScanner: Sendable {
         camlRules = CamlScanner.configured(language, deadline: self.deadline)
         sasRules = SASScanner.configured(language, deadline: self.deadline)
         postScriptRules = PostScriptScanner.configured(language, deadline: self.deadline)
+        haskellRules = HaskellScanner.configured(language, deadline: self.deadline)
         smalltalkRules =
             language.id == "smalltalk"
             ? NativeOrderedWordRules(
@@ -328,7 +332,7 @@ public struct SyntaxScanner: Sendable {
                 "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
                 "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound", "hollywood",
                 "matlab", "inno", "nsis", "nim", "vhdl", "tcl", "verilog", "erlang", "caml", "sas",
-                "postscript",
+                "postscript", "haskell",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer || NativeBasicLanguage(rawValue: language.id) != nil
@@ -338,7 +342,7 @@ public struct SyntaxScanner: Sendable {
             "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab", "asm", "fortran",
             "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript", "forth", "kix", "avs",
             "smalltalk", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim", "vhdl", "tcl",
-            "verilog", "erlang", "caml", "sas", "postscript",
+            "verilog", "erlang", "caml", "sas", "postscript", "haskell",
         ]
         .contains(language.id) || NativeBasicLanguage(rawValue: language.id) != nil {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。
