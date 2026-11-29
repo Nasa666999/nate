@@ -485,7 +485,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 NSSize(width: max(frame.width, rect.maxX + 20), height: max(frame.height, measuredHeight))
             )
         }
-        scrollToVisible(rect.insetBy(dx: -20, dy: -20))
+        // 行号栏固定在视口左侧。向左滚动时同时保留行号栏宽度，避免实际光标显示在遮挡区。
+        var reveal = rect.insetBy(dx: -20, dy: -20)
+        reveal.origin.x -= gutterWidth
+        reveal.size.width += gutterWidth
+        scrollToVisible(reveal)
     }
 
     /// 业务作用：焦点切换只发布该视图的选区，克隆视图保持自己的光标。

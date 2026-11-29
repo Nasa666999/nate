@@ -117,7 +117,21 @@ final class LineLayout {
             wideTabs?.mixedHebrew.map { HebrewLineWindow.Source.mixed($0, tabGrid: wideTabs?.hebrewTabs) }
             ?? wideTabs?.hebrewTabs.map(HebrewLineWindow.Source.tabbed)
             ?? wideTabs?.hebrew.map(HebrewLineWindow.Source.plain)
-        if !nativeASCII, rtl, !mustWrap, tokens.isEmpty, viewport != nil, let hebrewSource {
+        if !nativeASCII, rtl, !mustWrap, tokens.isEmpty, viewport != nil, let index = wideTabs?.arabic {
+            // 超长阿拉伯文仅沿已确认的原文整形接缝投影，内部 TextKit 保留默认连写与字距。
+            wideLine = ArabicLineWindow(
+                snapshot: snapshot,
+                range: range,
+                index: index,
+                font: font,
+                appearance: appearance,
+                theme: theme,
+                language: language,
+                fontZoomAdjustment: fontZoomAdjustment,
+                rightEdge: unwrappedRightEdge ?? 0
+            )
+        }
+        else if !nativeASCII, rtl, !mustWrap, tokens.isEmpty, viewport != nil, let hebrewSource {
             wideLine = HebrewLineWindow(
                 snapshot: snapshot,
                 range: range,
@@ -500,7 +514,7 @@ final class LineLayout {
         return result
     }
 
-    /// 业务作用：滚动保留完整行坐标，只替换已有原生等宽证据的视口片段。
+    /// 业务作用：滚动保留完整行坐标，只替换已有原生字形证据的视口片段。
     /// 参数说明:
     /// - viewport: 当前实际可见正文区域。
     /// 返回：普通段落保持原布局，已验证的长行同步有界投影。

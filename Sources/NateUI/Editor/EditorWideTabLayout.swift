@@ -22,6 +22,7 @@ final class EditorWideTabLayout {
         var hebrew: PlainHebrewLine? = nil
         var mixedHebrew: MixedHebrewLine? = nil
         var hebrewTabs: HanTabColumns? = nil
+        var arabic: ArabicLineIndex? = nil
         var singleVisualLine = false
 
         /// 业务作用：编辑与当前实际显示共用已经确认的长行原始字节证据。
@@ -201,6 +202,19 @@ extension EditorView {
             variableMixedKana: HanKanaWrapMetrics?
         )? = nil
     ) {
+        let arabicMeasurement: NativeArabicLineMeasurement?
+        if rightToLeft, rightToLeftWrapWidth == nil {
+            let actual = EditorThemePresentation.baseFont(
+                font,
+                theme: editorTheme?.definition,
+                language: language?.id,
+                adjustment: fontZoomAdjustment
+            )
+            arabicMeasurement = NativeArabicLineMeasurement(font: actual)
+        }
+        else {
+            arabicMeasurement = nil
+        }
         wideTabLayout.task = Task { [weak self] in
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))
             let worker = Task.detached(priority: .userInitiated) {
@@ -225,12 +239,26 @@ extension EditorView {
                     else {
                         mixed = nil
                     }
+                    let arabic: ArabicLineIndex?
+                    if hebrew == nil, mixed == nil, let arabicMeasurement {
+                        // 使用任务开始时的实际字体，纯阿拉伯文只有通过原文空格的整形证据后才提供长行坐标。
+                        arabic = try ArabicLineIndex(
+                            text: snapshot.text,
+                            range: key.range,
+                            deadline: deadline,
+                            measure: arabicMeasurement.measure
+                        )
+                    }
+                    else {
+                        arabic = nil
+                    }
                     return EditorWideTabLayout.Entry(
                         columns: nil,
                         han: nil,
                         status: nil,
                         hebrew: hebrew,
-                        mixedHebrew: mixed
+                        mixedHebrew: mixed,
+                        arabic: arabic
                     )
                 }
                 if let wrappingColumns {
@@ -619,7 +647,7 @@ extension EditorView {
                 try Task.checkCancellation()
                 if rightToLeft,
                     rightToLeftWrapWidth != nil || measured.mixedHebrew?.containsTab == true
-                        || measured.hebrew == nil && measured.mixedHebrew == nil,
+                        || measured.hebrew == nil && measured.mixedHebrew == nil && measured.arabic == nil,
                     let self, self.wideTabKey(key.range) == key
                 {
                     let actual = EditorThemePresentation.baseFont(
@@ -722,7 +750,8 @@ extension EditorView {
                             measurement = nil
                         }
                     }
-                    else if let metrics = NativeHanLineFont.fullwidthKana(from: actual, first: first)?.kanaMetrics,
+                    else if let metrics = NativeHanLineFont.fullwidthKana(from: actual, first: first)?
+                        .kanaMetrics,
                         !metrics.isUniform
                     {
                         measurement = {
@@ -794,7 +823,8 @@ extension EditorView {
             // 后台完成只恢复原本等待的光标定位，用户后来滚动、换焦或修改选区都优先。
             if entry.columns != nil || entry.han != nil || entry.hanTabs != nil || entry.wordWrap != nil
                 || entry.narrow != nil || entry.combining != nil || entry.hebrew != nil
-                || entry.hebrewTabs != nil || entry.mixedHebrew != nil || entry.singleVisualLine,
+                || entry.hebrewTabs != nil || entry.mixedHebrew != nil || entry.arabic != nil
+                || entry.singleVisualLine,
                 self.selectionGeneration == request.selection, self.focusGeneration == request.focus,
                 self.visibleRect.origin == request.viewport,
                 self.layoutLine(snapshot.text.lineNumber(at: key.range.lower)).unavailableReason == nil
@@ -1119,7 +1149,10 @@ extension EditorView {
             // 只有固定步距且每个标量的字体独立时才能按列数断行，其他正文沿原文级联状态测量。
             if !metrics.isUniform || metrics.hasKanaContext {
                 let measured = WrappedASCIIWindow.measuredHanKana(
-                    font: font, width: nativeBodyLayoutWidth, appearance: effectiveAppearance, hanKana: mix
+                    font: font,
+                    width: nativeBodyLayoutWidth,
+                    appearance: effectiveAppearance,
+                    hanKana: mix
                 )
                 return (nil, nil, measured?.metrics)
             }
