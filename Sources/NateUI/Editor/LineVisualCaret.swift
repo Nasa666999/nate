@@ -68,6 +68,29 @@ extension LineLayout {
         return nativeVisualRow(containing: local, downstream: downstream)
     }
 
+    /// 业务作用：按原生软换行边界取得当前视觉行的源端点，保持混排的逻辑方向。
+    /// 参数说明:
+    /// - row: 完整逻辑行中的视觉行号。
+    /// - atStart: 需要正文顺序的行首时为真，行尾为假。
+    /// 返回：完整行 UTF-16 插入端点，缺少真实布局时为空。
+    func visualBoundary(in row: Int, atStart: Bool) -> Int? {
+        guard unavailableReason == nil, (0..<visualRowCount).contains(row) else {
+            return nil
+        }
+        if let window = wideLine as? WrappedASCIIWindow {
+            let result = window.visualBoundary(in: row, atStart: atStart)
+            synchronizeWideProjection()
+            return result
+        }
+        if wideLine != nil || characterCount == 0 {
+            return atStart ? 0 : characterCount
+        }
+        guard nativeLines.indices.contains(row) else {
+            return nil
+        }
+        return atStart ? nativeLines[row].lower : nativeLines[row].upper
+    }
+
     /// 业务作用：以实际视觉行和目标横坐标选择原生插入端点，超过短行宽度时保留该行自己的末端。
     /// 参数说明:
     /// - row: 当前完整逻辑行的视觉行号。

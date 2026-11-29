@@ -239,6 +239,20 @@ extension ApplicationController: NSMenuItemValidation {
         add(search, "向下移到页边或翻页", "pageEdge:pageEdgeDown")
         add(search, "向上扩展到页边或翻页", "pageEdge:extendPageEdgeUp")
         add(search, "向下扩展到页边或翻页", "pageEdge:extendPageEdgeDown")
+        let visualNavigation = NSMenu(title: "视觉行导航")
+        for (title, command) in [
+            ("移到视觉行首", EditorCommand.visualLineStart),
+            ("移到视觉行尾", .visualLineEnd),
+            ("扩展到视觉行首", .extendVisualLineStart),
+            ("扩展到视觉行尾", .extendVisualLineEnd),
+            ("移到视觉行首或逻辑行首", .wrappedLineStart),
+            ("移到视觉行尾或逻辑行尾", .wrappedLineEnd),
+            ("扩展到视觉行首或逻辑行首", .extendWrappedLineStart),
+            ("扩展到视觉行尾或逻辑行尾", .extendWrappedLineEnd),
+        ] {
+            add(visualNavigation, title, command.rawValue)
+        }
+        attach(visualNavigation, to: search)
         search.addItem(.separator())
         for (title, id, key) in [
             ("查找…", "find", "f"), ("替换…", "replace", "H"), ("文件中查找…", "findFiles", "F"),

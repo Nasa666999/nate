@@ -17,7 +17,26 @@ public enum EditorCommand: String, CaseIterable, Codable, Sendable {
     case pageUp, pageDown, extendPageUp, extendPageDown
     case pageEdgeUp, pageEdgeDown, extendPageEdgeUp, extendPageEdgeDown
     case rectangleLeft, rectangleRight, rectangleUp, rectangleDown, rectanglePageUp, rectanglePageDown
+    case visualLineStart, visualLineEnd, extendVisualLineStart, extendVisualLineEnd
+    case wrappedLineStart, wrappedLineEnd, extendWrappedLineStart, extendWrappedLineEnd
     case selectAll, collapseSelection
+
+    /// 业务作用：保留软换行边缘的录制语义，播放根据当前视图决定活动端。
+    /// 参数说明: 无。
+    /// 返回：视觉边缘的方向、扩选及继续到逻辑行的规则，其他动作为空。
+    public var wrappedLineEdge: (start: Bool, extend: Bool, continuesToLogicalEdge: Bool)? {
+        switch self {
+        case .visualLineStart: return (true, false, false)
+        case .visualLineEnd: return (false, false, false)
+        case .extendVisualLineStart: return (true, true, false)
+        case .extendVisualLineEnd: return (false, true, false)
+        case .wrappedLineStart: return (true, false, true)
+        case .wrappedLineEnd: return (false, false, true)
+        case .extendWrappedLineStart: return (true, true, true)
+        case .extendWrappedLineEnd: return (false, true, true)
+        default: return nil
+        }
+    }
 
     /// 业务作用：确定保留矩形轴和逐行几何的原生语义，播放后继续使用完整矩形状态。
     /// 参数说明: 无。

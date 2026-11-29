@@ -18,7 +18,9 @@ extension ApplicationController {
         else {
             return
         }
-        if let command = EditorCommand(rawValue: id), command.isRectangleExtension {
+        if let command = EditorCommand(rawValue: id),
+            command.isRectangleExtension || command.wrappedLineEdge != nil
+        {
             if let (_, _, editor) = quickFindContext() {
                 editor.performEditorCommand(command)
             }

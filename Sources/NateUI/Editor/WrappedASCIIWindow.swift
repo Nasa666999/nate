@@ -490,6 +490,22 @@ final class WrappedASCIIWindow: LongLineProjection {
         )
     }
 
+    /// 业务作用：为长行边缘导航重用当前字形窗口及其语境，保持完整正文坐标。
+    /// 参数说明:
+    /// - row: 完整逻辑行中的视觉行号。
+    /// - atStart: 为真取视觉行的原文起点，否则取原文终点。
+    /// 返回：核对过的完整逻辑行偏移；有界原生重排无法覆盖目标时为空。
+    func visualBoundary(in row: Int, atStart: Bool) -> Int? {
+        project(covering: row...row)
+        // 有界裁剪的行数和前后语境经过重排核对，失去资格时不能把裁剪边缘当作正文行边缘。
+        guard unavailableReason == nil,
+            let local = native.visualBoundary(in: row - rows.lowerBound, atStart: atStart)
+        else {
+            return nil
+        }
+        return native.originUTF16 - lineOriginUTF16 + local
+    }
+
     /// 业务作用：由当前真实字形投影正文选择，离开视口的文本恢复为核心原范围。
     /// 参数说明:
     /// - selection: 完整逻辑行使用的原字节选择范围。

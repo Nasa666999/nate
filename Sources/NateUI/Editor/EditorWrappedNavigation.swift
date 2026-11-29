@@ -27,7 +27,7 @@ extension EditorView {
     /// 业务作用：只在同一文档、选择和视觉规则中保留纵向按键的原横坐标。
     /// 参数说明: 无。
     /// 返回：当前真实视图可继续使用的纵向导航来源。
-    private var currentWrappedCaretRun: EditorWrappedCaretRun? {
+    var currentWrappedCaretRun: EditorWrappedCaretRun? {
         guard composition == nil, let wrappedCaretRun, wrappedCaretRun.documentID == document.id,
             wrappedCaretRun.revision == document.revision, wrappedCaretRun.selection == selectionGeneration,
             wrappedCaretRun.layout == wideTabLayout.geometryGeneration
