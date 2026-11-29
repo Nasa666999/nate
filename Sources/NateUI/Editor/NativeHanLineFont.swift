@@ -10,6 +10,7 @@ struct NativeHanLineFont {
         case halfwidthKana
         case fullwidthKana
         case hanAndKana
+        case hangulAndKana
     }
 
     private struct Proof: Hashable {
@@ -45,13 +46,17 @@ struct NativeHanLineFont {
         case .han:
             result = measureHan(from: base)
         case .hangul:
-            result = measureUniformScript(from: base, script: script, characters: Array(0xAC00...0xD7A3))
+            result = measureUniformScript(
+                from: base,
+                script: script,
+                characters: PlainHanLine.precomposedHangulScalars
+            )
         case .halfwidthKana:
             result = measureUniformScript(from: base, script: script, characters: Array(0xFF66...0xFF9D))
         case .fullwidthKana:
             let measured = fullwidthKana(from: base, first: 0x3041)
             result = measured?.kanaMetrics?.isUniform == true ? measured : nil
-        case .hanAndKana:
+        case .hanAndKana, .hangulAndKana:
             result = nil
         }
         guard let result else {
@@ -159,14 +164,24 @@ struct NativeHanLineFont {
     /// - first: 该物理行的首个完整原标量。
     /// 返回：两种文字都能以实际步距和稳定级联字形重排时提供字体证据，否则为空。
     static func hanAndKana(from base: NSFont, first: UInt16) -> Self? {
-        guard let proof = NativeHanKanaFont.resolve(from: base, first: first) else {
+        mixedKana(from: base, first: first, companion: .han)
+    }
+
+    /// 业务作用：复用已经按原物理段首确认的全角假名混排级联。
+    /// 参数说明:
+    /// - base: 当前编辑器实际基础字体。
+    /// - first: 该物理行的首个完整原标量。
+    /// - companion: 假名相邻的基本汉字或预组韩文。
+    /// 返回：保留全体实际字形、字距及段首字体的混排配置，未知级联时为空。
+    static func mixedKana(from base: NSFont, first: UInt16, companion: PlainHanLine.KanaCompanion) -> Self? {
+        guard let proof = NativeHanKanaFont.resolve(from: base, first: first, companion: companion) else {
             return nil
         }
         return Self(
             font: proof.firstFont,
             advance: proof.metrics.primaryAdvance,
             permitsExtensionA: false,
-            script: .hanAndKana,
+            script: companion == .han ? .hanAndKana : .hangulAndKana,
             hanKana: proof
         )
     }
@@ -232,6 +247,7 @@ struct NativeHanLineFont {
         case .halfwidthKana: "ｶ"
         case .fullwidthKana: "あ"
         case .hanAndKana: "中"
+        case .hangulAndKana: "가"
         }
     }
 

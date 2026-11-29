@@ -7,7 +7,12 @@ public struct PlainHanLine: Sendable {
     public let containsOnlyHangulSyllables: Bool
     public let containsOnlyHalfwidthKana: Bool
     public let containsOnlyFullwidthKana: Bool
-    public let containsHanAndKana: Bool
+    public enum KanaCompanion: Sendable, Equatable, Hashable {
+        case han
+        case hangul
+    }
+
+    public let kanaCompanion: KanaCompanion?
     public let containsHangulSyllables: Bool
     public let containsExtendedIdeographs: Bool
     let containsFullwidthPunctuation: Bool
@@ -27,7 +32,9 @@ public struct PlainHanLine: Sendable {
         Array($0)
     }
     public static let basicHanScalars = Array(UInt16(0x4E00)...UInt16(0x9FFF))
+    public static let precomposedHangulScalars = Array(UInt16(0xAC00)...UInt16(0xD7A3))
     static let hanAndKanaScalars = fullwidthKanaScalars + basicHanScalars
+    static let hangulAndKanaScalars = fullwidthKanaScalars + precomposedHangulScalars
 
     private enum UnsupportedText: Error {
         case scalar
@@ -41,6 +48,7 @@ public struct PlainHanLine: Sendable {
     /// - allowsHalfwidthKana: 当前视口可以为纯半角假名单独确认实际级联和独立字形。
     /// - allowsFullwidthKana: 当前视口可以为纯全角假名单独确认实际级联和独立字形。
     /// - allowsHanAndKana: 当前视口会确认基本汉字与全角假名共用的实际级联和步距。
+    /// - allowsHangulAndKana: 当前视口会确认预组韩文与全角假名共用的实际级联和步距。
     /// 返回：独立标量与有界最远查找证据；方向控制、组合字符、其它字符或超限不能取得此布局资格。
     public init?(
         text source: PieceTree,
@@ -48,7 +56,8 @@ public struct PlainHanLine: Sendable {
         deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(5)),
         allowsHalfwidthKana: Bool = false,
         allowsFullwidthKana: Bool = false,
-        allowsHanAndKana: Bool = false
+        allowsHanAndKana: Bool = false,
+        allowsHangulAndKana: Bool = false
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             source.isBoundary(range.lower), source.isBoundary(range.upper),
@@ -64,8 +73,17 @@ public struct PlainHanLine: Sendable {
         let onlyHangul = slice.root.hangulSyllables
         let onlyHalfwidthKana = allowsHalfwidthKana && slice.root.independentHalfwidthKana
         let onlyFullwidthKana = allowsFullwidthKana && slice.root.independentFullwidthKana
-        let hanAndKana = allowsHanAndKana && slice.root.hanKanaContent == [.han, .kana]
-        if onlyIdeographs || onlyHangul || onlyHalfwidthKana || onlyFullwidthKana || hanAndKana {
+        let companion: KanaCompanion?
+        if allowsHanAndKana && slice.root.eastAsianLineContent == [.han, .kana] {
+            companion = .han
+        }
+        else if allowsHangulAndKana && slice.root.eastAsianLineContent == [.hangul, .kana] {
+            companion = .hangul
+        }
+        else {
+            companion = nil
+        }
+        if onlyIdeographs || onlyHangul || onlyHalfwidthKana || onlyFullwidthKana || companion != nil {
             // 固定三字节宽度已由不可变节点确认，可跳过逐块构建检查点，仍保留同一正文和时限门禁。
             try Self.requireTime(until: deadline)
             self.range = range
@@ -76,8 +94,8 @@ public struct PlainHanLine: Sendable {
             containsOnlyHangulSyllables = onlyHangul
             containsOnlyHalfwidthKana = onlyHalfwidthKana
             containsOnlyFullwidthKana = onlyFullwidthKana
-            containsHanAndKana = hanAndKana
-            containsHangulSyllables = onlyHangul
+            kanaCompanion = companion
+            containsHangulSyllables = onlyHangul || companion == .hangul
             containsExtendedIdeographs = slice.root.extendedIdeographs
             containsFullwidthPunctuation = false
             checkpoints = []
@@ -170,7 +188,7 @@ public struct PlainHanLine: Sendable {
         containsOnlyHangulSyllables = false
         containsOnlyHalfwidthKana = false
         containsOnlyFullwidthKana = false
-        containsHanAndKana = false
+        kanaCompanion = nil
         containsHangulSyllables = needsHangulFont
         self.containsExtendedIdeographs = containsExtendedIdeographs
         self.containsFullwidthPunctuation = containsFullwidthPunctuation
@@ -179,10 +197,17 @@ public struct PlainHanLine: Sendable {
 
     /// 业务作用：为已确认同一字形类别的纯正文复用原字节比例与固定断点。
     /// 参数说明: 无。
-    /// 返回：纯统一汉字、预组韩文、独立假名或已确认的汉字假名混排行可以按固定三字节位置定位。
+    /// 返回：纯统一汉字、预组韩文、独立假名或已确认的全角假名混排行可以按固定三字节位置定位。
     public var hasFixedByteStride: Bool {
         containsOnlyUnifiedIdeographs || containsOnlyHangulSyllables
-            || containsOnlyHalfwidthKana || containsOnlyFullwidthKana || containsHanAndKana
+            || containsOnlyHalfwidthKana || containsOnlyFullwidthKana || kanaCompanion != nil
+    }
+
+    /// 业务作用：保留已有汉字和假名断行入口的专用资格。
+    /// 参数说明: 无。
+    /// 返回：完全由基本汉字及独立全角假名组成且两类均出现时为真。
+    public var containsHanAndKana: Bool {
+        kanaCompanion == .han
     }
 
     /// 业务作用：让共享正文的标量判定与原生字体证明使用同一完整字形集合。
@@ -240,13 +265,32 @@ public struct PlainHanLine: Sendable {
         guard containsHanAndKana else {
             return nil
         }
+        return try measuringMixedKana(with: metrics, deadline: deadline)
+    }
+
+    /// 业务作用：为全角假名及其相邻文字建立同一原文的实际前缀字宽。
+    /// 参数说明:
+    /// - metrics: 与该行文字组合相同的原生字距证据。
+    /// - deadline: 正文准备与字距索引共同遵守的截止。
+    /// 返回：真实多步距或固定坐标的完整正文索引，文字或度量不吻合时为空。
+    public func measuringMixedKana(
+        with metrics: EastAsianGlyphMetrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard let kanaCompanion, kanaCompanion == metrics.kanaCompanion else {
+            return nil
+        }
         try Self.requireTime(until: deadline)
         var measured = self
         if metrics.isUniform && !metrics.hasKanaContext {
             measured.glyphDistances = nil
         }
         else {
-            measured.glyphDistances = try EastAsianGlyphDistances(text: text, metrics: metrics, deadline: deadline)
+            measured.glyphDistances = try EastAsianGlyphDistances(
+                text: text,
+                metrics: metrics,
+                deadline: deadline
+            )
         }
         return measured
     }
@@ -255,7 +299,14 @@ public struct PlainHanLine: Sendable {
     /// 参数说明: 无。
     /// 返回：混排行采用的多步距表，同宽行及其它正文为空。
     public var hanKanaMetrics: EastAsianGlyphMetrics? {
-        containsHanAndKana ? glyphDistances?.metrics : nil
+        containsHanAndKana ? mixedKanaMetrics : nil
+    }
+
+    /// 业务作用：让原生视口复验当前字体的全部混排步距。
+    /// 参数说明: 无。
+    /// 返回：已保存的混排字距表，同宽行及其它正文为空。
+    public var mixedKanaMetrics: EastAsianGlyphMetrics? {
+        kanaCompanion == nil ? nil : glyphDistances?.metrics
     }
 
     /// 业务作用：让有界原生窗口继承原文中从汉字到连续假名的真实字体状态。
@@ -284,7 +335,14 @@ public struct PlainHanLine: Sendable {
     /// 参数说明: 无。
     /// 返回：源于该混排行的首个原 UTF-16 单元，其它行为空。
     public var firstHanKanaScalar: UInt16? {
-        guard containsHanAndKana else {
+        containsHanAndKana ? firstMixedKanaScalar : nil
+    }
+
+    /// 业务作用：以全角假名混排行的原物理首字选取整段级联。
+    /// 参数说明: 无。
+    /// 返回：该行的真实首标量，其它行为空。
+    public var firstMixedKanaScalar: UInt16? {
+        guard kanaCompanion != nil else {
             return nil
         }
         return String(decoding: text.bytes(in: ByteRange(0, 3)), as: UTF8.self).utf16.first

@@ -85,7 +85,7 @@ extension PieceTree {
         else {
             return false
         }
-        return slice.root.hanKanaContent == [.han, .kana]
+        return slice.root.eastAsianLineContent == [.han, .kana]
     }
 
     /// 业务作用：验证查询只访问真实标量之间的原字节范围。

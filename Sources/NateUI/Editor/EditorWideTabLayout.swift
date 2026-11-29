@@ -586,7 +586,8 @@ extension EditorView {
                     deadline: deadline,
                     allowsHalfwidthKana: true,
                     allowsFullwidthKana: true,
-                    allowsHanAndKana: true
+                    allowsHanAndKana: true,
+                    allowsHangulAndKana: true
                 )
                 let combining =
                     han == nil
@@ -684,7 +685,8 @@ extension EditorView {
                     }
                 }
                 if !rightToLeft, wrappingColumns == nil,
-                    let plain = measured.han, let first = plain.firstFullwidthKanaScalar ?? plain.firstHanKanaScalar,
+                    let plain = measured.han,
+                    let first = plain.firstFullwidthKanaScalar ?? plain.firstMixedKanaScalar,
                     let self, self.wideTabKey(key.range) == key
                 {
                     let actual = EditorThemePresentation.baseFont(
@@ -695,11 +697,15 @@ extension EditorView {
                     )
                     // 只有当前物理行的真实级联有多种宽度时才扫描全文，沿用本次布局的取消和截止。
                     let measurement: (@Sendable () throws -> PlainHanLine?)?
-                    if plain.containsHanAndKana {
-                        if let metrics = NativeHanLineFont.hanAndKana(from: actual, first: first)?.hanKanaMetrics,
+                    if let companion = plain.kanaCompanion {
+                        if let metrics = NativeHanLineFont.mixedKana(
+                            from: actual,
+                            first: first,
+                            companion: companion
+                        )?.hanKanaMetrics,
                             !metrics.isUniform || metrics.hasKanaContext
                         {
-                            measurement = { try plain.measuringHanAndKana(with: metrics, deadline: deadline) }
+                            measurement = { try plain.measuringMixedKana(with: metrics, deadline: deadline) }
                         }
                         else {
                             measurement = nil
@@ -848,7 +854,7 @@ extension EditorView {
                         metrics: grid.metrics,
                         deadline: deadline
                     )
-                case .halfwidthKana, .fullwidthKana, .hanAndKana:
+                case .halfwidthKana, .fullwidthKana, .hanAndKana, .hangulAndKana:
                     // 独立假名的固定距只适用于原文的完整字形。制表停靠需要单独的原生证据。
                     return nil
                 }

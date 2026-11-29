@@ -22,6 +22,7 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
     }
 
     public let primaryAdvance: Double
+    let kanaCompanion: PlainHanLine.KanaCompanion?
     private let secondaryAdvance: Double
     private let tertiaryAdvance: Double
     private let firstScalar: UInt16
@@ -45,8 +46,22 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
             advances: advances,
             scalars: PlainHanLine.hanAndKanaScalars,
             maximumGroups: 3,
+            kanaCompanion: .han,
             alternateKanaAdvances: alternateKanaAdvances,
             alternateStarters: alternateStarters
+        )
+    }
+
+    /// 业务作用：按物理段首的级联建立预组韩文与全角假名的完整步距表。
+    /// 参数说明:
+    /// - advances: 原字号下逐个确认的所有预组音节及全角假名字距。
+    /// 返回：文字集完整且只需一至三种原生步距时交付度量。
+    public static func hangulAndKana(advances: [UInt16: Double]) -> Self? {
+        Self(
+            advances: advances,
+            scalars: PlainHanLine.hangulAndKanaScalars,
+            maximumGroups: 3,
+            kanaCompanion: .hangul
         )
     }
 
@@ -55,6 +70,7 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
     /// - advances: 同一原生配置下每个合法标量的步距。
     /// - scalars: 所有合法标量，按编码顺序排列。
     /// - maximumGroups: 当前脚本最多允许的不同原生步距。
+    /// - kanaCompanion: 混排行与全角假名相邻的文字类别，供索引复验。
     /// - alternateKanaAdvances: 已在真实原文上下文中确认的另一套完整假名字宽。
     /// - alternateStarters: 在汉字之后选择另一套假名字宽的假名段首。
     /// 返回：全量通过后交回紧凑映射，其余标量保留无资格标记。
@@ -62,6 +78,7 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
         advances: [UInt16: Double],
         scalars: [UInt16],
         maximumGroups: Int,
+        kanaCompanion: PlainHanLine.KanaCompanion? = nil,
         alternateKanaAdvances: [UInt16: Double] = [:],
         alternateStarters: Set<UInt16> = []
     ) {
@@ -106,6 +123,7 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
             }
         }
         primaryAdvance = widths[0]
+        self.kanaCompanion = kanaCompanion
         secondaryAdvance = widths.count > 1 ? widths[1] : widths[0]
         tertiaryAdvance = widths.count > 2 ? widths[2] : widths[0]
         firstScalar = first

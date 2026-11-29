@@ -136,11 +136,11 @@ struct NativeHanProjection {
             }
             source = .tabbed(tabbed)
         }
-        else if let plain, let first = plain.firstHanKanaScalar {
+        else if let plain, let first = plain.firstMixedKanaScalar, let companion = plain.kanaCompanion {
             // 背景步距及其所有字形分组必须对应当前段首和实际字体，旧配置不能换算远端位置。
-            guard let measured = NativeHanLineFont.hanAndKana(from: base, first: first),
+            guard let measured = NativeHanLineFont.mixedKana(from: base, first: first, companion: companion),
                 let metrics = measured.hanKanaMetrics,
-                plain.hanKanaMetrics == (metrics.isUniform && !metrics.hasKanaContext ? nil : metrics)
+                plain.mixedKanaMetrics == (metrics.isUniform && !metrics.hasKanaContext ? nil : metrics)
             else {
                 return nil
             }
@@ -213,10 +213,10 @@ struct NativeHanProjection {
 
     /// 业务作用：纯假名及其与汉字的实际级联允许多个字体，裁剪后仍需复验实际窗口几何。
     /// 参数说明: 无。
-    /// 返回：投影由纯全角假名或基本汉字与全角假名混排组成时为真。
+    /// 返回：投影由纯全角假名或其与基本汉字、预组韩文的混排组成时为真。
     var includesKana: Bool {
         if case .plain(let line, _) = source {
-            return line.containsOnlyFullwidthKana || line.containsHanAndKana
+            return line.containsOnlyFullwidthKana || line.kanaCompanion != nil
         }
         return false
     }
