@@ -60,6 +60,14 @@ extension ApplicationController {
         return runtime.settings
     }
 
+    /// 业务作用：统一 ANSI 菜单显示与执行时采用的实际代码页。
+    /// 参数说明: 无。
+    /// 返回：当前文件偏好绑定的具体编码，损坏归档沿用默认 Windows-1252。
+    func currentANSIEncoding() -> TextEncoding {
+        let codePage = currentFileOpeningSettings().ansiCodePage
+        return TextEncoding.ansiChoices.first(where: { $0.codePage == codePage }) ?? .windows1252
+    }
+
     /// 业务作用：明确应用完整偏好后发布新来源，已有正文、选区和文档格式保持原状态。
     /// 参数说明:
     /// - settings: 已完整验证的文件偏好。

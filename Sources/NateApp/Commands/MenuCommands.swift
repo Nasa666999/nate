@@ -331,6 +331,11 @@ extension ApplicationController: NSMenuItemValidation {
         let encoding = NSMenu(title: "编码")
         let convert = NSMenu(title: "转换为编码")
         let reinterpret = NSMenu(title: "以编码重新解释")
+        let ansi = currentANSIEncoding()
+        let ansiTitle = "ANSI · " + ansi.name
+        // ANSI 绑定可变，固定代码页继续保有独立菜单和既有快捷键身份。
+        add(convert, ansiTitle, ANSIEncodingMenuCommand.convert.routeID(for: ansi))
+        add(reinterpret, ansiTitle, ANSIEncodingMenuCommand.reinterpret.routeID(for: ansi))
         for (index, item) in TextEncoding.available.enumerated() {
             add(convert, item.name, "encoding:\(index)")
             add(reinterpret, item.name, "reinterpret:\(index)")

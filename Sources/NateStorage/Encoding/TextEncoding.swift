@@ -7,6 +7,10 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
     public var bom: Bool
     public var name: String
     public static let utf8 = TextEncoding(codePage: 65001, bom: false, name: "UTF-8")
+    public static let windows1252 = TextEncoding(
+        codePage: FileOpeningSettings.defaultANSICodePage,
+        name: "Windows-1252"
+    )
     static let ascii = TextEncoding(codePage: 20127, name: "US-ASCII")
     static let utf16LittleEndian = TextEncoding(codePage: 1200, name: "UTF-16 LE")
     static let utf16BigEndian = TextEncoding(codePage: 1201, name: "UTF-16 BE")
@@ -50,7 +54,7 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
             .utf8, .init(codePage: 65001, bom: true, name: "UTF-8 BOM"),
             .init(codePage: 1200, bom: true, name: "UTF-16 LE BOM"),
             .init(codePage: 1201, bom: true, name: "UTF-16 BE BOM"),
-            .init(codePage: 1252, name: "ANSI · Windows-1252"),
+            .windows1252,
             .init(codePage: 936, name: "GB2312 · CP936 / GBK"),
             .init(codePage: 950, name: "Big5 · CP950"),
             .init(codePage: 932, name: "Shift-JIS · CP932"),
@@ -78,6 +82,10 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
 
     public static let legacyFileFallbacks = available.filter {
         ![1200, 1201, 20127, 65001].contains($0.codePage)
+    }
+
+    public static let ansiChoices = available.filter {
+        !$0.bom && FileOpeningSettings.ansiCodePages.contains($0.codePage)
     }
 
     var cfEncoding: CFStringEncoding {

@@ -125,9 +125,26 @@ extension ApplicationController {
             showProjectPanel(index)
             return
         }
-        if id.hasPrefix("encoding:"), let index = Int(id.dropFirst(9)) {
+        if let (action, encoding) = ANSIEncodingMenuCommand.resolve(id) {
+            guard let active else {
+                return
+            }
             Task {
-                await convertEncoding(index)
+                switch action {
+                case .convert:
+                    await convertEncoding(encoding, in: active)
+                case .reinterpret:
+                    await reload(active, encoding: encoding)
+                }
+            }
+            return
+        }
+        if id.hasPrefix("encoding:"), let index = Int(id.dropFirst(9)),
+            TextEncoding.available.indices.contains(index), let active
+        {
+            let encoding = TextEncoding.available[index]
+            Task {
+                await convertEncoding(encoding, in: active)
             }
             return
         }
@@ -594,7 +611,9 @@ extension ApplicationController {
             {
                 cancelQuickFind()
                 let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
-                if editor.navigateEditLocation(direction), let recording, recording == macroRecordingGeneration {
+                if editor.navigateEditLocation(direction), let recording,
+                    recording == macroRecordingGeneration
+                {
                     appendRecordedMacroAction(.command(direction.rawValue))
                 }
             }

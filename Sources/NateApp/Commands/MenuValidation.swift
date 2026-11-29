@@ -31,6 +31,15 @@ extension ApplicationController {
         if let command = LanguageXMLOverrideCommand.named(id) {
             return canManageLanguageXML(command)
         }
+        if let (action, encoding) = ANSIEncodingMenuCommand.resolve(id) {
+            guard !closing, let active, !active.closing, !active.bindingChange,
+                !active.buffer.isEditingSuspended, mainWindow?.hasMarkedEditorInput != true
+            else {
+                return false
+            }
+            menuItem.state = active.encoding == encoding ? .on : .off
+            return action == .convert ? !active.buffer.isReadOnly : active.url != nil
+        }
         if id.hasPrefix("activate:") {
             let fields =
                 menuItem.identifier?.rawValue.split(separator: ".", omittingEmptySubsequences: false) ?? []

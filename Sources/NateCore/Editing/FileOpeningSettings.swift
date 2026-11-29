@@ -12,6 +12,9 @@ public enum FileOpenWindowMode: String, Sendable, Codable, CaseIterable {
 }
 
 public struct FileOpeningSettings: Sendable, Codable, Equatable {
+    public static let defaultANSICodePage: UInt32 = 1252
+    public static let ansiCodePages: [UInt32] = [874, 932, 936, 949, 950] + Array(1250...1258)
+
     public let defaultLanguage: String
     public let lineEnding: LineEnding
     public let recentFileLimit: Int
@@ -21,6 +24,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
     public let readsEncodingDeclarations: Bool
     public let suggestsLegacyEncoding: Bool
     public let fallbackCodePage: UInt32?
+    public let ansiCodePage: UInt32
 
     private enum CodingKeys: String, CodingKey {
         case defaultLanguage
@@ -32,6 +36,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         case readsEncodingDeclarations
         case suggestsLegacyEncoding
         case fallbackCodePage
+        case ansiCodePage
     }
 
     /// 业务作用：初始化新建与打开偏好，普通打开允许文件声明，未知编码可查看统计候选。
@@ -47,6 +52,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         readsEncodingDeclarations = true
         suggestsLegacyEncoding = true
         fallbackCodePage = nil
+        ansiCodePage = Self.defaultANSICodePage
     }
 
     /// 业务作用：完整验证文件入口与新建文档偏好，目录只是用户草稿，不在读取配置时访问磁盘。
@@ -60,6 +66,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
     /// - readsEncodingDeclarations: 普通打开文件是否检查原 XML 或 HTML 编码声明。
     /// - suggestsLegacyEncoding: 无法识别编码时是否向手动打开窗口提供统计候选。
     /// - fallbackCodePage: 缺少前置证据且严格 UTF-8 失败时使用的明确传统代码页。
+    /// - ansiCodePage: 编码菜单中 ANSI 命令的实际 Windows 代码页。
     /// 返回：所有字段完整合法时建立偏好；无效身份、容量或目录格式整体拒绝。
     public init(
         defaultLanguage: String,
@@ -70,7 +77,8 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         finderWindowMode: FileOpenWindowMode = .reuseWindow,
         readsEncodingDeclarations: Bool = true,
         suggestsLegacyEncoding: Bool = true,
-        fallbackCodePage: UInt32? = nil
+        fallbackCodePage: UInt32? = nil,
+        ansiCodePage: UInt32 = Self.defaultANSICodePage
     ) throws {
         guard !defaultLanguage.isEmpty, defaultLanguage.utf8.count <= 8192,
             !defaultLanguage.unicodeScalars.contains(where: {
@@ -92,6 +100,9 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         else {
             throw NateError.message("回退编码须为有效的传统代码页。")
         }
+        guard Self.ansiCodePages.contains(ansiCodePage) else {
+            throw NateError.message("不支持将 ANSI 绑定到 CP\(ansiCodePage)。")
+        }
         self.defaultLanguage = defaultLanguage
         self.lineEnding = lineEnding
         self.recentFileLimit = recentFileLimit
@@ -101,6 +112,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         self.readsEncodingDeclarations = readsEncodingDeclarations
         self.suggestsLegacyEncoding = suggestsLegacyEncoding
         self.fallbackCodePage = fallbackCodePage
+        self.ansiCodePage = ansiCodePage
     }
 
     /// 业务作用：归档恢复执行与原生表单相同的完整约束，损坏内容不能授予文件入口偏好。
@@ -122,7 +134,9 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
             suggestsLegacyEncoding: values.contains(.suggestsLegacyEncoding)
                 ? values.decode(Bool.self, forKey: .suggestsLegacyEncoding) : true,
             fallbackCodePage: values.contains(.fallbackCodePage)
-                ? values.decode(UInt32.self, forKey: .fallbackCodePage) : nil
+                ? values.decode(UInt32.self, forKey: .fallbackCodePage) : nil,
+            ansiCodePage: values.contains(.ansiCodePage)
+                ? values.decode(UInt32.self, forKey: .ansiCodePage) : Self.defaultANSICodePage
         )
     }
 
@@ -138,6 +152,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
             && lhs.readsEncodingDeclarations == rhs.readsEncodingDeclarations
             && lhs.suggestsLegacyEncoding == rhs.suggestsLegacyEncoding
             && lhs.fallbackCodePage == rhs.fallbackCodePage
+            && lhs.ansiCodePage == rhs.ansiCodePage
             && lhs.defaultLanguage.utf8.elementsEqual(rhs.defaultLanguage.utf8)
             && lhs.customDirectory.utf8.elementsEqual(rhs.customDirectory.utf8)
     }

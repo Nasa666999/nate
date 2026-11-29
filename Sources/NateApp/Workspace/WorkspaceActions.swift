@@ -127,7 +127,9 @@ extension ApplicationController {
             existing.close()
         }
         let controller = DocumentStatisticsWindow(
-            title: document.name, text: source, ranges: ranges
+            title: document.name,
+            text: source,
+            ranges: ranges
         )
         controller.window?.appearance = owner.window?.effectiveAppearance
         controller.onClose = { [weak self, weak controller] in
@@ -139,24 +141,35 @@ extension ApplicationController {
 
     /// 业务作用：转换编码先完整验证可表示性，再一次发布保存参数。
     /// 参数说明:
-    /// - index: 编码菜单中的明确代码页。
-    /// 返回：验证失败时不改变当前编码和正文。
-    func convertEncoding(_ index: Int) async {
+    /// - encoding: 发出命令时固定的具体编码。
+    /// - document: 发出命令时固定的文档。
+    /// 返回：验证失败时保留该文档的正文和编码。
+    func convertEncoding(_ encoding: TextEncoding, in document: WorkspaceDocument) async {
         let catalog = codecs
-        guard TextEncoding.available.indices.contains(index), let active else {
+        // 已关闭或处于格式保护的文档不能继续编码，也不能让旧结果取得格式发布权。
+        guard !closing, !document.closing, !document.bindingChange, !document.buffer.isReadOnly,
+            !document.buffer.isEditingSuspended, documents.contains(where: { $0 === document }),
+            finishWorkspaceCompositions(documentID: document.buffer.id)
+        else {
             return
         }
-        let snapshot = active.buffer.snapshot
-        let encoding = TextEncoding.available[index]
+        let snapshot = document.buffer.snapshot
         do {
             _ = try await fileIO.run {
                 try encoding.encode(snapshot.text.text(), catalog: catalog)
             }
-            guard active.buffer.revision == snapshot.revision else {
+            // 编码验证可能晚于保护状态或修订变化，只有原文档当前修订可收到保存参数。
+            guard !closing, !document.closing, !document.bindingChange, !document.buffer.isReadOnly,
+                !document.buffer.isEditingSuspended,
+                documents.contains(where: { $0 === document })
+            else {
+                return
+            }
+            guard document.buffer.revision == snapshot.revision else {
                 throw NateError.staleRevision
             }
-            try active.setEncoding(encoding)
-            active.dirtyHint = true
+            try document.setEncoding(encoding)
+            document.dirtyHint = true
             refreshUI()
         }
         catch {

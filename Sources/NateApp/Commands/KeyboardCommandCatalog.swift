@@ -46,6 +46,10 @@ extension ApplicationController {
                 continue
             }
             var id = routed ?? "native:" + NSStringFromSelector(action)
+            if let command = ANSIEncodingMenuCommand.resolve(id) {
+                // 快捷键绑定 ANSI 动作本身，菜单每次重建固定该动作当前显示的实际编码。
+                id = command.action.rawValue
+            }
             for prefix in ["encoding:", "reinterpret:"] where id.hasPrefix(prefix) {
                 guard let index = Int(id.dropFirst(prefix.count)),
                     TextEncoding.available.indices.contains(index)

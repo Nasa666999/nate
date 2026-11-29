@@ -56,6 +56,7 @@ private final class FileOpeningForm: NSObject {
     let encodingDeclarations = NSButton(checkboxWithTitle: "读取 XML 和 HTML 编码声明", target: nil, action: nil)
     let encodingSuggestions = NSButton(checkboxWithTitle: "未知编码时显示统计候选", target: nil, action: nil)
     let fallback = NSPopUpButton()
+    let ansiCodePage = NSPopUpButton()
     let custom: NSTextField
     let recent: NSTextField
     let folder = NSButton(title: "选择目录…", target: nil, action: nil)
@@ -106,6 +107,13 @@ private final class FileOpeningForm: NSObject {
         )
         fallback.setAccessibilityLabel("文件回退编码")
         fallback.toolTip = "缺少其它编码证据且严格 UTF-8 失败时使用。"
+        let ansiChoices = TextEncoding.ansiChoices
+        ansiCodePage.addItems(withTitles: ansiChoices.map(\.name))
+        if let index = ansiChoices.firstIndex(where: { $0.codePage == initial.ansiCodePage }) {
+            ansiCodePage.selectItem(at: index)
+        }
+        ansiCodePage.setAccessibilityLabel("ANSI 代码页")
+        ansiCodePage.toolTip = "用于编码菜单中转换和重新解释的 ANSI 命令。"
         folder.target = self
         folder.action = #selector(chooseDirectory)
         language.setAccessibilityLabel("新建默认语言")
@@ -134,6 +142,7 @@ private final class FileOpeningForm: NSObject {
             NSTextField(labelWithString: "打开与另存为的起始目录"), directory,
             pathRow, NSTextField(labelWithString: "Finder 打开文件"), finderWindow, encodingDeclarations,
             NSTextField(labelWithString: "缺少编码证据且 UTF-8 失败时"), fallback, encodingSuggestions,
+            NSTextField(labelWithString: "ANSI 代码页"), ansiCodePage,
             NSTextField(labelWithString: "最近文件数量"), recent, note, status,
         ] {
             stack.addArrangedSubview(view)
@@ -174,6 +183,8 @@ private final class FileOpeningForm: NSObject {
         let count = recent.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallbacks = TextEncoding.legacyFileFallbacks
         let fallbackIndex = fallback.indexOfSelectedItem
+        let ansiChoices = TextEncoding.ansiChoices
+        let ansiIndex = ansiCodePage.indexOfSelectedItem
         guard !count.isEmpty, count.utf8.count <= 3,
             count.utf8.allSatisfy({
                 $0 >= 48 && $0 <= 57
@@ -181,6 +192,7 @@ private final class FileOpeningForm: NSObject {
             directoryModes.indices.contains(directory.indexOfSelectedItem),
             windowModes.indices.contains(finderWindow.indexOfSelectedItem),
             (0...fallbacks.count).contains(fallbackIndex),
+            ansiChoices.indices.contains(ansiIndex),
             LineEnding.allCases.indices.contains(ending.indexOfSelectedItem)
         else {
             throw NateError.message("请选择语言、换行、目录来源与 Finder 窗口，并输入 0–200 的整数。")
@@ -194,7 +206,8 @@ private final class FileOpeningForm: NSObject {
             finderWindowMode: windowModes[finderWindow.indexOfSelectedItem],
             readsEncodingDeclarations: encodingDeclarations.state == .on,
             suggestsLegacyEncoding: encodingSuggestions.state == .on,
-            fallbackCodePage: fallbackIndex == 0 ? nil : fallbacks[fallbackIndex - 1].codePage
+            fallbackCodePage: fallbackIndex == 0 ? nil : fallbacks[fallbackIndex - 1].codePage,
+            ansiCodePage: ansiChoices[ansiIndex].codePage
         )
     }
 }
