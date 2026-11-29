@@ -5,7 +5,18 @@ struct VHDLIndentationPlan {
         "entity", "architecture", "package", "component", "configuration", "function", "procedure",
         "process", "block", "case", "type", "subtype",
     ]
-    private static let continuingHeaders: Set<String> = ["if", "elsif", "for", "while", "when", "protected"]
+    private static let continuingHeaders: Set<String> = [
+        "if", "elsif", "for", "while", "when", "protected", "end",
+    ]
+
+    private enum ControlKind: String {
+        case `if`, loop, `case`, generate
+    }
+
+    private struct ControlOpening {
+        let kind: ControlKind
+        let prefix: ByteRange
+    }
 
     private enum Terminal {
         case other
@@ -17,6 +28,9 @@ struct VHDLIndentationPlan {
 
     private var origin: ByteRange?
     private var head = ""
+    private var headPosition: Int?
+    private var closingControl: ControlKind?
+    private var controls: [ControlOpening] = []
     private var tokens = 0
     private var hasLabelName = false
     private var followsLabel = false
@@ -53,7 +67,7 @@ struct VHDLIndentationPlan {
         return output
     }
 
-    /// 业务作用：仅在实际物理行的结构头部完成时发布缩进，文档注释、长注释及字面不能开启代码块。
+    /// 业务作用：按完整结构头部或闭合语句发布缩进，注释及字面不能取得代码块的结构身份。
     /// 参数说明:
     /// - row: 已经分类的真实 VHDL 物理行及其换行目标。
     /// - tree: 当前行及更早开端共用的固定正文。
@@ -72,6 +86,7 @@ struct VHDLIndentationPlan {
         let rowPrefix = ByteRange(row.start, row.start + indent)
         let closingTargets = Set(row.targets.lazy.filter(\.isEmpty).map(\.upper))
         var closingOrigins: [Int: ByteRange] = [:]
+        var finalControlOrigin: ByteRange?
         var index = start + indent
         var lastCode = index
         var terminal = Terminal.other
@@ -85,11 +100,18 @@ struct VHDLIndentationPlan {
                 continue
             }
             hasCode = true
+            finalControlOrigin = nil
             terminal = .other
             if origin == nil {
                 origin = rowPrefix
             }
             if style == .operation && byte == 59 && expectedClosers.isEmpty {
+                if let opening = finishControl() {
+                    finalControlOrigin = opening
+                    if headPosition == rowPrefix.upper, closingTargets.contains(rowPrefix.upper) {
+                        closingOrigins[rowPrefix.upper] = opening
+                    }
+                }
                 // 签名和语句已经结束，后续首词不能继承刚才的声明资格。
                 resetStatement()
                 index += 1
@@ -107,7 +129,12 @@ struct VHDLIndentationPlan {
                     let word = String(decoding: row.bytes[wordStart..<index], as: UTF8.self).lowercased()
                     if tokens == 0 || followsLabel {
                         head = word
+                        headPosition = row.sourceOffset(wordStart)
                     }
+                    else if head == "end" && tokens == 1 {
+                        closingControl = ControlKind(rawValue: word)
+                    }
+                    try rememberControl(openedBy: word)
                     terminal = .word(word)
                 }
                 else if style == .identifier && tokens == 0 {
@@ -143,8 +170,24 @@ struct VHDLIndentationPlan {
         if case .open = terminal {
             change = .increase
         }
+        else if let finalControlOrigin, !row.targets.isEmpty {
+            change = try alignment.action(
+                from: rowPrefix,
+                anchoredAt: finalControlOrigin,
+                extraLevel: false,
+                in: tree
+            )
+        }
         else if beginsBody && !row.targets.isEmpty {
-            change = try alignment.action(from: rowPrefix, anchoredAt: origin, extraLevel: true, in: tree)
+            let anchor: ByteRange?
+            if head == "elsif", case .word("then") = terminal, let block = controls.last, block.kind == .if {
+                // ELSIF 与对应 IF 共用一级正文缩进，折行条件的临时空白不能改变分支层级。
+                anchor = block.prefix
+            }
+            else {
+                anchor = origin
+            }
+            change = try alignment.action(from: rowPrefix, anchoredAt: anchor, extraLevel: true, in: tree)
         }
         else {
             change = .inherit
@@ -182,6 +225,46 @@ struct VHDLIndentationPlan {
         {
             resetStatement()
         }
+    }
+
+    /// 业务作用：记录完成的控制语句开端，实际原始行前缀供以后闭合对齐。
+    /// 参数说明:
+    /// - terminal: 词法确认且位于表达式括号之外的结构词。
+    /// 返回：真正完成的条件、循环、选择和生成块进入有限深度栈；超限时拒绝当前计划。
+    private mutating func rememberControl(openedBy terminal: String) throws {
+        let kind: ControlKind
+        switch (head, terminal) {
+        case ("if", "then"):
+            kind = .if
+        case ("loop", "loop"), ("for", "loop"), ("while", "loop"):
+            kind = .loop
+        case ("case", "is"):
+            kind = .case
+        case ("if", "generate"), ("for", "generate"), ("case", "generate"):
+            kind = .generate
+        default:
+            return
+        }
+        guard let origin, controls.count < 4096 else {
+            throw NateError.message("VHDL 语言缩进超过 4096 层控制语句。")
+        }
+        controls.append(
+            ControlOpening(
+                kind: kind,
+                prefix: origin
+            )
+        )
+    }
+
+    /// 业务作用：完整的显式 END 语句只能关闭同类型的最内层块，不能跨越未闭合的其它结构。
+    /// 参数说明: 无。
+    /// 返回：匹配开端的原始空白，闭合类型未知或不匹配时为空且保留块关系。
+    private mutating func finishControl() -> ByteRange? {
+        // 闭合失败时不追溯更早的同名块，避免使用错误开端的空白移动下一行。
+        guard let closingControl, controls.last?.kind == closingControl else {
+            return nil
+        }
+        return controls.removeLast().prefix
     }
 
     /// 业务作用：跟踪真正的参数边界、可选标签、分号和分支箭头。
@@ -257,6 +340,8 @@ struct VHDLIndentationPlan {
     private mutating func resetStatement() {
         origin = nil
         head = ""
+        headPosition = nil
+        closingControl = nil
         tokens = 0
         hasLabelName = false
         followsLabel = false
