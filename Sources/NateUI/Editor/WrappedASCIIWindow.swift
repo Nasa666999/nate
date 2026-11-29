@@ -128,21 +128,32 @@ final class WrappedASCIIWindow: LongLineProjection {
             han = resolved
         }
         else if let ideographs {
+            let script: NativeHanLineFont.Script
+            if ideographs.containsOnlyHalfwidthKana {
+                guard wordIndex?.usesHalfwidthKanaFont == true else {
+                    return nil
+                }
+                script = .halfwidthKana
+            }
+            else {
+                guard (wordIndex == nil && ideographs.hasFixedByteStride)
+                    || (wordIndex?.usesFullWidthFont == true && !ideographs.containsHangulSyllables)
+                else {
+                    return nil
+                }
+                script = ideographs.containsOnlyHangulSyllables ? .hangul : .han
+            }
+            // 原断点和当前容器的字体必须属于同一字形类别，不能把半角的容量用于其它原文。
             guard ideographs.range == range, ideographs.matches(snapshot.text),
                 ideographs.characterCount * 3 == range.count,
-                (wordIndex == nil && ideographs.hasFixedByteStride)
-                    || (wordIndex?.usesFullWidthFont == true && !ideographs.containsHangulSyllables),
-                let resolved = NativeHanLineFont.resolve(
-                    from: actual,
-                    script: ideographs.containsOnlyHangulSyllables ? .hangul : .han
-                )
+                let resolved = NativeHanLineFont.resolve(from: actual, script: script)
             else {
                 return nil
             }
             han = resolved
         }
         else {
-            guard wordIndex?.usesFullWidthFont != true else {
+            guard wordIndex?.usesFullWidthFont != true, wordIndex?.usesHalfwidthKanaFont != true else {
                 return nil
             }
             han = nil

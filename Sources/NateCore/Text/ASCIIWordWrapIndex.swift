@@ -10,6 +10,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     public let combiningPairs: [UInt32]
     public let combiningTriples: [UInt64]
     public let usesFullWidthFont: Bool
+    public let usesHalfwidthKanaFont: Bool
     public let containsExtendedIdeographs: Bool
     public let mixedHanMetrics: MixedHanWrapMetrics?
     public let hebrewMarkedPairs: [UInt32]
@@ -32,6 +33,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case ascii
         case narrow
         case han
+        case halfwidthKana
         case mixedHan(MixedHanWrapMetrics)
         case mixedHanTabs(
             MixedHanWrapMetrics,
@@ -419,10 +421,31 @@ public struct ASCIIWordWrapIndex: Sendable {
         deadline: ContinuousClock.Instant
     ) throws {
         // 混合韩文没有汉字断点资格；纯韩文行由单独确认的原生固定网格处理。
-        guard !han.containsHangulSyllables else {
+        guard !han.containsHangulSyllables, !han.containsOnlyHalfwidthKana else {
             return nil
         }
         try self.init(text: text, range: range, columns: columns, narrow: nil, han: han, deadline: deadline)
+    }
+
+    /// 业务作用：根据实际容器的半角字形容量完整记录假名断点，保留小假名和长音符的行首约束。
+    /// 参数说明:
+    /// - text: 当前已提交的不可变正文。
+    /// - range: 排除实际结束符后的完整物理行范围。
+    /// - columns: 当前实际字体及容器可容纳的完整半角字形数。
+    /// - source: 绑定同一正文的独立半角假名字形范围。
+    /// - deadline: 完整断点计算共同遵守的截止。
+    /// 返回：完整断点和稀疏锚点。来源或字形范围失配时为空，取消和超限终止本次准备。
+    public static func withHalfwidthKana(
+        text: PieceTree,
+        range: ByteRange,
+        columns: Int,
+        source: PlainHanLine,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard source.containsOnlyHalfwidthKana else {
+            return nil
+        }
+        return try Self(text: text, range: range, columns: columns, narrow: nil, han: source, deadline: deadline)
     }
 
     /// 业务作用：为 ASCII 字母数字和真正的 Tab 保留每个视觉行的完整原始断点。
@@ -765,7 +788,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                 script = .mixedHan(mixedHan)
             }
             else if mixedHan == nil, han.characterCount * 3 == range.count {
-                script = .han
+                script = han.containsOnlyHalfwidthKana ? .halfwidthKana : .han
             }
             else {
                 return nil
@@ -919,6 +942,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         combiningPairs = clusters?.combiningPairs ?? []
         combiningTriples = clusters?.combiningTriples ?? []
         usesFullWidthFont = script == .han
+        usesHalfwidthKanaFont = script == .halfwidthKana
         containsExtendedIdeographs =
             han?.containsExtendedIdeographs == true || narrowTabs?.containsExtendedIdeographs == true
         mixedHanMetrics = mixedHan

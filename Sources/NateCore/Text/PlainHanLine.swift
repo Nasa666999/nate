@@ -25,7 +25,7 @@ public struct PlainHanLine: Sendable {
     /// - source: 当前文档的不可变正文。
     /// - range: 逻辑行正文的 UTF-8 范围，排除物理行尾。
     /// - deadline: 此行测量的共同截止。
-    /// - allowsHalfwidthKana: 当前使用非换行视口时可以单独复验纯半角假名。
+    /// - allowsHalfwidthKana: 当前视口可以为纯半角假名单独确认实际级联和独立字形。
     /// 返回：独立标量与有界最远查找证据；方向控制、组合字符、其它字符或超限不能取得此布局资格。
     public init?(
         text source: PieceTree,

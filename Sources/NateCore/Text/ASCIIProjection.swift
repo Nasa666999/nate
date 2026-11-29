@@ -57,6 +57,15 @@ extension PieceTree {
         containsOnly(in: range, cached: \.hangulSyllables, leafMatches: PieceNode.onlyHangulSyllables)
     }
 
+    /// 业务作用：复用共享子树验证完整范围内的独立半角假名，为当前字体选择正确的原生步距。
+    /// 参数说明:
+    /// - range: 当前正文上两个原标量之间的完整范围。
+    /// 返回：范围非空且全部为 U+FF66 至 U+FF9D 时为真。
+    public func containsOnlyHalfwidthKana(in range: ByteRange) -> Bool {
+        !range.isEmpty && containsOnly(in: range, cached: \.independentHalfwidthKana,
+                                       leafMatches: PieceNode.onlyHalfwidthKana)
+    }
+
     /// 业务作用：验证查询只访问真实标量之间的原字节范围。
     /// 参数说明:
     /// - range: 调用方提供的绝对原字节范围。

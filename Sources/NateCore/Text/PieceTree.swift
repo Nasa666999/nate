@@ -128,7 +128,7 @@ final class PieceNode: Sendable {
     /// 参数说明:
     /// - bytes: 在 UTF-8 标量边界截取的合法叶片原文。
     /// 返回：每个标量都在 U+FF66 至 U+FF9D 的独立字形范围时为真。
-    private static func onlyHalfwidthKana(_ bytes: ArraySlice<UInt8>) -> Bool {
+    static func onlyHalfwidthKana(_ bytes: ArraySlice<UInt8>) -> Bool {
         guard !bytes.isEmpty, bytes.count.isMultiple(of: 3) else {
             return false
         }

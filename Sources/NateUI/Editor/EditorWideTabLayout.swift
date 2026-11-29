@@ -300,12 +300,32 @@ extension EditorView {
                     if index == nil,
                         wrappingColumns.fullWidth != nil || wrappingColumns.mixedHan != nil
                             || wrappingColumns.mixedHangul != nil,
-                        let han = try PlainHanLine(text: snapshot.text, range: key.range, deadline: deadline)
+                        let han = try PlainHanLine(
+                            text: snapshot.text,
+                            range: key.range,
+                            deadline: deadline,
+                            allowsHalfwidthKana: true
+                        )
                     {
                         // 纯全角和混排行共享同一次原字节资格检查，给原生断行保留共同预算。
                         if let fullWidth = wrappingColumns.fullWidth,
                             han.characterCount * 3 == key.range.count
                         {
+                            if han.containsOnlyHalfwidthKana {
+                                let wrapped = try ASCIIWordWrapIndex.withHalfwidthKana(
+                                    text: snapshot.text,
+                                    range: key.range,
+                                    columns: fullWidth,
+                                    source: han,
+                                    deadline: deadline
+                                )
+                                return EditorWideTabLayout.Entry(
+                                    columns: nil,
+                                    han: wrapped == nil ? nil : han,
+                                    status: nil,
+                                    wordWrap: wrapped
+                                )
+                            }
                             if han.hasFixedByteStride {
                                 return EditorWideTabLayout.Entry(columns: nil, han: han, status: nil)
                             }
@@ -922,12 +942,12 @@ extension EditorView {
         )
     }
 
-    /// 业务作用：源长度符合全角范围时测量级联字体的软换行容量，后台仍须确认每个原标量。
+    /// 业务作用：根据三字节原文的实际类别测量级联字体软换行容量，后台仍须验证整行来源及断点。
     /// 参数说明:
     /// - snapshot: 当前不可变的正文证据。
     /// - range: 当前完整逻辑行的原始范围。
     /// - font: 主题及缩放已经确定的基础字体。
-    /// 返回：全角字体能在同一容器形成固定真实视觉列时提供列数。
+    /// 返回：真实字体能在同一容器形成固定视觉列时提供列数。
     private func wideHanWrappingColumns(snapshot: DocumentSnapshot, range: ByteRange, font: NSFont) -> Int? {
         guard let start = snapshot.text.utf16Offset(byte: range.lower),
             let end = snapshot.text.utf16Offset(byte: range.upper),
@@ -935,9 +955,14 @@ extension EditorView {
         else {
             return nil
         }
-        // 不同文字使用各自的真实级联步距和行高，汉字测出的软换行容量不能套给纯韩文。
-        let script: NativeHanLineFont.Script =
-            snapshot.text.containsOnlyHangulSyllables(in: range) ? .hangul : .han
+        // 每种文字使用实际级联步距和行高，汉字容量不能解释纯韩文或半角假名。
+        let script: NativeHanLineFont.Script
+        if snapshot.text.containsOnlyHalfwidthKana(in: range) {
+            script = .halfwidthKana
+        }
+        else {
+            script = snapshot.text.containsOnlyHangulSyllables(in: range) ? .hangul : .han
+        }
         guard let han = NativeHanLineFont.resolve(from: font, script: script)
         else {
             return nil

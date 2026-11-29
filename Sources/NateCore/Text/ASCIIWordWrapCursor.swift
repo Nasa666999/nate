@@ -42,6 +42,9 @@ extension ASCIIWordWrapIndex {
             if script == .han {
                 return try nextHanRow(after: start, columns: columns)
             }
+            if script == .halfwidthKana {
+                return nextHalfwidthKanaRow(after: start, columns: columns)
+            }
             if case .mixedHan(let metrics) = script {
                 try requireMixedHanRowStart(at: start)
                 return try nextMixedHanRow(after: start, metrics: metrics)
@@ -928,7 +931,26 @@ extension ASCIIWordWrapIndex {
             return (end, (end - start) / 3)
         }
 
-        /// 业务作用：直接在同源 UTF-8 中取得已证明的完整三字节全角标量。
+        /// 业务作用：在完整字形容量以内尽量避免让小假名和长音符成为下一视觉行的首字形。
+        /// 参数说明:
+        /// - start: 上一视觉行已经确认的原字节端点。
+        /// - columns: 当前字体和真实视口可容纳的完整半角字形数。
+        /// 返回：最近可靠断点及字符数。没有允许的内部断点时保留原生紧急断行的完整字形端点。
+        private mutating func nextHalfwidthKanaRow(after start: Int, columns: Int) -> (end: Int, cells: Int) {
+            let maximum = min(range.upper, start + columns * 3)
+            guard maximum < range.upper else {
+                return (maximum, (maximum - start) / 3)
+            }
+            var end = maximum
+            while end > start, (0xFF67...0xFF70).contains(hanScalar(at: end)) {
+                end -= 3
+            }
+            // 连续禁入字形可能填满整个视口，此时必须仍能按完整字形向前推进。
+            let boundary = end > start ? end : maximum
+            return (boundary, (boundary - start) / 3)
+        }
+
+        /// 业务作用：直接在同源 UTF-8 中取得已证明的完整三字节东亚文字标量。
         /// 参数说明:
         /// - offset: 完整原标量的起点。
         /// 返回：可完整参与标点约束的单个 BMP 标量。
