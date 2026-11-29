@@ -9,6 +9,7 @@ extension ApplicationController {
     /// 参数说明:
     /// - url: Finder、对话框或 CLI 提供的路径。
     /// - explicitEncoding: 用户选择的重新解释代码页。
+    /// - decodingBaseline: 用户在解码对话框确认的文件版本，变化后必须重新选择。
     /// - targetWindow: 明确发起打开的编辑窗口，省略时捕获请求开始时的当前窗口。
     /// - placement: Finder 或命令行整组请求的窗口意图，优先采用组内窗口。
     /// - activateOnOpen: 是否在读取完成后立即激活；异步结果导航可先建立后台标签再复验自己的焦点权限。
@@ -18,6 +19,7 @@ extension ApplicationController {
     func openFile(
         _ url: URL,
         explicitEncoding: TextEncoding? = nil,
+        decodingBaseline: DiskBaseline? = nil,
         in targetWindow: EditorWindow? = nil,
         placement: FileOpenPlacement? = nil,
         activateOnOpen: Bool = true,
@@ -64,6 +66,10 @@ extension ApplicationController {
                 return nil
             }
             if directory {
+                // 解码选择只为原文件授权，目标换成目录后不能转去浏览该目录。
+                guard decodingBaseline == nil else {
+                    throw NateError.message("文件已变化，请重新打开并选择编码。")
+                }
                 if activateOnOpen {
                     if let placement {
                         if let destination = placement.prepareWindow(using: self) {
@@ -84,6 +90,7 @@ extension ApplicationController {
                     catalog: catalog,
                     readsEncodingDeclarations: fileSettings.readsEncodingDeclarations,
                     fallbackEncoding: fallbackEncoding,
+                    suggestsLegacyEncoding: activateOnOpen && fileSettings.suggestsLegacyEncoding,
                     permit: {
                         !token.isCancelled
                     }
@@ -92,6 +99,10 @@ extension ApplicationController {
             // 系统读取完成不代表原调用仍有发布权，失效请求不得添加标签或切换活动文档。
             guard mayPublish() else {
                 return nil
+            }
+            // 确认针对原字节，不能凭旧候选解释后来被写入或替换的文件。
+            if let decodingBaseline, decodingBaseline != loaded.baseline {
+                throw NateError.message("文件已变化，请重新打开并选择编码。")
             }
             if let existing = boundWorkspaceDocument(
                 for: loaded.url,
@@ -159,10 +170,10 @@ extension ApplicationController {
             if error is ReadDeadlineExceeded {
                 window?.showResults("读取未完成：" + url.path + "\n" + error.localizedDescription)
             }
-            else if error is FileDecodingFailure, explicitEncoding == nil {
+            else if let failure = error as? FileDecodingFailure, explicitEncoding == nil {
                 return await offerDecode(
                     url,
-                    reason: error.localizedDescription,
+                    failure: failure,
                     in: window,
                     placement: placement,
                     permit: permit

@@ -54,6 +54,7 @@ private final class FileOpeningForm: NSObject {
     let directory = NSPopUpButton()
     let finderWindow = NSPopUpButton()
     let encodingDeclarations = NSButton(checkboxWithTitle: "读取 XML 和 HTML 编码声明", target: nil, action: nil)
+    let encodingSuggestions = NSButton(checkboxWithTitle: "未知编码时显示统计候选", target: nil, action: nil)
     let fallback = NSPopUpButton()
     let custom: NSTextField
     let recent: NSTextField
@@ -96,9 +97,13 @@ private final class FileOpeningForm: NSObject {
         finderWindow.selectItem(at: windowModes.firstIndex(of: initial.finderWindowMode) ?? 0)
         encodingDeclarations.state = initial.readsEncodingDeclarations ? .on : .off
         encodingDeclarations.toolTip = "关闭后，普通打开跳过文件内的编码声明。"
+        encodingSuggestions.state = initial.suggestsLegacyEncoding ? .on : .off
+        encodingSuggestions.toolTip = "仅在缺少其它证据时提示候选，需要确认后才按所选编码打开。"
         let choices = TextEncoding.legacyFileFallbacks
         fallback.addItems(withTitles: ["请手动选择"] + choices.map(\.name))
-        fallback.selectItem(at: choices.firstIndex(where: { $0.codePage == initial.fallbackCodePage }).map { $0 + 1 } ?? 0)
+        fallback.selectItem(
+            at: choices.firstIndex(where: { $0.codePage == initial.fallbackCodePage }).map { $0 + 1 } ?? 0
+        )
         fallback.setAccessibilityLabel("文件回退编码")
         fallback.toolTip = "缺少其它编码证据且严格 UTF-8 失败时使用。"
         folder.target = self
@@ -128,7 +133,7 @@ private final class FileOpeningForm: NSObject {
             NSTextField(labelWithString: "新建文档换行"), ending,
             NSTextField(labelWithString: "打开与另存为的起始目录"), directory,
             pathRow, NSTextField(labelWithString: "Finder 打开文件"), finderWindow, encodingDeclarations,
-            NSTextField(labelWithString: "缺少编码证据且 UTF-8 失败时"), fallback,
+            NSTextField(labelWithString: "缺少编码证据且 UTF-8 失败时"), fallback, encodingSuggestions,
             NSTextField(labelWithString: "最近文件数量"), recent, note, status,
         ] {
             stack.addArrangedSubview(view)
@@ -188,6 +193,7 @@ private final class FileOpeningForm: NSObject {
             customDirectory: custom.stringValue,
             finderWindowMode: windowModes[finderWindow.indexOfSelectedItem],
             readsEncodingDeclarations: encodingDeclarations.state == .on,
+            suggestsLegacyEncoding: encodingSuggestions.state == .on,
             fallbackCodePage: fallbackIndex == 0 ? nil : fallbacks[fallbackIndex - 1].codePage
         )
     }

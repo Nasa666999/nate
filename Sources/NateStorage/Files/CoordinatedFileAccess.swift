@@ -107,6 +107,7 @@ public struct CoordinatedFileAccess: Sendable {
     /// - catalog: 严格传统代码页映射。
     /// - readsEncodingDeclarations: 本次打开是否允许使用 XML 或 HTML 文件声明。
     /// - fallbackEncoding: 本次固定的传统文件回退编码。
+    /// - suggestsLegacyEncoding: 缺少编码证据时是否为原请求计算统计候选。
     /// - maximumBytes: 同一描述符读取的原字节上限。
     /// - permit: 请求等待与读取的取消权限。
     /// 返回：与原目标一致的完整载入；协调期间移动目标时要求重新打开。
@@ -116,6 +117,7 @@ public struct CoordinatedFileAccess: Sendable {
         catalog: LegacyCodecCatalog? = nil,
         readsEncodingDeclarations: Bool = true,
         fallbackEncoding: TextEncoding? = nil,
+        suggestsLegacyEncoding: Bool = false,
         maximumBytes: Int = Int.max,
         permit: @escaping @Sendable () -> Bool = {
             true
@@ -130,6 +132,7 @@ public struct CoordinatedFileAccess: Sendable {
                 catalog: catalog,
                 readsEncodingDeclarations: readsEncodingDeclarations,
                 fallbackEncoding: fallbackEncoding,
+                suggestsLegacyEncoding: suggestsLegacyEncoding,
                 maximumBytes: maximumBytes,
                 permit: permit
             )

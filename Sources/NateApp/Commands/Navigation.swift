@@ -209,14 +209,14 @@ extension ApplicationController {
     /// 业务作用：非法或未知编码提供显式重新解释与只读字节查看，不有损覆盖源文件。
     /// 参数说明:
     /// - url: 解码失败的原目标。
-    /// - reason: 原始失败原因。
+    /// - failure: 原始失败原因、文件版本及可选统计候选。
     /// - window: 原文件打开请求的编辑窗口。
     /// - placement: 系统打开请求原先选择的组内窗口策略。
     /// - permit: 原请求继续发布的资格。
     /// 返回：用户确认后打开所选代码页或独立字节视图；取消、关闭或失败时为空。
     func offerDecode(
         _ url: URL,
-        reason: String,
+        failure: FileDecodingFailure,
         in window: EditorWindow?,
         placement: FileOpenPlacement?,
         permit: @MainActor () -> Bool
@@ -227,31 +227,22 @@ extension ApplicationController {
         func mayPublish() -> Bool {
             permit() && !closing && !Task.isCancelled && isWorkspaceWindowAvailable(window)
         }
-        let alert = NSAlert()
-        alert.messageText = "选择 \(url.lastPathComponent) 的编码"
-        alert.informativeText = reason + "\n原字节保持不变。编码属于用户选择，不会被标记为已确认的自动识别。"
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
-        popup.addItems(withTitles: TextEncoding.available.map(\.name))
-        popup.selectItem(at: 5)
-        alert.accessoryView = popup
-        alert.addButton(withTitle: "按所选编码打开")
-        alert.addButton(withTitle: "只读字节查看")
-        alert.addButton(withTitle: "取消")
-        let choice = alert.runModal()
+        let choice = FileDecodingDialog.choose(filename: url.lastPathComponent, failure: failure)
         // 模态期间可能关闭了原窗口或撤销打开意图，不能把响应交给另一窗口。
         guard mayPublish() else {
             return nil
         }
-        if choice == .alertFirstButtonReturn {
+        if case let .encoding(encoding) = choice {
             return await openFile(
                 url,
-                explicitEncoding: TextEncoding.available[popup.indexOfSelectedItem],
+                explicitEncoding: encoding,
+                decodingBaseline: failure.baseline,
                 in: window,
                 placement: placement,
                 permit: permit
             )
         }
-        else if choice == .alertSecondButtonReturn {
+        else if case .bytes = choice {
             do {
                 let display = try await readIO.readCancellable {
                     token in

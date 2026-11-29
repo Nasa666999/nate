@@ -19,6 +19,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
     public let customDirectory: String
     public let finderWindowMode: FileOpenWindowMode
     public let readsEncodingDeclarations: Bool
+    public let suggestsLegacyEncoding: Bool
     public let fallbackCodePage: UInt32?
 
     private enum CodingKeys: String, CodingKey {
@@ -29,10 +30,11 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         case customDirectory
         case finderWindowMode
         case readsEncodingDeclarations
+        case suggestsLegacyEncoding
         case fallbackCodePage
     }
 
-    /// 业务作用：初始化新建与打开偏好，普通打开默认读取有界的 XML 和 HTML 编码声明。
+    /// 业务作用：初始化新建与打开偏好，普通打开允许文件声明，未知编码可查看统计候选。
     /// 参数说明: 无。
     /// 返回：不需要访问文件系统或改写现有文档的默认偏好。
     public init() {
@@ -43,6 +45,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         customDirectory = ""
         finderWindowMode = .reuseWindow
         readsEncodingDeclarations = true
+        suggestsLegacyEncoding = true
         fallbackCodePage = nil
     }
 
@@ -55,6 +58,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
     /// - customDirectory: 自定义绝对路径，未启用时可以为空并保留草稿。
     /// - finderWindowMode: Finder 打开每组路径时复用窗口或建立独立窗口。
     /// - readsEncodingDeclarations: 普通打开文件是否检查原 XML 或 HTML 编码声明。
+    /// - suggestsLegacyEncoding: 无法识别编码时是否向手动打开窗口提供统计候选。
     /// - fallbackCodePage: 缺少前置证据且严格 UTF-8 失败时使用的明确传统代码页。
     /// 返回：所有字段完整合法时建立偏好；无效身份、容量或目录格式整体拒绝。
     public init(
@@ -65,6 +69,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         customDirectory: String,
         finderWindowMode: FileOpenWindowMode = .reuseWindow,
         readsEncodingDeclarations: Bool = true,
+        suggestsLegacyEncoding: Bool = true,
         fallbackCodePage: UInt32? = nil
     ) throws {
         guard !defaultLanguage.isEmpty, defaultLanguage.utf8.count <= 8192,
@@ -81,8 +86,9 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         else {
             throw NateError.message("自定义目录须为不含 NUL、最多 8 KiB 的绝对路径。")
         }
-        guard fallbackCodePage.map({ (1...65_535).contains($0) && ![1200, 1201, 20127, 65001].contains($0) })
-            ?? true
+        guard
+            fallbackCodePage.map({ (1...65_535).contains($0) && ![1200, 1201, 20127, 65001].contains($0) })
+                ?? true
         else {
             throw NateError.message("回退编码须为有效的传统代码页。")
         }
@@ -93,6 +99,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         self.customDirectory = customDirectory
         self.finderWindowMode = finderWindowMode
         self.readsEncodingDeclarations = readsEncodingDeclarations
+        self.suggestsLegacyEncoding = suggestsLegacyEncoding
         self.fallbackCodePage = fallbackCodePage
     }
 
@@ -112,6 +119,8 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
                 ? values.decode(FileOpenWindowMode.self, forKey: .finderWindowMode) : .reuseWindow,
             readsEncodingDeclarations: values.contains(.readsEncodingDeclarations)
                 ? values.decode(Bool.self, forKey: .readsEncodingDeclarations) : true,
+            suggestsLegacyEncoding: values.contains(.suggestsLegacyEncoding)
+                ? values.decode(Bool.self, forKey: .suggestsLegacyEncoding) : true,
             fallbackCodePage: values.contains(.fallbackCodePage)
                 ? values.decode(UInt32.self, forKey: .fallbackCodePage) : nil
         )
@@ -121,12 +130,13 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
     /// 参数说明:
     /// - lhs: 已固定的完整偏好。
     /// - rhs: 需要复验的当前偏好。
-    /// 返回：所有枚举、数量及两个字符串的原始 UTF-8 编码完全一致时为真。
+    /// 返回：所有打开及新建字段一致，且两个字符串的原始 UTF-8 编码完全一致时为真。
     public static func == (lhs: FileOpeningSettings, rhs: FileOpeningSettings) -> Bool {
         lhs.lineEnding == rhs.lineEnding && lhs.recentFileLimit == rhs.recentFileLimit
             && lhs.directoryMode == rhs.directoryMode
             && lhs.finderWindowMode == rhs.finderWindowMode
             && lhs.readsEncodingDeclarations == rhs.readsEncodingDeclarations
+            && lhs.suggestsLegacyEncoding == rhs.suggestsLegacyEncoding
             && lhs.fallbackCodePage == rhs.fallbackCodePage
             && lhs.defaultLanguage.utf8.elementsEqual(rhs.defaultLanguage.utf8)
             && lhs.customDirectory.utf8.elementsEqual(rhs.customDirectory.utf8)

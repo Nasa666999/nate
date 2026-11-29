@@ -267,7 +267,8 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         if explicit != nil || marks.contains(where: { data.starts(with: $0.bytes) }) {
             return try detect(data, explicit: explicit, catalog: catalog)
         }
-        if readsEncodingDeclarations, let declared = try XMLFileEncoding.declared(in: data)
+        if readsEncodingDeclarations,
+            let declared = try XMLFileEncoding.declared(in: data)
                 ?? HTMLFileEncoding.declared(in: data, pathExtension: pathExtension)
         {
             return (try declared.decode(data, catalog: catalog), declared, true)
@@ -277,7 +278,7 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         }
         // 只有无其它证据的非法 UTF-8 可以使用回退。错误声明和错误 BOM 必须显式重新解释。
         guard let fallbackEncoding else {
-            throw NateError.invalidText
+            throw UnidentifiedFileEncoding()
         }
         guard legacyFileFallbacks.contains(fallbackEncoding) else {
             throw NateError.message("配置的文件回退编码不受支持。")
