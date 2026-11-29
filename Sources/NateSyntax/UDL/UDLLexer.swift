@@ -26,6 +26,7 @@ struct UDLFoldCommentCoverage: Sendable, Equatable {
 struct UDLFoldMovement: Sendable, Equatable {
     let end: Int
     let lineEndings: Int
+    var repeatsLandingBoundary = true
 }
 
 public struct UDLState: Sendable, Equatable {
@@ -253,6 +254,19 @@ public enum UDLLexer {
                         i += 1
                     }
                 }
+                if state.repeatsFoldBoundary != nil, i == bytes.count,
+                    bytes.last == 10 || bytes.last == 13
+                {
+                    // 转义已消耗完整的物理结束符，折叠读头应在下一个可观察行尾才结算本段层级。
+                    let movement = state.foldMovement
+                    let end = base + i
+                    state.foldMovement = UDLFoldMovement(
+                        end: max(end, movement?.end ?? end),
+                        lineEndings: movement?.lineEndings ?? 0,
+                        repeatsLandingBoundary: movement.map { $0.end > end && $0.repeatsLandingBoundary }
+                            ?? false
+                    )
+                }
                 emit(
                     &tokens,
                     start: base + start,
@@ -284,6 +298,13 @@ public enum UDLLexer {
                     i == bytes.count - 1, bytes[i] == 10 || bytes[i] == 13
                 {
                     // 块注释直接落在独立行尾时先结算注释覆盖，再消费同一个没有注释归属的行尾。
+                    state.repeatsFoldBoundary = true
+                }
+                if state.repeatsFoldBoundary == false, context.style.hasPrefix("DELIMITERS"),
+                    state.contexts.isEmpty,
+                    i == bytes.count, base + i == source?.text.byteCount
+                {
+                    // 分隔符闭合恰好抵达真实 EOF 时，原生读头先结算有效样式，再从默认状态结算同一位置。
                     state.repeatsFoldBoundary = true
                 }
                 forwardBoundary = true

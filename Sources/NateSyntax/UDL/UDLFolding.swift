@@ -42,6 +42,8 @@ enum UDLFolding {
         var previousComment = false
         var movement: UDLFoldMovement?
         var carried: Line?
+        var escapedCoverage: UDLFoldCommentCoverage?
+        var skippedEscapeBoundary = false
         // 额外保留一个正文之外的槽位，避免后续原生注释回写覆盖最后一个真实槽位。
         let slotLimit = physicalCount + 1
         for line in 0..<physicalCount {
@@ -94,29 +96,43 @@ enum UDLFolding {
             }
             let ending = text.utf8.last
             let hasEnding = ending == 10 || ending == 13
+            let coverage = state.foldCommentCoverage
             if let advance = state.foldMovement {
                 movement = UDLFoldMovement(
                     end: advance.end,
-                    lineEndings: advance.lineEndings + (movement?.lineEndings ?? 0)
+                    lineEndings: advance.lineEndings + (movement?.lineEndings ?? 0),
+                    repeatsLandingBoundary: advance.repeatsLandingBoundary
                 )
             }
             if let movement, hasEnding, movement.end >= range.upper {
                 // 短语读头已经越过本行真实结束符；保留结构动作，等待能够结算的实际边界。
                 carried = Line(level: minimum, next: next, empty: state.foldWhite && (carried?.empty ?? true))
+                if !movement.repeatsLandingBoundary {
+                    // 被转义的实际行尾也可能处于外层注释内，结算时仍需保留原注释与代码归属。
+                    skippedEscapeBoundary = true
+                    if let coverage {
+                        escapedCoverage = UDLFoldCommentCoverage(
+                            hasComment: coverage.hasComment || escapedCoverage?.hasComment == true,
+                            hasCode: coverage.hasCode || escapedCoverage?.hasCode == true
+                        )
+                    }
+                }
                 continue
             }
             let repeatBoundary =
-                state.repeatsFoldBoundary == true || hasEnding && movement?.end == range.upper - 1
+                state.repeatsFoldBoundary == true
+                || hasEnding && movement?.repeatsLandingBoundary == true && movement?.end == range.upper - 1
             let priorEmpty = carried?.empty ?? true
             carried = nil
             // 续行必须经真实行尾继续传播才可加入分组；无结束符的末行保留注释颜色，缺少独立折叠资格。
             let commentEligible =
                 !continuedLine
                 || (hasEnding && state.contexts.last?.style == "LINE COMMENTS")
-            let coverage = state.foldCommentCoverage
             let comment =
-                (coverage?.hasComment == true || emptyBlockTail) && coverage?.hasCode == false
-                && priorEmpty && level == next && commentEligible
+                (coverage?.hasComment == true || escapedCoverage?.hasComment == true || emptyBlockTail)
+                && coverage?.hasCode == false && escapedCoverage?.hasCode != true
+                && (priorEmpty || escapedCoverage != nil) && level == next && commentEligible
+            escapedCoverage = nil
             if definition.allowFoldOfComments {
                 if commentBlock, !comment, previousComment {
                     next -= 1
@@ -168,7 +184,7 @@ enum UDLFolding {
                         Line(
                             level: next,
                             next: next,
-                            empty: true
+                            empty: hasEnding
                         )
                     )
                 }
@@ -178,7 +194,27 @@ enum UDLFolding {
         }
         if rows.count < physicalCount {
             // 原生读头在真实 EOF 之后还会结算一次。只有前面跳过槽位时，这个结果才落在实际正文行内。
-            rows.append(Line(level: level, next: level, empty: true))
+            if skippedEscapeBoundary, previousComment, !commentBlock,
+                state.contexts.first?.style == "COMMENTS", let previous = rows.indices.last
+            {
+                // 转义跳过末行且仍在块注释时，原生 EOF 结算可形成连续注释，让前一实际槽位取得标题。
+                guard level < 65_536 else {
+                    throw NateError.message("UDL 折叠层级超过 65536。")
+                }
+                rows[previous] = Line(level: level, next: level + 1, empty: false, header: true)
+                level += 1
+            }
+            // 此处没有可验证的物理空白，紧凑折叠在该槽位仍须比较实际层级。
+            let emptyDefaultTail =
+                skippedEscapeBoundary && state.contexts.isEmpty
+                && snapshot.text.lineRange(physicalCount - 1).count == 0
+            let trailingBoundaries = min(emptyDefaultTail ? 2 : 1, physicalCount - rows.count)
+            rows.append(
+                contentsOf: repeatElement(
+                    Line(level: level, next: level, empty: false),
+                    count: trailingBoundaries
+                )
+            )
             let missing = physicalCount - rows.count
             rows.append(contentsOf: repeatElement(Line(level: 0, next: 0, empty: false), count: missing))
         }
