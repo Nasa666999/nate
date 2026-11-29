@@ -61,22 +61,25 @@ struct NativeIndentationAlignment {
     private var prefixes: [ByteRange: String] = [:]
     private var capacity = 1_048_576
 
-    /// 业务作用：把跨行头部的结构缩进锚定在真实开端，多个编辑目标共用原始空白。
+    /// 业务作用：把跨行头部和已确认的闭合端锚定在真实开端，多个输入目标共用原始空白。
     /// 参数说明:
     /// - row: 当前物理行的原始前导范围。
     /// - origin: 先前已经确认的逻辑开端原始前导范围。
+    /// - extraLevel: 开始正文时增加一级，闭合对齐时直接使用实际开端的前缀。
     /// - tree: 与两个范围同源的固定正文。
-    /// 返回：在同一行增加一级，或在真实开端的空白上增加一级。共同容量不足时抛错。
-    mutating func increase(
+    /// 返回：在真实开端的空白上完成指定对齐。共同容量不足时抛错。
+    mutating func action(
         from row: ByteRange,
         anchoredAt origin: ByteRange?,
+        extraLevel: Bool,
         in tree: PieceTree
     ) throws -> NewlineIndentationAction {
         guard let origin, origin != row else {
-            return .increase
+            return extraLevel ? .increase : .inherit
         }
+        let levels = extraLevel ? 1 : 0
         if let prefix = prefixes[origin] {
-            return .align(prefix: prefix, levels: 1)
+            return .align(prefix: prefix, levels: levels)
         }
         // 先核对共同容量，多个目标共享一个已确认的原始空白字符串。
         guard origin.count <= capacity else {
@@ -85,7 +88,42 @@ struct NativeIndentationAlignment {
         capacity -= origin.count
         let prefix = tree.text(in: origin)
         prefixes[origin] = prefix
-        return .align(prefix: prefix, levels: 1)
+        return .align(prefix: prefix, levels: levels)
+    }
+}
+
+struct NativeIndentationDelimiters {
+    private var stack: [(closer: UInt8, origin: ByteRange)] = []
+
+    /// 业务作用：判断当前固定前缀是否仍包含开放的代码分隔符。
+    /// 参数说明: 无。
+    /// 返回：当前没有开放分隔符时为真。
+    var isEmpty: Bool {
+        stack.isEmpty
+    }
+
+    /// 业务作用：从真实开端保存相匹配的闭合字节及原始行前缀。
+    /// 参数说明:
+    /// - opening: 已由语言词法确认的圆括号、方括号或花括号开端。
+    /// - origin: 此开端实际物理行的水平空白。
+    /// - languageName: 超过深度时报告的当前语言。
+    /// 返回：加入有界结构层级；深度超过 4096 时抛错。
+    mutating func open(_ opening: UInt8, at origin: ByteRange, languageName: String) throws {
+        guard stack.count < 4096 else {
+            throw NateError.message("\(languageName) 语言缩进超过 4096 层表达式括号。")
+        }
+        stack.append((opening == 40 ? 41 : opening + 2, origin))
+    }
+
+    /// 业务作用：只有当前闭合端确定属于同一原生括号，才允许用开端前缀对齐。
+    /// 参数说明:
+    /// - closer: 当前真实结构位置中的一个原闭合字节。
+    /// 返回：匹配的最内层开端原始前缀，不匹配时保留原结构状态。
+    mutating func close(_ closer: UInt8) -> ByteRange? {
+        guard stack.last?.closer == closer else {
+            return nil
+        }
+        return stack.removeLast().origin
     }
 }
 

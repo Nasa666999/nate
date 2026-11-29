@@ -20,7 +20,7 @@ struct VHDLIndentationPlan {
     private var tokens = 0
     private var hasLabelName = false
     private var followsLabel = false
-    private var expectedClosers: [UInt8] = []
+    private var expectedClosers = NativeIndentationDelimiters()
     private var alignment = NativeIndentationAlignment()
 
     /// 业务作用：为 VHDL 的声明体、条件、循环、生成和进程准备真正的代码块回车缩进。
@@ -70,6 +70,8 @@ struct VHDLIndentationPlan {
         let end = row.bytes.endIndex
         let indent = row.bytes.prefix { $0 == 9 || $0 == 32 }.count
         let rowPrefix = ByteRange(row.start, row.start + indent)
+        let closingTargets = Set(row.targets.lazy.filter(\.isEmpty).map(\.upper))
+        var closingOrigins: [Int: ByteRange] = [:]
         var index = start + indent
         var lastCode = index
         var terminal = Terminal.other
@@ -115,7 +117,18 @@ struct VHDLIndentationPlan {
             }
             else {
                 if style == .operation {
-                    terminal = try accept(byte, in: row, at: index)
+                    var closedOrigin: ByteRange?
+                    terminal = try accept(
+                        byte,
+                        in: row,
+                        at: index,
+                        prefix: rowPrefix,
+                        closedOrigin: &closedOrigin
+                    )
+                    let position = row.sourceOffset(index)
+                    if let closedOrigin, closedOrigin.lower < row.start, closingTargets.contains(position) {
+                        closingOrigins[position] = closedOrigin
+                    }
                 }
                 else {
                     followsLabel = false
@@ -131,7 +144,7 @@ struct VHDLIndentationPlan {
             change = .increase
         }
         else if beginsBody && !row.targets.isEmpty {
-            change = try alignment.increase(from: rowPrefix, anchoredAt: origin, in: tree)
+            change = try alignment.action(from: rowPrefix, anchoredAt: origin, extraLevel: true, in: tree)
         }
         else {
             change = .inherit
@@ -146,6 +159,14 @@ struct VHDLIndentationPlan {
                 && row.styles[point].isComment && row.styles[point - 1].isComment
             if pairs.contains(target) {
                 output[target] = .expandPair
+            }
+            else if target.isEmpty, let closing = closingOrigins[target.lower] {
+                output[target] = try alignment.action(
+                    from: rowPrefix,
+                    anchoredAt: closing,
+                    extraLevel: false,
+                    in: tree
+                )
             }
             else if hasCode && point >= lastCode && target.upper <= bodyEnd && !insideComment
                 && row.ending?.inBlockComment != true
@@ -168,24 +189,25 @@ struct VHDLIndentationPlan {
     /// - byte: 当前原生代码运算符字节。
     /// - row: 同一份已分类的物理原文。
     /// - index: 当前字节在本物理行切片中的位置。
+    /// - prefix: 当前开端真实物理行的原始水平空白。
+    /// - closedOrigin: 当前闭合端成功配对时记录实际开端行的空白。
     /// 返回：运算符的结构角色；累积超过 4096 层括号时抛错。
-    private mutating func accept(_ byte: UInt8, in row: NativeIndentationRow<VHDLScanner>, at index: Int)
-        throws -> Terminal
-    {
+    private mutating func accept(
+        _ byte: UInt8,
+        in row: NativeIndentationRow<VHDLScanner>,
+        at index: Int,
+        prefix: ByteRange,
+        closedOrigin: inout ByteRange?
+    ) throws -> Terminal {
         followsLabel = false
         switch byte {
         case 40, 91, 123:
-            guard expectedClosers.count < 4096 else {
-                throw NateError.message("VHDL 语言缩进超过 4096 层表达式括号。")
-            }
-            expectedClosers.append(byte == 40 ? 41 : byte + 2)
+            try expectedClosers.open(byte, at: prefix, languageName: "VHDL")
             return .open
         case 41, 93, 125:
-            if expectedClosers.last == byte {
-                expectedClosers.removeLast()
-                if expectedClosers.isEmpty {
-                    return .closed
-                }
+            closedOrigin = expectedClosers.close(byte)
+            if closedOrigin != nil && expectedClosers.isEmpty {
+                return .closed
             }
         case 58 where tokens == 1 && hasLabelName:
             followsLabel = index + 1 == row.bytes.endIndex || row.bytes[index + 1] != 61

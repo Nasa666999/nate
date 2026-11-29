@@ -21,7 +21,7 @@ struct NimIndentationPlan {
     }
 
     private var origin: ByteRange?
-    private var expectedClosers: [UInt8] = []
+    private var expectedClosers = NativeIndentationDelimiters()
     private var suite = false
     private var routine = false
     private var assigned = false
@@ -75,6 +75,8 @@ struct NimIndentationPlan {
         let end = row.bytes.endIndex
         let indent = row.bytes.prefix { $0 == 9 || $0 == 32 }.count
         let rowPrefix = ByteRange(row.start, row.start + indent)
+        let closingTargets = Set(row.targets.lazy.filter(\.isEmpty).map(\.upper))
+        var closingOrigins: [Int: ByteRange] = [:]
         var index = start + indent
         var terminal = Terminal.other
         var lastCode = index
@@ -106,7 +108,18 @@ struct NimIndentationPlan {
             }
             else {
                 if style == .operator {
-                    terminal = try accept(byte, in: row, at: index)
+                    var closedOrigin: ByteRange?
+                    terminal = try accept(
+                        byte,
+                        in: row,
+                        at: index,
+                        prefix: rowPrefix,
+                        closedOrigin: &closedOrigin
+                    )
+                    let position = row.sourceOffset(index)
+                    if let closedOrigin, closedOrigin.lower < row.start, closingTargets.contains(position) {
+                        closingOrigins[position] = closedOrigin
+                    }
                 }
                 index += 1
             }
@@ -124,14 +137,14 @@ struct NimIndentationPlan {
             continuation = false
             change =
                 try row.targets.isEmpty
-                ? .inherit : alignment.increase(from: rowPrefix, anchoredAt: origin, in: tree)
+                ? .inherit : alignment.action(from: rowPrefix, anchoredAt: origin, extraLevel: true, in: tree)
         case .headerWord(let word)
         where (statements == 1 && Self.sections.contains(word))
             || (assigned && Self.types.contains(word)):
             continuation = false
             change =
                 try row.targets.isEmpty
-                ? .inherit : alignment.increase(from: rowPrefix, anchoredAt: origin, in: tree)
+                ? .inherit : alignment.action(from: rowPrefix, anchoredAt: origin, extraLevel: true, in: tree)
         case .continuation:
             continuation = true
             change = expectedClosers.isEmpty ? .increase : .inherit
@@ -150,6 +163,14 @@ struct NimIndentationPlan {
                 && row.styles[point].isComment && row.styles[point - 1].isComment
             if pairs.contains(target) {
                 output[target] = .expandPair
+            }
+            else if target.isEmpty, let closing = closingOrigins[target.lower] {
+                output[target] = try alignment.action(
+                    from: rowPrefix,
+                    anchoredAt: closing,
+                    extraLevel: false,
+                    in: tree
+                )
             }
             else if hasCode && point >= lastCode && target.upper <= bodyEnd && !insideComment
                 && !remainsInComment
@@ -182,22 +203,22 @@ struct NimIndentationPlan {
     /// - byte: 当前真实代码运算符的字节。
     /// - row: 已确认样式的完整物理行。
     /// - index: 当前字节在同一行切片中的位置。
+    /// - prefix: 当前开端真实物理行的原始水平空白。
+    /// - closedOrigin: 当前闭合端成功配对时记录实际开端行的空白。
     /// 返回：本字节的结构终结符；超过 4096 层括号时抛错。
-    private mutating func accept(_ byte: UInt8, in row: NativeIndentationRow<NimScanner>, at index: Int)
-        throws
-        -> Terminal
-    {
+    private mutating func accept(
+        _ byte: UInt8,
+        in row: NativeIndentationRow<NimScanner>,
+        at index: Int,
+        prefix: ByteRange,
+        closedOrigin: inout ByteRange?
+    ) throws -> Terminal {
         switch byte {
         case 40, 91, 123:
-            guard expectedClosers.count < 4096 else {
-                throw NateError.message("Nim 语言缩进超过 4096 层表达式括号。")
-            }
-            expectedClosers.append(byte == 40 ? 41 : byte + 2)
+            try expectedClosers.open(byte, at: prefix, languageName: "Nim")
             return .open
         case 41, 93, 125:
-            if expectedClosers.last == byte {
-                expectedClosers.removeLast()
-            }
+            closedOrigin = expectedClosers.close(byte)
         case 58, 61:
             let hasPrefix =
                 index > row.bytes.startIndex
