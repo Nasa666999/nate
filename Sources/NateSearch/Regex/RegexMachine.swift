@@ -85,6 +85,13 @@ extension CancellableMatcher {
                     path.state.dot = dot
                     path.state.multiline = multiline
                 case .repetition(var repetition):
+                    if hasDisjointWhitespaceExit(repetition, on: path) {
+                        // 字面不可能在空白段内部成立，创建更短的回退路径只会再次读取同一片正文。
+                        guard try consumeWhitespace(toExitOf: repetition, state: &path.state) else {
+                            continue backtrack
+                        }
+                        continue
+                    }
                     if let multiline = anchoredExit(of: repetition, on: path) {
                         // 中间位置的断言必在首个锚点失败，无需复制捕获或排入不能执行的回溯路径。
                         guard let skipped = try advanceToAnchoredExit(

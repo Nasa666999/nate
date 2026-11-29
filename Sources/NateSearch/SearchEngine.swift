@@ -109,7 +109,7 @@ public enum SearchEngine {
         let end = range.location + range.length
         let captureCount = compiled.groups.keys.max() ?? 0
         matcher.contextEnd = limitContextToScope ? end : input.count
-        matcher.acceleratesStructureAssertions = structurePattern != nil
+        matcher.acceleratesStructureRepetitions = structurePattern != nil
         matcher.softEnd = matcher.inputEnd
         // 定位软末端也属于实际搜索计算，长换行尾部必须共用执行步数、取消与截止预算。
         while matcher.softEnd > 0,

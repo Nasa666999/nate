@@ -2,13 +2,58 @@ import Foundation
 import NateCore
 
 extension CancellableMatcher {
+    /// 业务作用：确定一个无捕获空白重复能否直接寻找后继字面，避免对同一空白段逐一回退。
+    /// 参数说明:
+    /// - repetition: 候选路径上的空白重复。
+    /// - path: 原状态及实际待执行的后继。
+    /// 返回：重复只消费普通空白类且紧接不属于该类的 ASCII 字面时为真。
+    func hasDisjointWhitespaceExit(_ repetition: RegexRepeat, on path: RegexPath) -> Bool {
+        guard acceleratesStructureRepetitions, repetition.canExpand, repetition.depth < 252,
+            case .characterClass("s", false, let ranges) = repetition.child, ranges.isEmpty,
+            case .node(var following, let depth)? = path.pending.last, depth < 253
+        else {
+            return false
+        }
+        if case .flags(_, _, _, let child) = following {
+            following = child
+        }
+        // ASCII 可见字面不与任何空白的大小写折叠值重叠。
+        guard case .literal(let unit) = following, (0x21...0x7E).contains(unit) else {
+            return false
+        }
+        return true
+    }
+
+    /// 业务作用：在不改变原捕获和范围的前提下，为已证明的空白续接寻找唯一可能的退出位置。
+    /// 参数说明:
+    /// - repetition: 当前重复的次数和上下限。
+    /// - state: 原搜索路径状态。
+    /// 返回：满足最低次数时推进到可进入后继的位置，否则保持当前路径失败。
+    mutating func consumeWhitespace(toExitOf repetition: RegexRepeat, state: inout MatchState) throws -> Bool {
+        var position = state.position
+        var count = repetition.count
+        while position < inputEnd, count < repetition.maximum {
+            try checkpoint()
+            guard let scalar = Unicode.Scalar(input[position]), CharacterSet.whitespacesAndNewlines.contains(scalar) else {
+                break
+            }
+            position += 1
+            count += 1
+        }
+        guard count >= repetition.minimum else {
+            return false
+        }
+        state.position = position
+        return true
+    }
+
     /// 业务作用：只有懒惰全字符重复紧接必须先通过行首的正向断言时，才能省去失败端点的调度。
     /// 参数说明:
     /// - repetition: 当前已进入执行的正则重复。
     /// - path: 当前路径的原始位置、模式及待执行续接。
     /// 返回：断言行首的真实多行模式；有其它作用、深度不足或无法证明时为空。
     func anchoredExit(of repetition: RegexRepeat, on path: RegexPath) -> Bool? {
-        guard acceleratesStructureAssertions, path.state.dot, !repetition.greedy, repetition.canExpand,
+        guard acceleratesStructureRepetitions, path.state.dot, !repetition.greedy, repetition.canExpand,
             repetition.count >= repetition.minimum, repetition.depth < 252,
             case .any = repetition.child,
             case .node(var following, let depth)? = path.pending.last, depth < 250
