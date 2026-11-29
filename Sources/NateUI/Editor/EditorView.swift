@@ -70,6 +70,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     public var usesDefaultKeyboardRoutes = true
     let boundaries = EditorBoundaryRuntime()
     public internal(set) var selectionGeneration = UUID()
+    var editLocationTraversal: EditLocationTraversal?
     public internal(set) var viewSelectionState: SelectionState?
     var selectionStateRevision: UInt64 = 0
     var publishingViewSelectionState = false

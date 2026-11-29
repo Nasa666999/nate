@@ -588,6 +588,11 @@ extension ApplicationController {
             }
         case "refreshStructure": requestStructure(force: true)
         case "closeStructure": closeStructure()
+        case "previousEditLocation", "nextEditLocation":
+            if let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) {
+                cancelQuickFind()
+                editor.navigateEditLocation(id == "previousEditLocation" ? .earlier : .later)
+            }
         case "detectLanguage":
             if let active {
                 active.language =
