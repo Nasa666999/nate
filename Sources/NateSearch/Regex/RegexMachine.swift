@@ -85,9 +85,9 @@ extension CancellableMatcher {
                     path.state.dot = dot
                     path.state.multiline = multiline
                 case .repetition(var repetition):
-                    if hasDisjointWhitespaceExit(repetition, on: path) {
-                        // 字面不可能在空白段内部成立，创建更短的回退路径只会再次读取同一片正文。
-                        guard try consumeWhitespace(toExitOf: repetition, state: &path.state) else {
+                    if let unit = exclusiveRepeatUnit(repetition, on: path) {
+                        // 续接必先消费类外字符时，短回退既不能匹配，也不能进入后续控制分支。
+                        guard try consumeUnits(unit, toExitOf: repetition, state: &path.state) else {
                             continue backtrack
                         }
                         continue
@@ -113,7 +113,9 @@ extension CancellableMatcher {
                     if index + 1 < nodes.count {
                         try fork([.alternative(nodes, index + 1, depth)], from: path, into: &choices)
                     }
-                    guard try canStart(nodes[index], state: path.state, following: path.pending) else {
+                    guard admitsStructureBranch(nodes[index], state: path.state, depth: depth),
+                        try canStart(nodes[index], state: path.state, following: path.pending)
+                    else {
                         continue backtrack
                     }
                     try push(.node(nodes[index], depth), onto: &path)
@@ -122,7 +124,9 @@ extension CancellableMatcher {
                         try fork([.resetAlternative(nodes, index + 1, depth)], from: path, into: &choices)
                         try push(.acceptedBranches(nodes, index + 1), onto: &path)
                     }
-                    guard try canStart(nodes[index], state: path.state, following: path.pending) else {
+                    guard admitsStructureBranch(nodes[index], state: path.state, depth: depth),
+                        try canStart(nodes[index], state: path.state, following: path.pending)
+                    else {
                         continue backtrack
                     }
                     try push(.node(nodes[index], depth), onto: &path)
@@ -160,7 +164,9 @@ extension CancellableMatcher {
                         if nodes.count > 1 {
                             try fork([.alternative(nodes, 1, depth + 1)], from: path, into: &choices)
                         }
-                        guard try canStart(first, state: path.state, following: path.pending) else {
+                        guard admitsStructureBranch(first, state: path.state, depth: depth + 1),
+                            try canStart(first, state: path.state, following: path.pending)
+                        else {
                             continue backtrack
                         }
                         try push(.node(first, depth + 1), onto: &path)
@@ -172,7 +178,9 @@ extension CancellableMatcher {
                             try fork([.resetAlternative(nodes, 1, depth + 1)], from: path, into: &choices)
                             try push(.acceptedBranches(nodes, 1), onto: &path)
                         }
-                        guard try canStart(first, state: path.state, following: path.pending) else {
+                        guard admitsStructureBranch(first, state: path.state, depth: depth + 1),
+                            try canStart(first, state: path.state, following: path.pending)
+                        else {
                             continue backtrack
                         }
                         try push(.node(first, depth + 1), onto: &path)

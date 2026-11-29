@@ -26,7 +26,7 @@ struct CancellableMatcher {
     var restart = RegexRestart.next
     var lastRegionPruned = false
     var lastRegionThen = false
-    var acceleratesStructureRepetitions = false
+    var reducesStructureBacktracking = false
     var permit: @Sendable () -> Bool = {
         true
     }

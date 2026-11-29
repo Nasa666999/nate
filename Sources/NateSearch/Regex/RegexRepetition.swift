@@ -1,40 +1,125 @@
 import Foundation
 import NateCore
 
+enum RegexRepeatUnit {
+    case whitespace
+    case word
+}
+
 extension CancellableMatcher {
-    /// 业务作用：确定一个无捕获空白重复能否直接寻找后继字面，避免对同一空白段逐一回退。
-    /// 参数说明:
-    /// - repetition: 候选路径上的空白重复。
-    /// - path: 原状态及实际待执行的后继。
-    /// 返回：重复只消费普通空白类且紧接不属于该类的 ASCII 字面时为真。
-    func hasDisjointWhitespaceExit(_ repetition: RegexRepeat, on path: RegexPath) -> Bool {
-        guard acceleratesStructureRepetitions, repetition.canExpand, repetition.depth < 252,
-            case .characterClass("s", false, let ranges) = repetition.child, ranges.isEmpty,
-            case .node(var following, let depth)? = path.pending.last, depth < 253
-        else {
-            return false
-        }
-        if case .flags(_, _, _, let child) = following {
-            following = child
-        }
-        // ASCII 可见字面不与任何空白的大小写折叠值重叠。
-        guard case .literal(let unit) = following, (0x21...0x7E).contains(unit) else {
-            return false
-        }
-        return true
+    private enum RepeatExit {
+        case optional
+        case required
+        case unknown
     }
 
-    /// 业务作用：在不改变原捕获和范围的前提下，为已证明的空白续接寻找唯一可能的退出位置。
+    /// 业务作用：确定无捕获的字符类重复是否具有唯一可行的退出位置。
     /// 参数说明:
+    /// - repetition: 候选路径上的字符类重复。
+    /// - path: 原状态及实际待执行的后继。
+    /// 返回：续接必先消费该类之外的字符时返回可扫描的类，其它表达式走原回溯。
+    func exclusiveRepeatUnit(_ repetition: RegexRepeat, on path: RegexPath) -> RegexRepeatUnit? {
+        guard reducesStructureBacktracking, repetition.canExpand, repetition.depth < 244,
+            case .characterClass(let kind, false, let ranges) = repetition.child, ranges.isEmpty
+        else {
+            return nil
+        }
+        if kind == "s" {
+            guard case .node(var following, let depth)? = path.pending.last, depth < 253 else {
+                return nil
+            }
+            if case .flags(_, _, _, let child) = following {
+                following = child
+            }
+            // ASCII 可见字面不与任何空白的大小写折叠值重叠。
+            guard case .literal(let unit) = following, (0x21...0x7E).contains(unit) else {
+                return nil
+            }
+            return .whitespace
+        }
+        guard kind == "w" else {
+            return nil
+        }
+        var visits = 18
+        for next in path.pending.reversed().prefix(8) {
+            switch next {
+            case .capture, .modes:
+                continue
+            case .node(let node, let depth):
+                guard depth < 238 else {
+                    return nil
+                }
+                switch wordExit(node, visits: &visits) {
+                case .required: return .word
+                case .optional: continue
+                case .unknown: return nil
+                }
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    /// 业务作用：验证续接在进入任何控制分支前只能消费非单词字符，或显式交回后续检查。
+    /// 参数说明:
+    /// - node: 当前路径上按原顺序出现的语法节点。
+    /// - visits: 此候选共享的证明节点数。
+    /// 返回：消费必需、可以为空或无法证明。模式、控制动词和断言存在不确定性时保守退回。
+    private func wordExit(_ node: RegexNode, visits: inout Int) -> RepeatExit {
+        guard visits > 0 else {
+            return .unknown
+        }
+        visits -= 1
+        switch node {
+        case .empty, .directive:
+            return .optional
+        case .literal(let unit):
+            return unit < 128 && !word(unit) ? .required : .unknown
+        case .characterClass("s", false, let ranges) where ranges.isEmpty:
+            return .required
+        case .capture(_, let child), .flags(_, _, _, let child):
+            return wordExit(child, visits: &visits)
+        case .sequence(let nodes):
+            for child in nodes {
+                let result = wordExit(child, visits: &visits)
+                if result != .optional {
+                    return result
+                }
+            }
+            return .optional
+        case .repeatNode(let child, let minimum, let maximum, _, _):
+            if maximum == 0 {
+                return .optional
+            }
+            let result = wordExit(child, visits: &visits)
+            return minimum == 0 && result == .required ? .optional : result
+        default:
+            return .unknown
+        }
+    }
+
+    /// 业务作用：按实际字符类扫描，使完整续接从唯一可能匹配的边界开始。
+    /// 参数说明:
+    /// - unit: 续接已证明可直接扫描的基本字符类。
     /// - repetition: 当前重复的次数和上下限。
     /// - state: 原搜索路径状态。
     /// 返回：满足最低次数时推进到可进入后继的位置，否则保持当前路径失败。
-    mutating func consumeWhitespace(toExitOf repetition: RegexRepeat, state: inout MatchState) throws -> Bool {
+    mutating func consumeUnits(_ unit: RegexRepeatUnit, toExitOf repetition: RegexRepeat, state: inout MatchState)
+        throws -> Bool
+    {
         var position = state.position
         var count = repetition.count
         while position < inputEnd, count < repetition.maximum {
             try checkpoint()
-            guard let scalar = Unicode.Scalar(input[position]), CharacterSet.whitespacesAndNewlines.contains(scalar) else {
+            let current = input[position]
+            let allowed: Bool
+            switch unit {
+            case .whitespace:
+                allowed = Unicode.Scalar(current).map(CharacterSet.whitespacesAndNewlines.contains) == true
+            case .word:
+                allowed = word(current)
+            }
+            guard allowed else {
                 break
             }
             position += 1
@@ -53,7 +138,7 @@ extension CancellableMatcher {
     /// - path: 当前路径的原始位置、模式及待执行续接。
     /// 返回：断言行首的真实多行模式；有其它作用、深度不足或无法证明时为空。
     func anchoredExit(of repetition: RegexRepeat, on path: RegexPath) -> Bool? {
-        guard acceleratesStructureRepetitions, path.state.dot, !repetition.greedy, repetition.canExpand,
+        guard reducesStructureBacktracking, path.state.dot, !repetition.greedy, repetition.canExpand,
             repetition.count >= repetition.minimum, repetition.depth < 252,
             case .any = repetition.child,
             case .node(var following, let depth)? = path.pending.last, depth < 250

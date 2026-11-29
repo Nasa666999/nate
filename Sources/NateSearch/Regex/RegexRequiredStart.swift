@@ -74,6 +74,31 @@ enum RegexRequiredStart: Sendable, Equatable {
 }
 
 extension CancellableMatcher {
+    /// 业务作用：明确以字面开头的结构分支可以先检查该字形，免去分配必然失败的续接。
+    /// 参数说明:
+    /// - node: 即将按原有优先级进入的表达式分支。
+    /// - state: 不可变起点及实际大小写模式。
+    /// - depth: 分支在当前回溯路径中的深度。
+    /// 返回：首字面不可能匹配时为假。遇到其它前缀或临近深度门禁时交回原执行路径。
+    func admitsStructureBranch(_ node: RegexNode, state: MatchState, depth: Int) -> Bool {
+        guard reducesStructureBacktracking, depth < 253 else {
+            return true
+        }
+        var prefix = node
+        var sensitive = state.sensitive
+        if case .sequence(let children) = prefix, let first = children.first {
+            prefix = first
+        }
+        if case .flags(let flag, _, _, let child) = prefix {
+            sensitive = flag ?? sensitive
+            prefix = child
+        }
+        if case .literal(let unit) = prefix {
+            return admits(.literal(unit, sensitive: sensitive), at: state.position)
+        }
+        return true
+    }
+
     /// 业务作用：在当前目标范围复验结构规则共有的首条件，保留原扫描起点和完整匹配状态。
     /// 参数说明:
     /// - required: 已从完整规则证明的必要条件。
