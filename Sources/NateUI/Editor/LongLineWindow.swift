@@ -229,7 +229,7 @@ final class LongLineWindow: LongLineProjection {
             guard native.isSingleVisualLine, native.characterCount == upper,
                 abs(end.minX - start.minX - initialWidth) < 0.02,
                 abs(end.minY - start.minY) < 0.01,
-                han?.provesHanKanaCarets(in: native) != false
+                han?.provesHanKanaCarets(in: native, startingAt: 0) != false
             else {
                 return nil
             }
@@ -462,7 +462,7 @@ final class LongLineWindow: LongLineProjection {
             language: language,
             fontZoomAdjustment: fontZoomAdjustment,
             tabWidth: tabs?.tabWidth ?? han?.tabWidth ?? combining?.tabWidth ?? 4,
-            hanFont: han?.font,
+            hanFont: han?.font(at: lower),
             tabPhase: phase
         )
         let fullwidthKana = han?.includesKana == true
@@ -476,7 +476,7 @@ final class LongLineWindow: LongLineProjection {
                 !fullwidthKana
                     || (candidate.characterCount == upper - lower
                         && abs(candidate.height - native.height) < 0.02
-                        && han?.provesHanKanaCarets(in: candidate) != false),
+                        && han?.provesHanKanaCarets(in: candidate, startingAt: lower) != false),
                 combining == nil
                     || (candidate.characterCount == upper - lower
                         && abs(candidate.height - native.height) < 0.02)

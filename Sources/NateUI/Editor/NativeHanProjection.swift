@@ -140,7 +140,7 @@ struct NativeHanProjection {
             // 背景步距及其所有字形分组必须对应当前段首和实际字体，旧配置不能换算远端位置。
             guard let measured = NativeHanLineFont.hanAndKana(from: base, first: first),
                 let metrics = measured.hanKanaMetrics,
-                plain.hanKanaMetrics == (metrics.isUniform ? nil : metrics)
+                plain.hanKanaMetrics == (metrics.isUniform && !metrics.hasKanaContext ? nil : metrics)
             else {
                 return nil
             }
@@ -221,16 +221,29 @@ struct NativeHanProjection {
         return false
     }
 
+    /// 业务作用：原字节窗口从连续假名段中间开始时，沿逻辑行的检查点恢复原生字体选择。
+    /// 参数说明:
+    /// - character: 窗口首字符的相对原 UTF-16 位置。
+    /// 返回：适合当前窗口起点的真实字体及级联状态。
+    func font(at character: Int) -> NativeHanLineFont? {
+        if case .plain(let plain, _) = source, plain.hanKanaMetrics?.hasKanaContext == true {
+            return font?.startingKanaContext(plain.kanaContext(before: character))
+        }
+        return font
+    }
+
     /// 业务作用：验收混排视口的每个原生插入点，段末相同不能代替各个不同宽字形的位置。
     /// 参数说明:
     /// - layout: 已从同一原文裁剪的实际 TextKit 段落。
+    /// - character: 片段在完整逻辑行中的相对 UTF-16 起点。
     /// 返回：多步距混排的所有插入点一致，或当前正文没有该额外测量要求时为真。
-    func provesHanKanaCarets(in layout: LineLayout) -> Bool {
+    func provesHanKanaCarets(in layout: LineLayout, startingAt character: Int) -> Bool {
         guard case .plain(let plain, _) = source, let metrics = plain.hanKanaMetrics else {
             return true
         }
+        let context = plain.kanaContext(before: character)
         guard let row = layout.nativeLines.first, row.lower == 0,
-            let positions = metrics.caretPositions(in: layout.content.rendered.string.utf16),
+            let positions = metrics.caretPositions(in: layout.content.rendered.string.utf16, startingAt: context),
             positions.count == row.upper + 1
         else {
             return false

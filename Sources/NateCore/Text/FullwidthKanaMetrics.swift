@@ -103,10 +103,15 @@ public struct FullwidthKanaWrapMetrics: Sendable, Equatable {
 }
 
 struct EastAsianGlyphDistances: Sendable {
+    private struct Checkpoint: Sendable {
+        var counts = EastAsianGlyphMetrics.Counts()
+        var context = EastAsianGlyphMetrics.KanaContext.ordinary
+    }
+
     let metrics: EastAsianGlyphMetrics
     let width: Double
     private let text: PieceTree
-    private let checkpoints: [EastAsianGlyphMetrics.Counts]
+    private let checkpoints: [Checkpoint]
     private static let interval = 1024
 
     /// 业务作用：为已确认的三字节东亚文字建立实际字形步距的有界前缀计数。
@@ -117,8 +122,8 @@ struct EastAsianGlyphDistances: Sendable {
     /// 返回：只有整个原文计数成功才交付索引，取消和超时抛出错误。
     init(text: PieceTree, metrics: EastAsianGlyphMetrics, deadline: ContinuousClock.Instant) throws {
         let count = text.byteCount / 3
-        var counts = EastAsianGlyphMetrics.Counts()
-        var checkpoints = [counts]
+        var prefix = Checkpoint()
+        var checkpoints = [prefix]
         checkpoints.reserveCapacity(count / Self.interval + 1)
         var character = 0
         try text.forEachChunk(maximumBytes: 65_536) { chunk in
@@ -126,10 +131,11 @@ struct EastAsianGlyphDistances: Sendable {
             try PlainHanLine.requireTime(until: deadline)
             let bytes = chunk.bytes()
             for index in stride(from: 0, to: bytes.count, by: 3) {
-                counts.add(metrics.group(of: Self.scalar(in: bytes, at: index)))
+                let group = metrics.group(of: Self.scalar(in: bytes, at: index), context: &prefix.context)
+                prefix.counts.add(group)
                 character += 1
                 if character.isMultiple(of: Self.interval) {
-                    checkpoints.append(counts)
+                    checkpoints.append(prefix)
                 }
             }
         }
@@ -137,7 +143,7 @@ struct EastAsianGlyphDistances: Sendable {
         self.text = text
         self.metrics = metrics
         self.checkpoints = checkpoints
-        width = metrics.distance(total: count, counts: counts)
+        width = metrics.distance(total: count, counts: prefix.counts)
     }
 
     /// 业务作用：从固定行首到任意真实字符端点求完整距离，只读取一个索引间隔的原文。
@@ -152,13 +158,33 @@ struct EastAsianGlyphDistances: Sendable {
         if character == count {
             return width
         }
+        return metrics.distance(total: character, counts: prefix(at: character).counts)
+    }
+
+    /// 业务作用：裁剪发生在假名段内部时，沿原文恢复窗口起点继承的级联。
+    /// 参数说明:
+    /// - character: 同一逻辑行内的真实 UTF-16 端点。
+    /// 返回：窗口首字符之前的原文级联状态，行外位置为空。
+    func kanaContext(before character: Int) -> EastAsianGlyphMetrics.KanaContext? {
+        guard (0...text.utf16Count).contains(character) else {
+            return nil
+        }
+        return prefix(at: character).context
+    }
+
+    /// 业务作用：从附近共享检查点复原坐标与级联，依赖上下文的片段也不扫描前面整行。
+    /// 参数说明:
+    /// - character: 已经验证落在真实行范围内的完整端点。
+    /// 返回：到目标端点之前完整标量的宽度计数和最终假名段状态。
+    private func prefix(at character: Int) -> Checkpoint {
         let block = character / Self.interval
-        var counts = checkpoints[block]
+        var prefix = checkpoints[block]
         let bytes = text.bytes(in: ByteRange(block * Self.interval * 3, character * 3))
         for index in stride(from: 0, to: bytes.count, by: 3) {
-            counts.add(metrics.group(of: Self.scalar(in: bytes, at: index)))
+            let group = metrics.group(of: Self.scalar(in: bytes, at: index), context: &prefix.context)
+            prefix.counts.add(group)
         }
-        return metrics.distance(total: character, counts: counts)
+        return prefix
     }
 
     /// 业务作用：从横向距离定位某一有界原生片段，不访问此前所有正文。
@@ -177,7 +203,7 @@ struct EastAsianGlyphDistances: Sendable {
         var upper = checkpoints.count
         while lower + 1 < upper {
             let middle = lower + (upper - lower) / 2
-            let distance = metrics.distance(total: middle * Self.interval, counts: checkpoints[middle])
+            let distance = metrics.distance(total: middle * Self.interval, counts: checkpoints[middle].counts)
             if distance <= x {
                 lower = middle
             }
@@ -186,11 +212,12 @@ struct EastAsianGlyphDistances: Sendable {
             }
         }
         var character = lower * Self.interval
-        var counts = checkpoints[lower]
+        var prefix = checkpoints[lower]
         let bytes = text.bytes(in: ByteRange(character * 3, min(count, character + Self.interval) * 3))
         for index in stride(from: 0, to: bytes.count, by: 3) {
-            counts.add(metrics.group(of: Self.scalar(in: bytes, at: index)))
-            if metrics.distance(total: character + 1, counts: counts) > x {
+            let group = metrics.group(of: Self.scalar(in: bytes, at: index), context: &prefix.context)
+            prefix.counts.add(group)
+            if metrics.distance(total: character + 1, counts: prefix.counts) > x {
                 break
             }
             character += 1

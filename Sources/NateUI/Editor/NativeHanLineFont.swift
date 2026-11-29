@@ -23,6 +23,7 @@ struct NativeHanLineFont {
     private let script: Script
     private var kana: NativeFullwidthKanaFont? = nil
     private var hanKana: NativeHanKanaFont? = nil
+    private var kanaContext: EastAsianGlyphMetrics.KanaContext = .ordinary
     private static var measured: [Proof: Self] = [:]
     private static var rejected: Set<Proof> = []
 
@@ -177,6 +178,16 @@ struct NativeHanLineFont {
         hanKana?.metrics
     }
 
+    /// 业务作用：从逻辑行内部裁剪时继承真实假名段的级联。
+    /// 参数说明:
+    /// - context: 当前原字节窗口前的原文假名状态。
+    /// 返回：同一字体度量及从当前原文状态开始的属性选择。
+    func startingKanaContext(_ context: EastAsianGlyphMetrics.KanaContext) -> Self {
+        var current = self
+        current.kanaContext = context
+        return current
+    }
+
     /// 业务作用：后台只使用当前物理行的真实假名字宽，不传递 AppKit 字体对象。
     /// 参数说明: 无。
     /// 返回：该行经原生级联确认的全角假名字宽。
@@ -229,8 +240,20 @@ struct NativeHanLineFont {
     /// - value: 已读取的单个有界窗口属性字符串，其 UTF-16 坐标对应完整原字节。
     /// 返回：在原字节对应的显示范围设置已证实的级联，保留其它文字的原生字体属性。
     func apply(to value: NSMutableAttributedString) {
-        if let rendering = kana?.rendering ?? hanKana?.rendering {
-            rendering.apply(to: value)
+        if let kana {
+            kana.rendering.apply(to: value)
+            return
+        }
+        if let hanKana {
+            var context = kanaContext
+            if let alternate = hanKana.alternateRendering {
+                hanKana.rendering.apply(to: value, alternate: alternate) { scalar in
+                    hanKana.metrics.usesAlternateKana(scalar, context: &context)
+                }
+            }
+            else {
+                hanKana.rendering.apply(to: value)
+            }
             return
         }
         if script != .han {

@@ -87,17 +87,30 @@ struct NativeEastAsianGlyphFont {
     /// 业务作用：按实际原标量为裁剪视口复现完整物理行的字形级联。
     /// 参数说明:
     /// - value: 保留原字节映射的完整视口属性文本。
+    /// - alternate: 当前物理行确认的次级假名级联。
+    /// - usesAlternate: 按原文字形顺序推进并选择次级级联的函数。
     /// 返回：仅更改已确认字体的显示属性，原文字节和原生字符位置不变。
-    func apply(to value: NSMutableAttributedString) {
+    func apply(
+        to value: NSMutableAttributedString,
+        alternate: Self? = nil,
+        usesAlternate: ((UInt16) -> Bool)? = nil
+    ) {
+        let available = fonts + (alternate?.fonts ?? [])
         var previous: Int?
         var start = 0
         for (index, scalar) in value.string.utf16.enumerated() {
-            let current = fontIndices[scalar]
+            let current: Int?
+            if usesAlternate?(scalar) == true, let alternate, let slot = alternate.fontIndices[scalar] {
+                current = fonts.count + slot
+            }
+            else {
+                current = fontIndices[scalar]
+            }
             if current != previous {
                 if let previous {
                     value.addAttribute(
                         .font,
-                        value: fonts[previous],
+                        value: available[previous],
                         range: NSRange(location: start, length: index - start)
                     )
                 }
@@ -106,7 +119,7 @@ struct NativeEastAsianGlyphFont {
             }
         }
         if let previous {
-            value.addAttribute(.font, value: fonts[previous], range: NSRange(location: start, length: value.length - start))
+            value.addAttribute(.font, value: available[previous], range: NSRange(location: start, length: value.length - start))
         }
     }
 

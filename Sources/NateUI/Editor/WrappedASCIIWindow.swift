@@ -148,7 +148,8 @@ final class WrappedASCIIWindow: LongLineProjection {
             guard wordIndex?.usesHanAndKanaFont == true, ideographs.range == range,
                 ideographs.matches(snapshot.text),
                 let measured = NativeHanLineFont.hanAndKana(from: actual, first: first),
-                measured.hanKanaMetrics?.isUniform == true, ideographs.hanKanaMetrics == nil
+                let metrics = measured.hanKanaMetrics, metrics.isUniform, !metrics.hasKanaContext,
+                ideographs.hanKanaMetrics == nil
             else {
                 return nil
             }

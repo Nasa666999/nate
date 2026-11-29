@@ -242,7 +242,7 @@ public struct PlainHanLine: Sendable {
         }
         try Self.requireTime(until: deadline)
         var measured = self
-        if metrics.isUniform {
+        if metrics.isUniform && !metrics.hasKanaContext {
             measured.glyphDistances = nil
         }
         else {
@@ -256,6 +256,17 @@ public struct PlainHanLine: Sendable {
     /// 返回：混排行采用的多步距表，同宽行及其它正文为空。
     public var hanKanaMetrics: EastAsianGlyphMetrics? {
         containsHanAndKana ? glyphDistances?.metrics : nil
+    }
+
+    /// 业务作用：让有界原生窗口继承原文中从汉字到连续假名的真实字体状态。
+    /// 参数说明:
+    /// - character: 窗口开始前的完整原始 UTF-16 端点。
+    /// 返回：重排该端点时的假名段起始状态。
+    public func kanaContext(before character: Int) -> EastAsianGlyphMetrics.KanaContext {
+        guard hanKanaMetrics?.hasKanaContext == true else {
+            return .ordinary
+        }
+        return glyphDistances?.kanaContext(before: character) ?? .ordinary
     }
 
     /// 业务作用：保留物理行首对原生级联的决定权，裁剪视口不能以自己的首字代替。

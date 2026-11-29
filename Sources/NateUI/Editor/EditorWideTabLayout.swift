@@ -685,7 +685,7 @@ extension EditorView {
                     let measurement: (@Sendable () throws -> PlainHanLine?)?
                     if plain.containsHanAndKana {
                         if let metrics = NativeHanLineFont.hanAndKana(from: actual, first: first)?.hanKanaMetrics,
-                            !metrics.isUniform
+                            !metrics.isUniform || metrics.hasKanaContext
                         {
                             measurement = { try plain.measuringHanAndKana(with: metrics, deadline: deadline) }
                         }
@@ -1081,10 +1081,10 @@ extension EditorView {
         }
         else if snapshot.text.containsHanAndKana(in: range) {
             let lead = snapshot.text.text(in: ByteRange(range.lower, range.lower + 3))
-            // 当前软换行按等步距记录，字体宽度不同不能复用同一个列数。
+            // 当前固定列数软换行还要求级联不依赖视口起点前的连续假名状态。
             guard let first = lead.utf16.first,
                 let mix = NativeHanLineFont.hanAndKana(from: font, first: first),
-                mix.hanKanaMetrics?.isUniform == true
+                let metrics = mix.hanKanaMetrics, metrics.isUniform, !metrics.hasKanaContext
             else {
                 return (nil, nil)
             }
