@@ -114,8 +114,11 @@ struct DirectoryPlan: Sendable {
             text: tree,
             encoding: loaded.encoding,
             catalog: catalog,
+            protectsOriginalByteSequences: true,
             permit: { !token.isCancelled }
         )
+        // 在创建原字节副本前检查同一代码页是否会改写不唯一的原始序列。
+        try content.verifyOriginalByteRoundTrip(in: loaded.originalBytes, permit: { !token.isCancelled })
         try token.check()
         let backup = url.deletingLastPathComponent().appendingPathComponent(
             url.lastPathComponent + "." + UUID().uuidString + ".nate-backup"

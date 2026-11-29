@@ -220,6 +220,15 @@ public struct CoordinatedFileAccess: Sendable {
             coordinated in
             try validate(coordinated, requested: url, permit: permit)
             if let backup, let expected {
+                // 可能改写合法替代序列的保存必须在产生备份或临时文件前停止。
+                if content.originalByteVerifier() != nil {
+                    try FileStorage.verifyOriginalForSave(
+                        content,
+                        at: url,
+                        expected: expected,
+                        permit: permit
+                    )
+                }
                 observe(.preservingBackup)
                 do {
                     try backup.store.preserve(

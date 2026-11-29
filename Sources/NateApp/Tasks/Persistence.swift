@@ -75,6 +75,7 @@ extension ApplicationController {
         let snapshot = document.buffer.snapshot
         let changeSavePoint = document.buffer.changeHistorySavePoint()
         let encoding = document.encoding
+        let protectsOriginalByteSequences = encoding == document.savedEncoding
         let baseline = document.baseline
         let generation = document.targetGeneration
         document.state = "保存中"
@@ -113,6 +114,7 @@ extension ApplicationController {
                             text: snapshot.text,
                             encoding: encoding,
                             catalog: catalog,
+                            protectsOriginalByteSequences: protectsOriginalByteSequences,
                             permit: { !request.permission.isCancelled }
                         )
                         return try self.fileOperations.write(

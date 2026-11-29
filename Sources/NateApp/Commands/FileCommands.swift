@@ -219,6 +219,7 @@ extension ApplicationController {
         let snapshot = document.buffer.snapshot
         let changeSavePoint = copy ? nil : document.buffer.changeHistorySavePoint()
         let encoding = document.encoding
+        let savedEncoding = document.savedEncoding
         // 只读切换撤销尚未发布的显式保存，替换已完成时仍确认实际保存点。
         let permit = CancellationToken()
         let request = fileOperations.begin(
@@ -294,12 +295,14 @@ extension ApplicationController {
                 releaseTarget(target.path, owner: request.id)
             }
             let backup = try saveBackupRequest(request)
+            let protectsOriginalByteSequences = savingOriginal && encoding == savedEncoding
             let result = try await fileIO.run {
                 try self.fileOperations.perform(request) {
                     let content = try FileWriteContent(
                         text: snapshot.text,
                         encoding: encoding,
                         catalog: catalog,
+                        protectsOriginalByteSequences: protectsOriginalByteSequences,
                         permit: { !request.permission.isCancelled }
                     )
                     return try self.fileOperations.write(

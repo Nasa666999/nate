@@ -11,16 +11,20 @@ struct FileDecodingFormat {
 struct FileTextDecoder {
     private let encoding: TextEncoding
     private let table: LegacyCodePage?
+    private let catalog: LegacyCodecCatalog?
+    private let checksCanonicalBytes: Bool
     private var fragments: [PieceTree] = []
     private var pending = Data()
     private var offset = 0
+    private(set) var firstNoncanonicalByte: Int?
 
     /// 业务作用：固定流式文件解释的具体规则；额外显式系统代码页仍使用其完整原文转换语义。
     /// 参数说明:
     /// - encoding: 已选的具体代码页，BOM 已由文件首部处理。
     /// - catalog: 随包严格映射。
+    /// - checksCanonicalBytes: 核对原字节能否逐字节回写时仅记录差异位置，无需累积旧正文树。
     /// 返回：已支持连续分块的解码器；状态未知的额外系统编码返回空。
-    init?(_ encoding: TextEncoding, catalog: LegacyCodecCatalog?) {
+    init?(_ encoding: TextEncoding, catalog: LegacyCodecCatalog?, checksCanonicalBytes: Bool = false) {
         let table = catalog?.table(for: encoding.codePage)
         guard table != nil || TextEncoding.available.contains(where: { $0.codePage == encoding.codePage })
         else {
@@ -28,6 +32,8 @@ struct FileTextDecoder {
         }
         self.encoding = encoding
         self.table = table
+        self.catalog = catalog
+        self.checksCanonicalBytes = checksCanonicalBytes
     }
 
     /// 业务作用：只向正文树追加完整字符，尚未完成的序列留到下一次原字节读取。
@@ -61,22 +67,34 @@ struct FileTextDecoder {
     private mutating func decode(_ data: Data, last: Bool) throws {
         let decoded: (text: String, consumed: Int)
         if let table {
-            decoded = try data.withUnsafeBytes { bytes in
+            let result = try data.withUnsafeBytes { bytes in
                 try table.decode(
                     bytes.bindMemory(to: UInt8.self),
                     page: encoding.codePage,
                     offset: offset,
-                    last: last
+                    last: last,
+                    checksCanonicalBytes: checksCanonicalBytes
                 )
             }
+            firstNoncanonicalByte = firstNoncanonicalByte ?? result.firstNoncanonicalByte
+            decoded = (result.text, result.consumed)
         }
         else {
             let length =
                 last ? data.count : data.withUnsafeBytes { completePrefix($0.bindMemory(to: UInt8.self)) }
             let text = length == 0 ? "" : try encoding.decode(data.prefix(length))
             decoded = (text, length)
+            if checksCanonicalBytes && length > 0 && firstNoncanonicalByte == nil {
+                // 系统实现同样可能有多个字节序列映射到同一字符，按实际严格编码核对已完成的原段。
+                let original = data.prefix(length)
+                let reencoded = (try? encoding.encode(text, catalog: catalog)) ?? Data()
+                if original != reencoded {
+                    let equalPrefix = zip(original, reencoded).prefix { $0.0 == $0.1 }.count
+                    firstNoncanonicalByte = offset + equalPrefix
+                }
+            }
         }
-        if !decoded.text.isEmpty {
+        if !checksCanonicalBytes && !decoded.text.isEmpty {
             fragments.append(PieceTree(decoded.text))
         }
         offset += decoded.consumed

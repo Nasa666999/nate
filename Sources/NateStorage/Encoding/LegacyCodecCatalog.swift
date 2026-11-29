@@ -4,6 +4,7 @@ import NateCore
 struct LegacyCodePage: Sendable {
     let decoded: [UInt32: UInt32]
     let encoded: [UInt32: UInt32]
+    let hasNoncanonicalBytes: Bool
 
     /// 业务作用：在完成的源字符位置切块，沿用代码页表决定单字节与双字节解释。
     /// 参数说明:
@@ -11,25 +12,31 @@ struct LegacyCodePage: Sendable {
     /// - page: 实际代码页，用于非法序列说明。
     /// - offset: 当前原文块在去除 BOM 后的字节位置。
     /// - last: 已确认到达原文末尾时为真。
-    /// 返回：严格解码的文本和已消费长度；最多留一个首字节给下一块，末尾截断失败。
+    /// - checksCanonicalBytes: 是否记录第一个无法按当前映射回写的原字节位置。
+    /// 返回：严格解码的文本、已消费长度及请求时的原字节位置；末尾截断失败。
     func decode(
         _ bytes: UnsafeBufferPointer<UInt8>,
         page: UInt32,
         offset: Int,
-        last: Bool
-    ) throws -> (text: String, consumed: Int) {
+        last: Bool,
+        checksCanonicalBytes: Bool = false
+    ) throws -> (text: String, consumed: Int, firstNoncanonicalByte: Int?) {
         var scalars = String.UnicodeScalarView()
-        scalars.reserveCapacity(bytes.count)
+        if !checksCanonicalBytes {
+            scalars.reserveCapacity(bytes.count)
+        }
         var index = 0
+        var firstNoncanonicalByte: Int?
         while index < bytes.count {
-            let single = UInt32(1 << 24) | UInt32(bytes[index])
-            var value = decoded[single]
+            let start = index
+            var key = UInt32(1 << 24) | UInt32(bytes[index])
+            var value = decoded[key]
             if value != nil {
                 index += 1
             }
             else if index + 1 < bytes.count {
-                let double = UInt32(2 << 24) | UInt32(bytes[index]) << 8 | UInt32(bytes[index + 1])
-                value = decoded[double]
+                key = UInt32(2 << 24) | UInt32(bytes[index]) << 8 | UInt32(bytes[index + 1])
+                value = decoded[key]
                 index += 2
             }
             else if !last {
@@ -39,9 +46,14 @@ struct LegacyCodePage: Sendable {
             guard let value, let scalar = Unicode.Scalar(value) else {
                 throw NateError.message("CP\(page) 在字节 \(offset + index) 处包含非法或截断序列。")
             }
-            scalars.append(scalar)
+            if checksCanonicalBytes && firstNoncanonicalByte == nil && encoded[value] != key {
+                firstNoncanonicalByte = offset + start
+            }
+            if !checksCanonicalBytes {
+                scalars.append(scalar)
+            }
         }
-        return (String(scalars), index)
+        return (String(scalars), index, firstNoncanonicalByte)
     }
 }
 
@@ -83,7 +95,12 @@ public struct LegacyCodecCatalog: Sendable {
                     encoded[scalar] = key
                 }
             }
-            tables[page] = LegacyCodePage(decoded: decoded, encoded: encoded)
+            let hasNoncanonicalBytes = decoded.contains { encoded[$0.value] != $0.key }
+            tables[page] = LegacyCodePage(
+                decoded: decoded,
+                encoded: encoded,
+                hasNoncanonicalBytes: hasNoncanonicalBytes
+            )
         }
         self.tables = tables
     }

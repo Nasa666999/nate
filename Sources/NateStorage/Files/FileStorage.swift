@@ -219,9 +219,7 @@ public enum FileStorage {
         let publishedPath = target.path
         // 符号链接仅写确认过的目标；删除或换目标都必须先重新授权。
         if let expected {
-            guard try baseline(url, permit: permit) == expected else {
-                throw NateError.message("外部冲突：磁盘身份或内容已经改变，自动保存已暂停。")
-            }
+            try verifyOriginalForSave(content, at: url, expected: expected, permit: permit)
             var metadata = stat()
             guard stat(target.path, &metadata) == 0 else {
                 throw posix("无法复验原文件身份")
