@@ -41825,7 +41825,164 @@
       "while",
       "xor",
       "yield"
-    ]
+    ],
+    "keywordGroups": {
+      "instre1": [
+        "addr",
+        "and",
+        "as",
+        "asm",
+        "bind",
+        "block",
+        "break",
+        "case",
+        "cast",
+        "concept",
+        "const",
+        "continue",
+        "converter",
+        "defer",
+        "discard",
+        "distinct",
+        "div",
+        "do",
+        "elif",
+        "else",
+        "end",
+        "enum",
+        "except",
+        "export",
+        "finally",
+        "for",
+        "from",
+        "func",
+        "if",
+        "import",
+        "in",
+        "include",
+        "interface",
+        "is",
+        "isnot",
+        "iterator",
+        "let",
+        "macro",
+        "method",
+        "mixin",
+        "mod",
+        "nil",
+        "not",
+        "notin",
+        "object",
+        "of",
+        "or",
+        "out",
+        "proc",
+        "ptr",
+        "raise",
+        "ref",
+        "return",
+        "shl",
+        "shr",
+        "static",
+        "template",
+        "try",
+        "tuple",
+        "type",
+        "using",
+        "var",
+        "when",
+        "while",
+        "xor",
+        "yield"
+      ]
+    },
+    "lexicalStyles": {
+      "0": {
+        "foreground": "#808080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "1": {
+        "foreground": "#007F00",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "2": {
+        "foreground": "#007F7F",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "3": {
+        "foreground": "#7F007F",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "4": {
+        "foreground": "#7F007F",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "5": {
+        "foreground": "#00007F",
+        "background": "#FFFFFF",
+        "fontStyle": 1
+      },
+      "6": {
+        "foreground": "#7F0000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "7": {
+        "foreground": "#7F0000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "8": {
+        "foreground": "#0000FF",
+        "background": "#FFFFFF",
+        "fontStyle": 1
+      },
+      "9": {
+        "foreground": "#007F7F",
+        "background": "#FFFFFF",
+        "fontStyle": 1
+      },
+      "10": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 1
+      },
+      "11": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "12": {
+        "foreground": "#7F7F7F",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "13": {
+        "foreground": "#000000",
+        "background": "#E0C0E0",
+        "fontStyle": 0
+      },
+      "14": {
+        "foreground": "#407090",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "15": {
+        "foreground": "#805000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "16": {
+        "foreground": "#808080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      }
+    }
   },
   {
     "id": "nncrontab",

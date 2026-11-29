@@ -290,5 +290,14 @@
     "licenseFile": "Lexilla-LICENSE.txt",
     "copyright": "Copyright 2003 - 2005 by Angelo Mandato <angelo [at] spaceblue [dot] com>",
     "implementation": "NSIS 安装脚本的原生词法与折叠规则的 Swift 适配"
+  },
+  "nimLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexNim.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "copyright": "Copyright 1998-2001 by Neil Hodgson <neilh@scintilla.org>",
+    "authors": ["Jad Altahan"],
+    "implementation": "Nim 原生数字、字面、注释、声明名称与缩进折叠的 Swift 适配"
   }
 }

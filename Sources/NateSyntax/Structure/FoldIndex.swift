@@ -30,6 +30,7 @@ public struct FoldIndex: Sendable {
             "python", "ini", "props", "diff", "registry", "ihex", "tex", "latex", "yaml", "lua", "mssql",
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
             "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis",
+            "nim",
         ]
         .contains(
             language?.id ?? ""
@@ -61,7 +62,7 @@ public struct FoldIndex: Sendable {
                 "python", "ini", "props", "diff", "c", "cpp", "registry", "ihex", "tex", "latex", "lisp",
                 "scheme", "rust", "yaml", "powershell", "objc", "r", "lua", "mssql", "sql", "css", "toml",
                 "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html", "ruby",
-                "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis",
+                "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim",
             ].contains(
                 language?.id ?? ""
             ) || language?.usesSharedCLexer == true || basic != nil || udl != nil
@@ -101,6 +102,9 @@ public struct FoldIndex: Sendable {
                 language: language,
                 deadline: deadline
             )
+        }
+        else if let language, language.id == "nim" {
+            candidates = try NimFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
         }
         else if let language, language.id == "nsis" {
             candidates = try NSISFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
