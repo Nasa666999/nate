@@ -30,12 +30,20 @@ struct NativeOrderedWordRules: Sendable {
         /// 业务作用：在单一有序组内为字面拼写或前缀提供完整分类依据。
         /// 参数说明:
         /// - word: 已按当前词法比较规则归一的原字节名称。
+        /// - acceptsPrefixes: 此组允许使用原生前缀语义时为真。
         /// - budget: 文件词法和词表查询的共同额度。
         /// 返回：组内有精确或前缀匹配时为真，额度失效则中止扫描。
-        func contains(_ word: [UInt8], budget: inout ANSILexingBudget) throws -> Bool {
+        func contains(
+            _ word: [UInt8],
+            acceptsPrefixes: Bool = true,
+            budget: inout ANSILexingBudget
+        ) throws -> Bool {
             try budget.consume()
             if spellings.contains(word) {
                 return true
+            }
+            guard acceptsPrefixes else {
+                return false
             }
             for length in prefixLengths {
                 try budget.consume()
@@ -156,14 +164,16 @@ struct NativeOrderedWordRules: Sendable {
     /// 参数说明:
     /// - bytes: 原字节名称，调用方已移除不参与查询的语法前缀。
     /// - position: 当前语法区域对应的词表次序。
+    /// - acceptsPrefixes: 当前组为支持前缀的原生词表时为真，精确用户标识符组为假。
     /// - budget: 分类及词表查找的共同额度。
     /// 返回：实际组内匹配为真，额度失效时抛错。
     func contains(
         _ bytes: ArraySlice<UInt8>,
         in position: Int,
+        acceptsPrefixes: Bool = true,
         budget: inout ANSILexingBudget
     ) throws -> Bool {
         let word = Array(bytes.prefix(comparisonBytes).prefix(while: { $0 != 0 }))
-        return try groups[position].contains(word, budget: &budget)
+        return try groups[position].contains(word, acceptsPrefixes: acceptsPrefixes, budget: &budget)
     }
 }

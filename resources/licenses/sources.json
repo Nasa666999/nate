@@ -382,5 +382,15 @@
       "Neil Hodgson"
     ],
     "implementation": "Haskell 使用的原生 Unicode 字符类别和源标量范围"
+  },
+  "gdscriptLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexGDScript.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": [
+      "Neil Hodgson"
+    ],
+    "implementation": "GDScript Unicode XID、声明名称、节点路径和实际缩进折叠的 Swift 适配"
   }
 }
