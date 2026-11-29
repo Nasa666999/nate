@@ -185,12 +185,52 @@ private struct OutlineScanner {
         roots.sort {
             $0.range.lower < $1.range.lower
         }
+        if definition.usesBundledPresentation {
+            roots = try mergeRootGroups(roots)
+        }
         return FunctionOutline(
             documentID: snapshot.id,
             revision: snapshot.revision,
             definitionID: definition.id,
             symbols: roots
         )
+    }
+
+    /// 业务作用：把随包规则提取的同名顶层分组归到首个声明，分散声明的方法仍各自导航。
+    /// 参数说明:
+    /// - symbols: 已按原文位置排序的根条目。
+    /// 返回：原始 UTF-8 同名分组合并后的条目。超出计算预算时抛错。
+    mutating func mergeRootGroups(_ symbols: [FunctionSymbol]) throws -> [FunctionSymbol] {
+        var firstIndex: [Data: Int] = [:]
+        var additions: [Int: [FunctionSymbol]] = [:]
+        var result: [FunctionSymbol] = []
+        for (ordinal, symbol) in symbols.enumerated() {
+            if ordinal.isMultiple(of: 256) {
+                try checkpoint()
+            }
+            if symbol.isContainer {
+                // 保留规则捕获的字节身份，避免显示相似的两个限定名被错误合并。
+                let name = Data(symbol.name.utf8)
+                if let index = firstIndex[name] {
+                    additions[index, default: []].append(contentsOf: symbol.children)
+                    continue
+                }
+                firstIndex[name] = result.count
+            }
+            result.append(symbol)
+        }
+        for (index, members) in additions {
+            try checkpoint()
+            let first = result[index]
+            let children = (first.children + members).sorted { $0.range.lower < $1.range.lower }
+            result[index] = FunctionSymbol(
+                name: first.name,
+                range: first.range,
+                isContainer: true,
+                children: children
+            )
+        }
+        return result
     }
 
     /// 业务作用：提取函数主规则并逐层收窄名称范围，外部类名规则形成独立分组。
