@@ -41,6 +41,8 @@ extension ApplicationController {
     /// 返回：所有偏好读取使用同一域，不读取文件、加载历史或保存默认值。
     func connectConfigurationDefaults(_ domain: UserDefaults) {
         finishWorkspaceTabCycle()
+        editorFramePersistence.pending?.cancel()
+        editorFramePersistence.pending = nil
         userConfiguration.generation = UUID()
         userConfiguration.defaults = domain
         recoveryStorage.loaded = false

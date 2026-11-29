@@ -12,7 +12,7 @@ extension EditorWindow {
     /// 业务作用：在原生主窗口创建时接入可切换标签区域，正文和候选继续使用原视图。
     /// 参数说明:
     /// - root: 当前窗口唯一布局根视图。
-    /// 返回：安装默认水平约束和有限多行高度回调，不建立另一个正文实例。
+    /// 返回：安装默认多行约束和有限高度回调，不建立另一个正文实例。
     func configureTabLayout(in root: NSView) {
         tabLayoutRoot = root
         tabHeight = tabs.heightAnchor.constraint(equalToConstant: 33)
@@ -25,7 +25,7 @@ extension EditorWindow {
             }
             self.tabHeight?.constant = height
         }
-        setDocumentTabLayout(.horizontal)
+        setDocumentTabLayout(.multiline)
     }
 
     /// 业务作用：用户选择布局后仅重新约束标签和正文区域，保留活动实例、视口、候选及克隆关系。

@@ -35,8 +35,20 @@ extension EditorWindow {
     /// - source: 当前实际持有原标签和视图位置的窗口。
     /// 返回：目标窗口保存待显示的位置，调用不会改变两个窗口的键盘焦点。
     public func receiveTabViewPosition(_ id: UUID, from source: EditorWindow) {
-        tabViewPositions[id] =
-            source.editor.document.id == id ? source.currentTabViewPosition() : source.tabViewPositions[id]
+        let visible = source.editorSplit.arrangedSubviews.lazy.compactMap {
+            ($0 as? NSScrollView)?.documentView as? EditorView
+        }.first { $0.document.id == id }
+        let view = source.editor.document.id == id ? source.editor : visible
+        tabViewPositions[id] = view?.sessionView() ?? source.tabViewPositions[id]
+    }
+
+    /// 业务作用：新拆出的窗口已经显示同一文档，直接安装从原窗口带来的独立位置。
+    /// 参数说明: 无。
+    /// 返回：恢复仍可核实的选择和滚动位置，保持新窗口的实际正文和焦点。
+    public func restoreTransferredTabViewPosition() {
+        if let container = editor.enclosingScrollView {
+            restoreTabViewPosition(in: container)
+        }
     }
 
     /// 业务作用：释放已经离开当前窗口的标签位置，防止关闭后重新打开时继承旧的选择。

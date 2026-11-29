@@ -65,16 +65,18 @@ extension ApplicationController {
         if let layout, (try? layout.validate()) != nil,
             layout.documentIDs == Set(existing.keys)
         {
-            let restored = layout.windows.compactMap {
+            let restored = layout.windows.enumerated().compactMap {
+                index,
                 session -> EditorWindow? in
                 guard let document = existing[session.primary.documentID] else {
                     return nil
                 }
                 let window = EditorWindow(document: document.buffer)
-                window.window?.setFrameAutosaveName("")
                 loadEditorPreferences(into: window)
                 let secondary = session.secondary.flatMap { existing[$0.documentID]?.buffer }
-                window.restoreWindowSession(session, secondaryDocument: secondary)
+                let display =
+                    index == layout.activeWindow ? previousEditorDisplay(matching: session.frame) : nil
+                window.restoreWindowSession(session, secondaryDocument: secondary, previousDisplay: display)
                 return window
             }
             if restored.count == layout.windows.count {
@@ -96,6 +98,7 @@ extension ApplicationController {
         }
         let window = EditorWindow(document: fallback.buffer)
         loadEditorPreferences(into: window)
+        restorePreferredEditorFrame(in: window)
         mainWindow = window
         connect(window)
         return window

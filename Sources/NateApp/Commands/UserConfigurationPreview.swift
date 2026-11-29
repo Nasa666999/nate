@@ -77,7 +77,7 @@ private enum UserConfigurationLabels {
         "copyLineWithoutSelection": "无选区复制与剪切整行",
         "dateTimeSettings": "日期时间格式",
         "delimiterSelectionSettings": "分隔符选择",
-        "documentTabLayout": "标签栏布局",
+        "documentTabLayout": "标签栏显示方式与位置",
         "editorDisplaySettings": "字体、外观与显示",
         "fileOpeningSettings": "文件与新建默认设置",
         "fontSize": "既有字号偏好",

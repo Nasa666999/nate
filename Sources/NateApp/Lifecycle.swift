@@ -37,6 +37,7 @@ extension ApplicationController {
     /// 返回：terminateLater 保持事件循环，保存结果确定后再回复系统。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard initialized else {
+            flushPreferredEditorFrame(from: mainWindow)
             return .terminateNow
         }
         if closing {
@@ -232,6 +233,7 @@ extension ApplicationController {
             instanceRequestTask?.cancel()
             searchTask?.cancel()
             resultNavigationTask?.cancel()
+            flushPreferredEditorFrame(from: mainWindow)
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

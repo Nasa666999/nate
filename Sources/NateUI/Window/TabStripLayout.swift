@@ -19,9 +19,10 @@ extension TabStrip {
         for group in stack.arrangedSubviews {
             ((group as? NSStackView)?.arrangedSubviews.first as? TabButton)?.orderIdentity = orderIdentity
         }
-        hasVerticalScroller = mode != .horizontal
         autohidesScrollers = true
         scrollerStyle = .overlay
+        hasHorizontalScroller = mode == .horizontal
+        hasVerticalScroller = mode != .horizontal
         contentView.scroll(to: .zero)
         layoutTabs()
     }
@@ -62,6 +63,7 @@ extension TabStrip {
         else {
             return
         }
+        let reflowed = layoutMode == .multiline && layoutPlan?.width != plan.width
         layoutPlan = plan
         stack.frame.size = NSSize(
             width: plan.width,
@@ -85,6 +87,9 @@ extension TabStrip {
         )
         reflectScrolledClipView(contentView)
         onRequiredHeight?(CGFloat(layoutMode == .multiline ? min(132, plan.height) : 33))
+        if reflowed, activeDrag == nil {
+            revealSelectedTab()
+        }
     }
 
     /// 业务作用：明确切换文档或布局后只滚动标签列表，让当前标签可见而不移动正文。

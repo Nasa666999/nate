@@ -104,11 +104,13 @@ extension ApplicationController {
             return panel != .results || !window.searchResults.isEditingInput
         }
         if id.hasPrefix("tabLayout:") {
-            guard let mode = DocumentTabLayout(rawValue: String(id.dropFirst("tabLayout:".count))) else {
+            guard !closing, mainWindow != nil,
+                let mode = DocumentTabLayout(rawValue: String(id.dropFirst("tabLayout:".count)))
+            else {
                 return false
             }
-            menuItem.state = mainWindow?.documentTabLayout == mode ? .on : .off
-            return !closing && mainWindow != nil
+            menuItem.state = currentDocumentTabLayoutPreference().isSelected(mode) ? .on : .off
+            return true
         }
         if id.hasPrefix("savedRun:") {
             return !closing && runCommands.ready && runCommands.task == nil

@@ -152,7 +152,7 @@ enum UserConfigurationSchema {
         case "languageTabSettings":
             _ = try payload(LanguageTabSettings.self, from: data, field: "settings")
         case "documentTabLayout":
-            _ = try payload(DocumentTabLayout.self, from: data, field: "layout")
+            _ = try DocumentTabLayoutPreference.decode(data)
         case "indentationSettings":
             _ = try payload(IndentationSettings.self, from: data, field: "settings")
         case "pairInsertionSettings":

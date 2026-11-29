@@ -23,7 +23,7 @@ public struct WindowSessionFrame: Codable, Sendable, Equatable {
     /// 业务作用：窗口与面板共用有界屏幕几何，避免把损坏数值送入原生排版。
     /// 参数说明: 无。
     /// 返回：坐标有限且大小在可解释范围时为真。
-    var isValid: Bool {
+    public var isValid: Bool {
         (-1_048_576...1_048_576).contains(x) && (-1_048_576...1_048_576).contains(y)
             && (1...65_536).contains(width) && (1...65_536).contains(height)
     }
@@ -127,6 +127,7 @@ public struct WindowSessionView: Codable, Sendable, Equatable {
 public struct WindowSession: Codable, Sendable, Equatable {
     public let tabs: [UUID]
     public let frame: WindowSessionFrame
+    public let display: WindowSessionFrame?
     public let primary: WindowSessionView
     public let secondary: WindowSessionView?
     public let verticalSplit: Bool
@@ -139,6 +140,7 @@ public struct WindowSession: Codable, Sendable, Equatable {
     /// 参数说明:
     /// - tabs: 此窗口按实际顺序持有的标签身份。
     /// - frame: 按屏幕坐标记录的窗口区域。
+    /// - display: 当时显示器的可见区域，旧归档可以省略。
     /// - primary: 第一正文视图。
     /// - secondary: 第二正文视图，单视图时为空。
     /// - verticalSplit: 为真时左右排列，否则上下排列。
@@ -156,10 +158,12 @@ public struct WindowSession: Codable, Sendable, Equatable {
         splitFraction: Double,
         secondaryFocused: Bool,
         inactiveViews: [WindowSessionView]? = nil,
-        panels: [WorkspacePanelSession]? = nil
+        panels: [WorkspacePanelSession]? = nil,
+        display: WindowSessionFrame? = nil
     ) {
         self.tabs = tabs
         self.frame = frame
+        self.display = display
         self.primary = primary
         self.secondary = secondary
         self.verticalSplit = verticalSplit
@@ -212,7 +216,7 @@ public struct WindowSessionLayout: Codable, Sendable, Equatable {
         for entry in windows {
             let tabs = Set(entry.tabs)
             guard (1...1024).contains(entry.tabs.count), tabs.count == entry.tabs.count,
-                entry.frame.isValid,
+                entry.frame.isValid, entry.display?.isValid != false,
                 (0...1).contains(entry.splitFraction), !entry.secondaryFocused || entry.secondary != nil
             else {
                 throw NateError.message("窗口尺寸、标签集合或分屏位置无效。")

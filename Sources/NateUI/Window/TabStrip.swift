@@ -22,6 +22,7 @@ final class TabStrip: NSScrollView {
     weak var dragSource: TabButton?
     weak var crossDropTarget: TabStrip?
     var crossDropGeneration: UUID?
+    var detachedTabPreview: NSPanel?
     var dragLocation = NSPoint.zero
     var dragTimer: Timer?
     var dragKeyMonitor: Any?

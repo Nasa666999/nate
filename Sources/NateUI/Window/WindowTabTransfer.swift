@@ -22,6 +22,14 @@ public struct WindowTabTransfer {
 }
 
 extension EditorWindow {
+    /// 业务作用：目标窗口定位使用源手势的真实前景结果。
+    /// 参数说明:
+    /// - point: 鼠标当前的实际屏幕坐标。
+    /// 返回：排除该手势临时提示后的屏幕窗口号。
+    public func frontWindowNumberForTabDrop(at point: NSPoint) -> Int {
+        tabs.frontWindowNumberForTabDrop(at: point)
+    }
+
     /// 业务作用：用目标窗口实际标签视口复验跨窗鼠标落点。
     /// 参数说明:
     /// - point: 当前原生屏幕坐标。

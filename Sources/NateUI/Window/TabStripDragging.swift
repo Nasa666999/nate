@@ -78,7 +78,7 @@ extension TabStrip {
     /// - source: 原始标题实例。
     /// - gesture: 按下序列的唯一手势身份。
     /// - event: 实际释放事件。
-    /// 返回：栏内重排或跨窗移动成功时发布一次计划，旧顺序和栏外释放只解除反馈。
+    /// 返回：栏内重排、跨窗合并或桌面拆分最多发布一次，失效落点只解除反馈。
     func finishTitleDrag(_ source: TabButton, gesture: UUID?, event: NSEvent) {
         layoutTabs()
         guard let gesture, let active = activeDrag, active.gesture == gesture else {
@@ -111,9 +111,14 @@ extension TabStrip {
             _ = windowOwner?.onTabTransfer?(transfer, targetWindow)
             return
         }
+        if detachedTabPreview != nil, canDetachTab(at: point) {
+            // 预览只用于呈现，必须复验当前释放位置；先解除手势，再交给工作区完成移动。
+            endTitleDrag(gesture)
+            _ = windowOwner?.onTabDetach?(active.documentID, active.order, point)
+            return
+        }
         guard event.windowNumber == window.windowNumber, bounds.contains(convert(location, from: nil)),
-            !canTransferTabs
-                || NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber
+            windowOwner == nil || frontWindowNumberForTabDrop(at: point) == window.windowNumber
         else {
             return
         }
@@ -152,6 +157,7 @@ extension TabStrip {
         dragSource = nil
         dropIndicator.isHidden = true
         clearCrossDrop()
+        clearDetachedTabPreview()
     }
 
     /// 业务作用：静止悬停时继续推进边缘滚动，失去窗口、来源或鼠标后及时解除手势。
@@ -184,39 +190,41 @@ extension TabStrip {
             }
     }
 
-    /// 业务作用：按屏幕落点选择当前栏或另一已登记标签栏，只有当前有效目标显示插入提示。
+    /// 业务作用：按屏幕落点提供真实标签插入标记或桌面跟随反馈。
     /// 参数说明: 无。
     /// 返回：只改变标签视口与标记，正文及活动身份保持原状。
     private func displayTitleDrop() {
-        if let window {
-            let point = window.convertPoint(toScreen: dragLocation)
-            if let destination = tabDropTarget(at: point), let targetWindow = destination.window {
-                dropIndicator.isHidden = true
-                if crossDropTarget !== destination {
-                    clearCrossDrop()
-                    crossDropTarget = destination
-                    crossDropGeneration = destination.orderIdentity
-                }
-                // 同一栏在悬停时换代，先隐藏旧提示，离开并重新进入后才能取得新目标。
-                if crossDropGeneration == destination.orderIdentity {
-                    destination.layoutTabs()
-                    destination.showTitleDrop(at: targetWindow.convertPoint(fromScreen: point))
-                }
-                else {
-                    destination.dropIndicator.isHidden = true
-                }
-                return
+        guard let window else {
+            return
+        }
+        let point = window.convertPoint(toScreen: dragLocation)
+        if let destination = tabDropTarget(at: point), let targetWindow = destination.window {
+            dropIndicator.isHidden = true
+            clearDetachedTabPreview()
+            if crossDropTarget !== destination {
+                clearCrossDrop()
+                crossDropTarget = destination
+                crossDropGeneration = destination.orderIdentity
             }
+            // 同一栏在悬停时换代，先隐藏旧提示，离开并重新进入后才能取得新目标。
+            if crossDropGeneration == destination.orderIdentity {
+                destination.layoutTabs()
+                destination.showTitleDrop(at: targetWindow.convertPoint(fromScreen: point))
+            }
+            else {
+                destination.dropIndicator.isHidden = true
+            }
+            return
         }
         clearCrossDrop()
+        if canDetachTab(at: point) {
+            dropIndicator.isHidden = true
+            showDetachedTabPreview(at: point)
+            return
+        }
+        clearDetachedTabPreview()
         // 目标可能被其它面板或应用的窗口盖住，不能在下方标签栏继续显示可投放提示。
-        if canTransferTabs, let window,
-            NSWindow.windowNumber(
-                at: window.convertPoint(toScreen: dragLocation),
-                belowWindowWithWindowNumber: 0
-            )
-                != window.windowNumber
-        {
+        if windowOwner != nil, frontWindowNumberForTabDrop(at: point) != window.windowNumber {
             dropIndicator.isHidden = true
             return
         }
@@ -233,6 +241,10 @@ extension TabStrip {
         }
         if event.windowNumber == window.windowNumber {
             return event.locationInWindow
+        }
+        if event.windowNumber == 0, event.window == nil, windowOwner?.onTabDetach != nil {
+            // 裸桌面事件的坐标属于屏幕，不能拿释放后的全局指针位置代替本次事件的落点。
+            return window.convertPoint(fromScreen: event.locationInWindow)
         }
         guard canTransferTabs, let eventWindow = event.window,
             NSApp.windows.contains(where: { $0 === eventWindow })

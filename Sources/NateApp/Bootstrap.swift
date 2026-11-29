@@ -97,6 +97,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
     var recovery: RecoveryStore?
     let recoveryStorage = RecoveryStorageRuntime()
     let windowRecovery = WorkspaceWindowRecovery()
+    let editorFramePersistence = WorkspaceEditorFramePersistence()
     let recoveryProgress = RecoveryProgressLedger()
     var saveBackupStore: SaveBackupStore?
     var saveBackupPolicy = SaveBackupPolicy()
@@ -494,6 +495,15 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
             if let window {
                 self?.closeWorkspaceWindow(window)
             }
+        }
+        window.onWindowFrameChange = {
+            [weak self, weak window] in
+            if let window {
+                self?.schedulePreferredEditorFrame(from: window)
+            }
+        }
+        window.onWindowFrameClose = {
+            [weak self, weak window] in self?.flushPreferredEditorFrame(from: window)
         }
         window.onWorkspaceFocus = {
             [weak self, weak window] in

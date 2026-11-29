@@ -42,11 +42,13 @@ extension ApplicationController {
         beginWorkspaceTabGroups()
         let target = document ?? newDocument(activateOnCreate: false)
         let window = EditorWindow(document: target.buffer)
-        window.window?.setFrameAutosaveName("")
         if let original = mainWindow?.window {
             window.window?.setFrameTopLeftPoint(
                 NSPoint(x: original.frame.minX + 24, y: original.frame.maxY - 24)
             )
+        }
+        else {
+            restorePreferredEditorFrame(in: window)
         }
         applyDisplaySettings(currentDisplaySettings(), to: window)
         window.setEditorTheme(themePreferences.compiled)
@@ -95,6 +97,7 @@ extension ApplicationController {
         cancelMacro()
         mainWindow = window
         activeID = document.id
+        schedulePreferredEditorFrame(from: window)
         rememberWorkspaceTab(document.id, in: window)
         refreshUI()
     }

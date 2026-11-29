@@ -10,6 +10,7 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     public var onTabAction: ((UUID, String) -> Void)?
     public var onTabDropTarget: ((NSPoint) -> EditorWindow?)?
     public var onTabTransfer: ((WindowTabTransfer, EditorWindow) -> Bool)?
+    public var onTabDetach: ((UUID, UUID, NSPoint) -> Bool)?
     public var onTabReorder: ((DocumentOrderMove) -> Bool)?
     /// 业务作用：工作区发布重排时复验实际标签栏的原顺序代次，顺序往返不能恢复旧手势资格。
     /// 参数说明: 无。
@@ -26,6 +27,8 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     public var onClipboardPaste: ((ClipboardPayload, Bool) -> Void)?
     public var onClipboardCopy: ((Bool, Bool) -> Void)?
     public var onWindowClose: (() -> Void)?
+    public var onWindowFrameChange: (() -> Void)?
+    public var onWindowFrameClose: (() -> Void)?
     public var onWorkspaceFocus: (() -> Void)?
     public var onIncrementalQuery: ((String, IncrementalSearchOptions) -> Void)?
     public var onIncrementalOptions: ((IncrementalSearchOptions) -> Void)?
@@ -77,6 +80,8 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         equalToConstant: Self.toolbarVisibleHeight
     )
     var tabViewPositions: [UUID: WindowSessionView] = [:]
+    var ordinaryEditorFrame: (frame: WindowSessionFrame, display: WindowSessionFrame?)?
+    var preservesOrdinaryEditorFrame = false
 
     /// 业务作用：组装工具栏、独立标签、编辑视口、结果面板和状态栏。
     /// 参数说明:
@@ -92,7 +97,6 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         )
         window.title = "Nate"
         window.minSize = NSSize(width: 640, height: 420)
-        window.setFrameAutosaveName("Nate.MainWindow")
         super.init(window: window)
         window.delegate = self
         let root = NSView()
@@ -300,6 +304,7 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
             self.onCommand?("selectionChanged")
         }
         window.center()
+        _ = currentEditorFrame()
         editor.refresh()
         documentMap.update(for: editor)
     }
@@ -450,23 +455,43 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// 业务作用：编辑窗口关闭时统一释放绑定的浮动工具，旧工具不能继续向工作区发出动作。
+    /// 业务作用：编辑窗口实际关闭时提交最后几何并释放所拥有的浮动工具。
     /// 参数说明:
     /// - notification: 当前编辑窗口的关闭通知。
-    /// 返回：所属独立容器全部收束。
+    /// 返回：保存当前窗口几何的意图并收束所属工具。
     public func windowWillClose(_ notification: Notification) {
         if notification.object as? NSWindow === window {
+            if let drag = tabs.activeDrag {
+                tabs.endTitleDrag(drag.gesture)
+            }
+            onWindowFrameClose?()
             panelDock.closeFloatingWindows()
         }
     }
 
-    /// 业务作用：窗口与分屏尺寸变化后，只重建各自的视口排版缓存。
+    /// 业务作用：工作区窗口移动时通知同一窗口的几何记录逻辑。
+    /// 参数说明:
+    /// - notification: 系统发出的窗口移动通知。
+    /// 返回：只有所属窗口移动后才通知持久化。
+    public func windowDidMove(_ notification: Notification) {
+        if notification.object as? NSWindow === window {
+            _ = currentEditorFrame()
+            onWindowFrameChange?()
+        }
+    }
+
+    /// 业务作用：窗口尺寸变化后重建视口排版缓存，并通知窗口几何记录。
     /// 参数说明:
     /// - notification: 系统窗口尺寸变化通知。
     /// 返回：软换行跟随实际可用宽度，正文与光标不被改写。
     public func windowDidResize(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else {
+            return
+        }
+        _ = currentEditorFrame()
         for container in editorSplit.arrangedSubviews {
             ((container as? NSScrollView)?.documentView as? EditorView)?.refresh()
         }
+        onWindowFrameChange?()
     }
 }

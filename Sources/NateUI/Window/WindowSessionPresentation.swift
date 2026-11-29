@@ -7,7 +7,7 @@ extension EditorWindow {
     /// - tabs: 此窗口按顺序登记的共享正文，用于复验隐藏标签的修订与位置。
     /// 返回：原生窗口和主编辑视图齐备时的窗口快照，尚未创建完整控件时为空。
     public func windowSession(tabs: [DocumentBuffer]) -> WindowSession? {
-        guard let window, let primary = scroll.documentView as? EditorView else {
+        guard let geometry = currentEditorFrame(), let primary = scroll.documentView as? EditorView else {
             return nil
         }
         let secondary =
@@ -16,7 +16,6 @@ extension EditorWindow {
         let extent = vertical ? editorSplit.bounds.width : editorSplit.bounds.height
         let primaryExtent = vertical ? scroll.frame.width : scroll.frame.height
         let available = max(1, extent - editorSplit.dividerThickness)
-        let frame = window.frame
         let visible = Set([primary.document.id, secondary?.document.id].compactMap { $0 })
         let inactive = tabs.compactMap {
             document -> WindowSessionView? in
@@ -30,14 +29,15 @@ extension EditorWindow {
         }
         return WindowSession(
             tabs: tabs.map(\.id),
-            frame: WindowSessionFrame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
+            frame: geometry.frame,
             primary: primary.sessionView(),
             secondary: secondary?.sessionView(),
             verticalSplit: vertical,
             splitFraction: min(1, max(0, primaryExtent / available)),
             secondaryFocused: editor === secondary,
             inactiveViews: inactive.isEmpty ? nil : inactive,
-            panels: panelDock.session()
+            panels: panelDock.session(),
+            display: geometry.display
         )
     }
 
@@ -45,18 +45,19 @@ extension EditorWindow {
     /// 参数说明:
     /// - session: 此窗口的原几何、分割比例和视图状态。
     /// - secondaryDocument: 第二视图对应的现有共享正文，单视图时为空。
+    /// - previousDisplay: 已与此会话几何匹配的原显示器可见区域，未知时为空。
     /// 返回：当前窗口建立原视图排列，失效修订的位置仍沿用该正文的当前合法状态。
-    public func restoreWindowSession(_ session: WindowSession, secondaryDocument: DocumentBuffer?) {
+    public func restoreWindowSession(
+        _ session: WindowSession,
+        secondaryDocument: DocumentBuffer?,
+        previousDisplay: WindowSessionFrame? = nil
+    ) {
         guard let window, let primary = scroll.documentView as? EditorView,
             primary.document.id == session.primary.documentID
         else {
             return
         }
-        let frame = session.frame
-        window.setFrame(
-            visibleRecoveryFrame(NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)),
-            display: false
-        )
+        restoreEditorFrame(session.frame, previousDisplay: session.display ?? previousDisplay)
         window.contentView?.layoutSubtreeIfNeeded()
         if let panels = session.panels {
             panelDock.restore(panels)
@@ -84,33 +85,6 @@ extension EditorWindow {
             uniquingKeysWith: { first, _ in first }
         )
         window.initialFirstResponder = editor
-    }
-
-    /// 业务作用：显示器断开或缩小后仍让还原的窗口出现于当前可访问屏幕。
-    /// 参数说明:
-    /// - frame: 已验证的原屏幕坐标。
-    /// 返回：尽量保持原位置和尺寸，超出可见区域时在最相关屏幕限位。
-    func visibleRecoveryFrame(_ frame: NSRect) -> NSRect {
-        let displays = NSScreen.screens.map(\.visibleFrame)
-        let enclosing = displays.first { $0.contains(frame) }
-        if enclosing != nil {
-            return frame
-        }
-        let display =
-            displays.max {
-                $0.intersection(frame).recoveryOverlap < $1.intersection(frame).recoveryOverlap
-            } ?? NSScreen.main?.visibleFrame
-        guard let display else {
-            return frame
-        }
-        let width = min(frame.width, display.width)
-        let height = min(frame.height, display.height)
-        return NSRect(
-            x: max(display.minX, min(frame.minX, display.maxX - width)),
-            y: max(display.minY, min(frame.minY, display.maxY - height)),
-            width: width,
-            height: height
-        )
     }
 }
 
@@ -168,14 +142,5 @@ extension EditorView {
                 EditorViewportAnchor(line: viewport.line, offset: viewport.offset, x: viewport.x)
             )
         }
-    }
-}
-
-extension NSRect {
-    /// 业务作用：以真实重叠面积选择还原窗口原本所在的屏幕。
-    /// 参数说明: 无。
-    /// 返回：相交区域面积，空交集为零。
-    fileprivate var recoveryOverlap: CGFloat {
-        isNull || isEmpty ? 0 : width * height
     }
 }

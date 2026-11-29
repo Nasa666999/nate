@@ -50,7 +50,14 @@ extension ApplicationController {
             guard let self, let window else {
                 return false
             }
-            return self.transferWorkspaceTab(transfer, from: window, to: destination)
+            return self.transferWorkspaceTab(transfer, from: window, to: destination, focusDestination: true)
+        }
+        window.onTabDetach = {
+            [weak self, weak window] id, generation, point in
+            guard let self, let window else {
+                return false
+            }
+            return self.detachWorkspaceTab(id, generation: generation, at: point, from: window)
         }
     }
 
@@ -59,12 +66,14 @@ extension ApplicationController {
     /// - transfer: 原文档身份、两侧顺序来源和目标插入位置。
     /// - source: 实际持有该标签的窗口。
     /// - destination: 接收标签的另一现有窗口。
+    /// - focusDestination: 鼠标直接投放时在成功后聚焦接收窗口。
     /// 返回：两侧原顺序与组合输入仍允许移动时为真，失效时保留原标签归属。
     @discardableResult
     func transferWorkspaceTab(
         _ transfer: WindowTabTransfer,
         from source: EditorWindow,
-        to destination: EditorWindow
+        to destination: EditorWindow,
+        focusDestination: Bool = false
     ) -> Bool {
         let id = transfer.documentID
         let sourceKey = ObjectIdentifier(source)
@@ -73,17 +82,20 @@ extension ApplicationController {
         guard !closing, source !== destination, isWorkspaceWindowAvailable(source),
             isWorkspaceWindowAvailable(destination), source.tabOrderIdentity == transfer.sourceGeneration,
             destination.tabOrderIdentity == transfer.destinationGeneration,
-            let sourceOrder = windowTabGroups[sourceKey], sourceOrder.contains(id),
+            let sourceOrder = windowTabGroups[sourceKey], let sourceIndex = sourceOrder.firstIndex(of: id),
             var newDestinationOrder = windowTabGroups[destinationKey],
             transfer.before.map({ newDestinationOrder.contains($0) }) != false,
             let document = documents.first(where: { $0.buffer.id == id && !$0.closing }),
-            source.finishCompositions(documentID: id), destination.editor.finishComposition()
+            source.finishCompositions(documentID: sourceOrder.count == 1 ? nil : id),
+            destination.editor.finishComposition()
         else {
             return false
         }
         let newSourceOrder = sourceOrder.filter { $0 != id }
         let sourceWasFocused = mainWindow === source && source.editor.document.id == id
-        if !newDestinationOrder.contains(id) {
+        let insertsTab = !newDestinationOrder.contains(id)
+        let alreadyDisplayingDocument = destination.editor.document.id == id
+        if insertsTab {
             destination.receiveTabViewPosition(id, from: source)
             let insertion = transfer.before.flatMap { newDestinationOrder.firstIndex(of: $0) }
             newDestinationOrder.insert(id, at: insertion ?? newDestinationOrder.count)
@@ -92,7 +104,11 @@ extension ApplicationController {
         guard activate(document.buffer.id, in: destination) else {
             return false
         }
-        if let next = newSourceOrder.first {
+        if insertsTab && alreadyDisplayingDocument {
+            destination.restoreTransferredTabViewPosition()
+        }
+        if !newSourceOrder.isEmpty {
+            let next = newSourceOrder[min(sourceIndex, newSourceOrder.count - 1)]
             source.retireDocument(id)
             if source.editor.document.id == id, !activate(next, in: source) {
                 // 原视图无法接管替代正文时保留原标签，目标已建立的共享视图仍可使用。
@@ -102,7 +118,7 @@ extension ApplicationController {
         }
         windowTabGroups[sourceKey] = newSourceOrder
         windowTabGroups[destinationKey] = newDestinationOrder
-        if sourceWasFocused || newSourceOrder.isEmpty && mainWindow === source {
+        if focusDestination || sourceWasFocused || newSourceOrder.isEmpty && mainWindow === source {
             selectWorkspaceWindow(destination)
             destination.window?.makeKeyAndOrderFront(nil)
         }
@@ -166,7 +182,7 @@ extension ApplicationController {
         guard !closing, isWorkspaceWindowAvailable(source) else {
             return nil
         }
-        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        let number = source.frontWindowNumberForTabDrop(at: point)
         return editorWindows.first {
             $0 !== source && $0.window?.windowNumber == number && $0.acceptsTabDrop(at: point)
         }
