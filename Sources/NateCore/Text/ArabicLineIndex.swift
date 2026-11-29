@@ -65,13 +65,14 @@ public struct ArabicLineIndex: Sendable {
     private static let targetCharacters = 2048
     private static let contextWords = 3
     private static let maximumMixedSectionCharacters = 8192
+    private static let asciiNumericPunctuation = Set("%+,-./:".utf8)
 
     /// 业务作用：用原文空格分隔相邻的阿拉伯文整形范围，沿实际字距建立右到左距离索引。
     /// 参数说明:
     /// - source: 以不可变正文保留真实 Unicode 标量的完整文档。
     /// - range: 排除实际物理换行的完整原字节范围。
     /// - deadline: 资格验证与全部整形衡量共同使用的截止。
-    /// - permitsLatinAndDigits: 允许横向窗口保留拉丁字母及支持的数字方向片段。
+    /// - permitsLatinAndDigits: 允许横向窗口保留拉丁字母、数字及支持的数字标点。
     /// - measure: 原生字形工具，第二参数为复验接缝所在的逻辑 UTF-16 位置。
     /// 返回：所有分段与相邻位置均能复现时提供完整索引，未知方向、组合或字体时为空。
     public init?(
@@ -86,7 +87,8 @@ public struct ArabicLineIndex: Sendable {
                 in: source,
                 range: range,
                 deadline: deadline,
-                permitsLatinAndDigits: permitsLatinAndDigits
+                permitsLatinAndDigits: permitsLatinAndDigits,
+                permitsNumericPunctuation: permitsLatinAndDigits
             )
         else {
             return nil
@@ -296,13 +298,15 @@ public struct ArabicLineIndex: Sendable {
     /// - source: 拥有完整当前物理行的固定正文。
     /// - range: 需要验证的完整原物理行。
     /// - deadline: 字节扫描和字体测量共用的实际截止。
-    /// - permitsLatinAndDigits: 是否允许有界的右到左、ASCII 字母及阿拉伯数字混排。
+    /// - permitsLatinAndDigits: 是否允许有界的数字、拉丁字母及数字标点混排。
+    /// - permitsNumericPunctuation: 采用不换行数字标点的原生复验流程时为真。
     /// 返回：真实段落边界及混排状态，方向控制、未知标量或方向作用域超出证据时为空。
     public static func sourceSections(
         in source: PieceTree,
         range: ByteRange,
         deadline: ContinuousClock.Instant,
-        permitsLatinAndDigits: Bool
+        permitsLatinAndDigits: Bool,
+        permitsNumericPunctuation: Bool = false
     ) throws -> (boundaries: [Boundary], mixed: Bool)? {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             range.count <= ASCIITabColumns.maximumBytes,
@@ -345,11 +349,23 @@ public struct ArabicLineIndex: Sendable {
                     if permitsLatinAndDigits,
                         (48...57).contains(first) || (65...90).contains(first)
                             || (97...122).contains(first)
+                            || permitsNumericPunctuation && asciiNumericPunctuation.contains(first)
                     {
                         hasMixed = true
                         acceptsMark = false
                         word += 1
                         offset += 1
+                        continue
+                    }
+                    if permitsLatinAndDigits, permitsNumericPunctuation, first == 0xE2,
+                        bytes.count - offset >= 3,
+                        bytes[offset + 1] == 0x88, bytes[offset + 2] == 0x92
+                    {
+                        // Unicode 负号参与原数字串的方向解析。保留 UTF-8 原字节和一个 UTF-16 单元。
+                        hasMixed = true
+                        acceptsMark = false
+                        word += 1
+                        offset += 3
                         continue
                     }
                     guard offset + 1 < bytes.count, (216...219).contains(first) else {
@@ -358,8 +374,10 @@ public struct ArabicLineIndex: Sendable {
                     let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
                     if permitsLatinAndDigits,
                         (0x0660...0x0669).contains(scalar) || (0x06F0...0x06F9).contains(scalar)
+                            || permitsNumericPunctuation
+                                && (scalar == 0x060C || (0x066A...0x066C).contains(scalar))
                     {
-                        // 两种原生数字都需要实际双向上下文，自身不构成长行整形锚点。
+                        // 数字和原生分隔符共同参与真实双向解析，自身不构成长行整形锚点。
                         hasMixed = true
                         acceptsMark = false
                         word += 1
