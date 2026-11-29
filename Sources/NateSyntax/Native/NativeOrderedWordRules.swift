@@ -16,12 +16,16 @@ struct NativeOrderedWordRules: Sendable {
         /// 参数说明:
         /// - words: 一个完整且保留原始拼写的资源组。
         /// - comparisonBytes: 对应词法器能交给词表比较的最大实际名称字节数。
+        /// - lowercasesASCII: 原生载入词表时将 ASCII 字母折叠为小写时为真。
         /// 返回：前缀长度按实际词表占用建立，超过原生比较容量的候选不参与查询。
-        init(_ words: [String], comparisonBytes: Int) {
-            spellings = Set(words.filter { $0.utf8.count <= comparisonBytes }.map { Array($0.utf8) })
+        init(_ words: [String], comparisonBytes: Int, lowercasesASCII: Bool) {
+            let normalized = words.map { word in
+                lowercasesASCII ? word.utf8.map(NativeBasicCharacters.lowercase) : Array(word.utf8)
+            }
+            spellings = Set(normalized.filter { $0.count <= comparisonBytes })
             prefixes = Set(
-                words.lazy.filter { $0.utf8.first == 94 && $0.utf8.count <= comparisonBytes + 1 }.map {
-                    Array($0.utf8.dropFirst())
+                normalized.lazy.filter { $0.first == 94 && $0.count <= comparisonBytes + 1 }.map {
+                    Array($0.dropFirst())
                 }
             )
             prefixLengths = Set(prefixes.map(\.count)).sorted()
@@ -71,6 +75,7 @@ struct NativeOrderedWordRules: Sendable {
     /// - channels: 按实际原生优先级给出的完整词表组。
     /// - styleIDs: 识别全部合法类别所需的数字样式。
     /// - comparisonBytes: 该语言词法器原始比较缓冲区可用字节数。
+    /// - lowercasesASCII: 词表载入需要按原生规则折叠 ASCII 大小写时为真。
     /// - deadline: 词表准备和源字节扫描的共同截止。
     /// 返回：至多 65536 个词、4 MiB 原字段及 8 MiB 编码的规则；资源缺失、超量或取消时为空。
     init?(
@@ -79,6 +84,7 @@ struct NativeOrderedWordRules: Sendable {
         channels: [String],
         styleIDs: some Sequence<Int>,
         comparisonBytes: Int = 99,
+        lowercasesASCII: Bool = false,
         deadline: ContinuousClock.Instant
     ) {
         guard language.id == identifier, let source = language.keywordGroups,
@@ -137,7 +143,7 @@ struct NativeOrderedWordRules: Sendable {
         self.styles = styles
         self.comparisonBytes = comparisonBytes
         groups = words.map {
-            WordGroup($0, comparisonBytes: comparisonBytes)
+            WordGroup($0, comparisonBytes: comparisonBytes, lowercasesASCII: lowercasesASCII)
         }
         baanGroups = identifier == "baanc" ? words.map(BaanWordGroup.init) : nil
         guard !Task.isCancelled, ContinuousClock.now < deadline else {

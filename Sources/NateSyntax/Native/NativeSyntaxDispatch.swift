@@ -14,6 +14,11 @@ extension SyntaxScanner {
             state.diagnostic = "词法语言已改变，不能继续 COBOL 的原状态。"
             return []
         }
+        // 真正的物理结束符决定 REM 延续，不能把旧 VB 行状态交给另一种语言。
+        guard state.visualBasic.rules == nil || language.id == "vb" else {
+            state.diagnostic = "词法语言已改变，不能继续 VB 的原状态。"
+            return []
+        }
         // OScript 的文档指令、真实字面和续接行首只有同一冻结原文及词表才可恢复。
         guard state.oscript.rules == nil || language.id == "oscript" else {
             state.diagnostic = "词法语言已改变，不能继续 OScript 的原状态。"
@@ -26,6 +31,15 @@ extension SyntaxScanner {
         }
         if language.id == "cobol" {
             return rowHighlight(text, base: base, rules: cobolRules, cache: \.cobol, state: &state)
+        }
+        if language.id == "vb" {
+            return rowHighlight(
+                text,
+                base: base,
+                rules: visualBasicRules,
+                cache: \.visualBasic,
+                state: &state
+            )
         }
         if language.id == "baanc" {
             return rowHighlight(text, base: base, rules: baanRules, cache: \.baan, state: &state)

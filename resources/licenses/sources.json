@@ -437,5 +437,15 @@
       "Rod Falck"
     ],
     "implementation": "COBOL 指示列、有序词表、真实物理行和声明层级的 Swift 适配"
+  },
+  "visualBasicLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexVB.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": [
+      "Neil Hodgson"
+    ],
+    "implementation": "VB 家族标识符、日期与文件号、真实换行和物理缩进折叠的 Swift 适配"
   }
 }

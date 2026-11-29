@@ -31,7 +31,7 @@ public struct FoldIndex: Sendable {
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
             "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis",
             "nim", "vhdl", "tcl", "verilog", "erlang", "postscript", "haskell", "gdscript", "visualprolog",
-            "baanc", "oscript", "cobol",
+            "baanc", "oscript", "cobol", "vb",
         ]
         .contains(
             language?.id ?? ""
@@ -65,7 +65,7 @@ public struct FoldIndex: Sendable {
                 "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html", "ruby",
                 "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim",
                 "vhdl", "tcl", "verilog", "erlang", "haskell", "gdscript", "visualprolog", "baanc", "oscript",
-                "cobol",
+                "cobol", "vb",
             ].contains(
                 language?.id ?? ""
             ) || language?.usesSharedCLexer == true || basic != nil || udl != nil
@@ -141,6 +141,13 @@ public struct FoldIndex: Sendable {
         }
         else if let language, language.id == "cobol" {
             candidates = try COBOLFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
+        }
+        else if let language, language.id == "vb" {
+            candidates = try VisualBasicFolding.regions(
+                snapshot: snapshot,
+                language: language,
+                deadline: deadline
+            )
         }
         else if let language, language.id == "oscript" {
             candidates = try OScriptFolding.regions(
