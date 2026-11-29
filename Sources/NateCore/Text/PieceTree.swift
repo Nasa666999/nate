@@ -1,5 +1,11 @@
 import Foundation
 
+struct HanKanaContent: OptionSet, Sendable {
+    let rawValue: UInt8
+    static let han = Self(rawValue: 1)
+    static let kana = Self(rawValue: 2)
+}
+
 /// 不可变节点允许快照和历史共享正文；仅修改路径上的节点需要重新建立。
 final class PieceNode: Sendable {
     let identity = UUID()
@@ -21,6 +27,7 @@ final class PieceNode: Sendable {
     let hangulSyllables: Bool
     let independentHalfwidthKana: Bool
     let independentFullwidthKana: Bool
+    let hanKanaContent: HanKanaContent?
     let horizontalASCIIWhitespace: Bool
     let onlyASCIITabs: Bool
 
@@ -64,6 +71,18 @@ final class PieceNode: Sendable {
         independentHalfwidthKana = mayHaveThreeByteStride && bytes.first == 239 && Self.onlyHalfwidthKana(bytes[...])
         independentFullwidthKana =
             mayHaveThreeByteStride && bytes.first == 227 && Self.onlyFullwidthKana(bytes[...])
+        if ideographs == false, !bytes.isEmpty {
+            hanKanaContent = .han
+        }
+        else if independentFullwidthKana {
+            hanKanaContent = .kana
+        }
+        else if mayHaveThreeByteStride, let first = bytes.first, (227...233).contains(first) {
+            hanKanaContent = Self.inspectHanKana(bytes[...])
+        }
+        else {
+            hanKanaContent = nil
+        }
         horizontalASCIIWhitespace = bytes.allSatisfy { $0 == 9 || $0 == 32 }
         onlyASCIITabs = horizontalASCIIWhitespace && bytes.allSatisfy { $0 == 9 }
     }
@@ -92,6 +111,12 @@ final class PieceNode: Sendable {
         hangulSyllables = left.hangulSyllables && right.hangulSyllables
         independentHalfwidthKana = left.independentHalfwidthKana && right.independentHalfwidthKana
         independentFullwidthKana = left.independentFullwidthKana && right.independentFullwidthKana
+        if let before = left.hanKanaContent, let after = right.hanKanaContent {
+            hanKanaContent = before.union(after)
+        }
+        else {
+            hanKanaContent = nil
+        }
         horizontalASCIIWhitespace = left.horizontalASCIIWhitespace && right.horizontalASCIIWhitespace
         onlyASCIITabs = left.onlyASCIITabs && right.onlyASCIITabs
     }
@@ -173,6 +198,33 @@ final class PieceNode: Sendable {
     /// 返回：已确认首字节为 0xE3 的原标量。
     static func fullwidthKanaScalar(second: UInt8, third: UInt8) -> UInt16 {
         UInt16(0x3000) | (UInt16(second & 63) << 6) | UInt16(third & 63)
+    }
+
+    /// 业务作用：缓存纯基本汉字与全角假名混排的完整字节资格，切片沿用不可变证据。
+    /// 参数说明:
+    /// - bytes: 合法 UTF-8 中完整的叶片标量。
+    /// 返回：原文实际出现的文字类别。其它字形与组合字形要求独立排版证据。
+    private static func inspectHanKana(_ bytes: ArraySlice<UInt8>) -> HanKanaContent? {
+        guard !bytes.isEmpty, bytes.count.isMultiple(of: 3) else {
+            return nil
+        }
+        var content: HanKanaContent = []
+        for index in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
+            let first = bytes[index]
+            let second = bytes[index + 1]
+            if ideographContent(first: first, second: second) == false {
+                content.insert(.han)
+            }
+            else if first == 227, PlainHanLine.usesFullwidthKana(
+                fullwidthKanaScalar(second: second, third: bytes[index + 2])
+            ) {
+                content.insert(.kana)
+            }
+            else {
+                return nil
+            }
+        }
+        return content
     }
 
     /// 业务作用：在不可变叶片缓存全汉字行的字体资格，跨节点共享时仍能确认扩展字形要求。

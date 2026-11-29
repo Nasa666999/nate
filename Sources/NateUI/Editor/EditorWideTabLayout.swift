@@ -557,7 +557,8 @@ extension EditorView {
                     range: key.range,
                     deadline: deadline,
                     allowsHalfwidthKana: true,
-                    allowsFullwidthKana: true
+                    allowsFullwidthKana: true,
+                    allowsHanAndKana: true
                 )
                 let combining =
                     han == nil
@@ -802,7 +803,7 @@ extension EditorView {
                         metrics: grid.metrics,
                         deadline: deadline
                     )
-                case .halfwidthKana, .fullwidthKana:
+                case .halfwidthKana, .fullwidthKana, .hanAndKana:
                     // 独立假名的固定距只适用于原文的完整字形。制表停靠需要单独的原生证据。
                     return nil
                 }

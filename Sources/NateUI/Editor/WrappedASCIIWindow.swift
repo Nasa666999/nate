@@ -144,6 +144,9 @@ final class WrappedASCIIWindow: LongLineProjection {
             han = kana
         }
         else if let ideographs {
+            guard !ideographs.containsHanAndKana else {
+                return nil
+            }
             let script: NativeHanLineFont.Script
             if ideographs.containsOnlyHalfwidthKana {
                 guard wordIndex?.usesHalfwidthKanaFont == true else {

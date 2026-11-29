@@ -136,6 +136,14 @@ struct NativeHanProjection {
             }
             source = .tabbed(tabbed)
         }
+        else if let plain, let first = plain.firstHanKanaScalar {
+            // 未证明同一段首下汉字与假名共用步距时，不能用字符数换算原生远端位置。
+            guard let measured = NativeHanLineFont.hanAndKana(from: base, first: first) else {
+                return nil
+            }
+            source = .plain(plain, measured.advance)
+            font = measured
+        }
         else if let plain, let first = plain.firstFullwidthKanaScalar {
             // 原文字宽索引绑定实际段首和字体证据，局部视口不能从自己的首字符推断级联。
             guard let kana = NativeHanLineFont.fullwidthKana(from: base, first: first),
@@ -200,12 +208,12 @@ struct NativeHanProjection {
         return nil
     }
 
-    /// 业务作用：独立假名的实际级联允许多个字体，裁剪后仍需复验实际窗口几何。
+    /// 业务作用：纯假名及其与汉字的实际级联允许多个字体，裁剪后仍需复验实际窗口几何。
     /// 参数说明: 无。
-    /// 返回：投影由全角假名原文组成时为真。
-    var containsOnlyFullwidthKana: Bool {
+    /// 返回：投影由纯全角假名或基本汉字与全角假名混排组成时为真。
+    var includesKana: Bool {
         if case .plain(let line, _) = source {
-            return line.containsOnlyFullwidthKana
+            return line.containsOnlyFullwidthKana || line.containsHanAndKana
         }
         return false
     }

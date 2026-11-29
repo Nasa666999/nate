@@ -464,7 +464,7 @@ final class LongLineWindow: LongLineProjection {
             hanFont: han?.font,
             tabPhase: phase
         )
-        let fullwidthKana = han?.containsOnlyFullwidthKana == true
+        let fullwidthKana = han?.includesKana == true
         if context > 0 || han?.tabWidth != nil || narrow != nil || combining != nil || fullwidthKana {
             let start = candidate.caret(at: 0)
             let end = candidate.caret(at: upper - lower)

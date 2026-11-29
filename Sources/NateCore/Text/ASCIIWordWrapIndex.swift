@@ -434,7 +434,9 @@ public struct ASCIIWordWrapIndex: Sendable {
         deadline: ContinuousClock.Instant
     ) throws {
         // 韩文和假名有各自的字体与断行条件，不能沿用汉字的标点模型。
-        guard !han.containsHangulSyllables, !han.containsOnlyHalfwidthKana, !han.containsOnlyFullwidthKana else {
+        guard !han.containsHangulSyllables, !han.containsOnlyHalfwidthKana, !han.containsOnlyFullwidthKana,
+            !han.containsHanAndKana
+        else {
             return nil
         }
         try self.init(text: text, range: range, columns: columns, narrow: nil, han: han, deadline: deadline)

@@ -9,6 +9,7 @@ struct NativeHanLineFont {
         case hangul
         case halfwidthKana
         case fullwidthKana
+        case hanAndKana
     }
 
     private struct Proof: Hashable {
@@ -21,6 +22,7 @@ struct NativeHanLineFont {
     let permitsExtensionA: Bool
     private let script: Script
     private var kana: NativeFullwidthKanaFont? = nil
+    private var hanKana: NativeEastAsianGlyphFont? = nil
     private static var measured: [Proof: Self] = [:]
     private static var rejected: Set<Proof> = []
 
@@ -48,6 +50,8 @@ struct NativeHanLineFont {
         case .fullwidthKana:
             let measured = fullwidthKana(from: base, first: 0x3041)
             result = measured?.kanaMetrics?.isUniform == true ? measured : nil
+        case .hanAndKana:
+            result = nil
         }
         guard let result else {
             if rejected.count >= 32 {
@@ -148,6 +152,24 @@ struct NativeHanLineFont {
         )
     }
 
+    /// 业务作用：保留基本汉字和全角假名混排行实际段首的级联选择。
+    /// 参数说明:
+    /// - base: 当前编辑器实际基础字体。
+    /// - first: 该物理行的首个完整原标量。
+    /// 返回：两种文字能用同一原生步距及稳定字形重排时提供字体证据，否则为空。
+    static func hanAndKana(from base: NSFont, first: UInt16) -> Self? {
+        guard let proof = NativeHanKanaFont.resolve(from: base, first: first) else {
+            return nil
+        }
+        return Self(
+            font: proof.firstFont,
+            advance: proof.advance,
+            permitsExtensionA: false,
+            script: .hanAndKana,
+            hanKana: proof.rendering
+        )
+    }
+
     /// 业务作用：后台只使用当前物理行的真实假名字宽，不传递 AppKit 字体对象。
     /// 参数说明: 无。
     /// 返回：该行经原生级联确认的全角假名字宽。
@@ -191,6 +213,7 @@ struct NativeHanLineFont {
         case .hangul: "가"
         case .halfwidthKana: "ｶ"
         case .fullwidthKana: "あ"
+        case .hanAndKana: "中"
         }
     }
 
@@ -199,8 +222,8 @@ struct NativeHanLineFont {
     /// - value: 已读取的单个有界窗口属性字符串，其 UTF-16 坐标对应完整原字节。
     /// 返回：在原字节对应的显示范围设置已证实的级联，保留其它文字的原生字体属性。
     func apply(to value: NSMutableAttributedString) {
-        if let kana {
-            kana.apply(to: value)
+        if let rendering = kana?.rendering ?? hanKana {
+            rendering.apply(to: value)
             return
         }
         if script != .han {
