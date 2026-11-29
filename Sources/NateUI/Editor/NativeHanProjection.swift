@@ -141,6 +141,9 @@ struct NativeHanProjection {
             if plain.containsOnlyHalfwidthKana {
                 script = .halfwidthKana
             }
+            else if plain.containsOnlyFullwidthKana {
+                script = .fullwidthKana
+            }
             else {
                 script = plain.containsHangulSyllables ? .hangul : .han
             }
@@ -352,7 +355,8 @@ struct NativeHanProjection {
         script: NativeHanLineFont.Script = .han
     ) -> HanTabColumns.Metrics? {
         // 半角假名尚无制表的原生停靠证据，不能沿其它文字的样本发布坐标。
-        guard script != .halfwidthKana, let han = NativeHanLineFont.resolve(from: base, script: script),
+        guard script == .han || script == .hangul,
+            let han = NativeHanLineFont.resolve(from: base, script: script),
             let metrics = HanTabColumns.Metrics(asciiAdvance: ascii, hanAdvance: han.advance, tabWidth: width)
         else {
             return nil

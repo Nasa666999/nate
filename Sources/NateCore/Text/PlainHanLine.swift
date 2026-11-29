@@ -6,6 +6,7 @@ public struct PlainHanLine: Sendable {
     public let containsOnlyUnifiedIdeographs: Bool
     public let containsOnlyHangulSyllables: Bool
     public let containsOnlyHalfwidthKana: Bool
+    public let containsOnlyFullwidthKana: Bool
     public let containsHangulSyllables: Bool
     public let containsExtendedIdeographs: Bool
     let containsFullwidthPunctuation: Bool
@@ -15,6 +16,14 @@ public struct PlainHanLine: Sendable {
     private static let interval = 1024
     public static let fullwidthPunctuation = Array("　、。〈〉《》「」『』【】〔〕！（），：；？［］｛｝".utf16)
     private static let punctuationScalars = Set(fullwidthPunctuation)
+    private static let fullwidthKanaRanges: [ClosedRange<UInt16>] = [
+        0x3041...0x3096,
+        0x30A1...0x30FA,
+        0x30FC...0x30FC,
+    ]
+    public static let fullwidthKanaScalars = fullwidthKanaRanges.flatMap {
+        Array($0)
+    }
 
     private enum UnsupportedText: Error {
         case scalar
@@ -26,12 +35,14 @@ public struct PlainHanLine: Sendable {
     /// - range: 逻辑行正文的 UTF-8 范围，排除物理行尾。
     /// - deadline: 此行测量的共同截止。
     /// - allowsHalfwidthKana: 当前视口可以为纯半角假名单独确认实际级联和独立字形。
+    /// - allowsFullwidthKana: 当前视口可以为纯全角假名单独确认实际级联和独立字形。
     /// 返回：独立标量与有界最远查找证据；方向控制、组合字符、其它字符或超限不能取得此布局资格。
     public init?(
         text source: PieceTree,
         range: ByteRange,
         deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(5)),
-        allowsHalfwidthKana: Bool = false
+        allowsHalfwidthKana: Bool = false,
+        allowsFullwidthKana: Bool = false
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             source.isBoundary(range.lower), source.isBoundary(range.upper),
@@ -45,8 +56,9 @@ public struct PlainHanLine: Sendable {
         }
         let onlyIdeographs = source.containsOnlyUnifiedIdeographs(in: range)
         let onlyHangul = slice.root.hangulSyllables
-        let onlyKana = allowsHalfwidthKana && slice.root.independentHalfwidthKana
-        if onlyIdeographs || onlyHangul || onlyKana {
+        let onlyHalfwidthKana = allowsHalfwidthKana && slice.root.independentHalfwidthKana
+        let onlyFullwidthKana = allowsFullwidthKana && slice.root.independentFullwidthKana
+        if onlyIdeographs || onlyHangul || onlyHalfwidthKana || onlyFullwidthKana {
             // 固定三字节宽度已由不可变节点确认，可跳过逐块构建检查点，仍保留同一正文和时限门禁。
             try Self.requireTime(until: deadline)
             self.range = range
@@ -55,7 +67,8 @@ public struct PlainHanLine: Sendable {
             characterCount = range.count / 3
             containsOnlyUnifiedIdeographs = onlyIdeographs
             containsOnlyHangulSyllables = onlyHangul
-            containsOnlyHalfwidthKana = onlyKana
+            containsOnlyHalfwidthKana = onlyHalfwidthKana
+            containsOnlyFullwidthKana = onlyFullwidthKana
             containsHangulSyllables = onlyHangul
             containsExtendedIdeographs = slice.root.extendedIdeographs
             containsFullwidthPunctuation = false
@@ -148,6 +161,7 @@ public struct PlainHanLine: Sendable {
         containsOnlyUnifiedIdeographs = false
         containsOnlyHangulSyllables = false
         containsOnlyHalfwidthKana = false
+        containsOnlyFullwidthKana = false
         containsHangulSyllables = needsHangulFont
         self.containsExtendedIdeographs = containsExtendedIdeographs
         self.containsFullwidthPunctuation = containsFullwidthPunctuation
@@ -156,9 +170,20 @@ public struct PlainHanLine: Sendable {
 
     /// 业务作用：为已确认同一字形类别的纯正文复用原字节比例与固定断点。
     /// 参数说明: 无。
-    /// 返回：纯统一汉字、预组韩文或已允许的纯半角假名可以按固定三字节位置定位。
+    /// 返回：纯统一汉字、预组韩文或已允许的纯假名可以按固定三字节位置定位。
     public var hasFixedByteStride: Bool {
-        containsOnlyUnifiedIdeographs || containsOnlyHangulSyllables || containsOnlyHalfwidthKana
+        containsOnlyUnifiedIdeographs || containsOnlyHangulSyllables
+            || containsOnlyHalfwidthKana || containsOnlyFullwidthKana
+    }
+
+    /// 业务作用：让共享正文的标量判定与原生字体证明使用同一完整字形集合。
+    /// 参数说明:
+    /// - scalar: 当前未经规范化的原 UTF-16 单元。
+    /// 返回：基础平假名、基础片假名或全角长音符时为真。
+    static func usesFullwidthKana(_ scalar: UInt16) -> Bool {
+        fullwidthKanaRanges.contains {
+            $0.contains(scalar)
+        }
     }
 
     /// 业务作用：原字节索引和原生属性使用同一全角字符集合，窗口不能采用索引未覆盖的字体度量。

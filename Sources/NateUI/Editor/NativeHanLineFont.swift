@@ -8,11 +8,18 @@ struct NativeHanLineFont {
         case han
         case hangul
         case halfwidthKana
+        case fullwidthKana
     }
 
     private struct Proof: Hashable {
         let base: NSFont
         let script: Script
+    }
+
+    private struct KanaGlyph {
+        let font: NSFont
+        let glyph: CGGlyph
+        let advance: CGFloat
     }
 
     let font: NSFont
@@ -25,7 +32,7 @@ struct NativeHanLineFont {
     /// 业务作用：按文字类别确认真实级联字体的固定步距，并单独保留扩展 A 的字体资格。
     /// 参数说明:
     /// - base: 当前主题、语言与缩放实际使用的基础字体。
-    /// - script: 当前原文完整行已经确认的全角文字类别。
+    /// - script: 当前原文完整行已经确认的文字类别。
     /// 返回：提供对应文字的固定步距与适用范围，字形或步距不完整时为空。
     static func resolve(from base: NSFont, script: Script = .han) -> Self? {
         let key = Proof(base: base, script: script)
@@ -40,9 +47,11 @@ struct NativeHanLineFont {
         case .han:
             result = measureHan(from: base)
         case .hangul:
-            result = measureUniformScript(from: base, script: script, points: 0xAC00...0xD7A3)
+            result = measureUniformScript(from: base, script: script, characters: Array(0xAC00...0xD7A3))
         case .halfwidthKana:
-            result = measureUniformScript(from: base, script: script, points: 0xFF66...0xFF9D)
+            result = measureUniformScript(from: base, script: script, characters: Array(0xFF66...0xFF9D))
+        case .fullwidthKana:
+            result = measureFullwidthKana(from: base)
         }
         guard let result else {
             if rejected.count >= 32 {
@@ -85,14 +94,11 @@ struct NativeHanLineFont {
     /// 参数说明:
     /// - base: 当前原生编辑视图的实际基础字体。
     /// - script: 实际已限定为独立标量的文字类别。
-    /// - points: 当前模式接受的完整 BMP 标量区间。
+    /// - characters: 覆盖当前模式所需的 BMP 标量和整形上下文。
     /// 返回：全部字形使用同一实际字体、独立字形和固定步距时提供度量，否则为空。
-    private static func measureUniformScript(from base: NSFont, script: Script, points: ClosedRange<UInt16>) -> Self? {
-        let characters = Array(points)
+    private static func measureUniformScript(from base: NSFont, script: Script, characters: [UInt16]) -> Self? {
         let value = String(decoding: characters, as: UTF16.self)
-        let line = CTLineCreateWithAttributedString(
-            NSAttributedString(string: value, attributes: [.font: base])
-        )
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: value, attributes: [.font: base]))
         // 整形后使用实际字形片段中的字体，短样本查询的级联配置可与真实片段不同。
         guard let runs = CTLineGetGlyphRuns(line) as? [CTRun], let first = runs.first,
             let fallback = (CTRunGetAttributes(first) as NSDictionary)[kCTFontAttributeName] as? NSFont,
@@ -126,6 +132,100 @@ struct NativeHanLineFont {
             return nil
         }
         return Self(font: fallback, advance: advance, permitsExtensionA: false, script: script)
+    }
+
+    /// 业务作用：确认整个全角假名集合的独立字形和共同步距，允许原生级联为不同标量选用各自字体。
+    /// 参数说明:
+    /// - base: 当前原生编辑视图的实际基础字体。
+    /// 返回：上下文和孤立位置使用相同字形、字距和字体时提供完整集合的步距，否则为空。
+    private static func measureFullwidthKana(from base: NSFont) -> Self? {
+        let sample = fullwidthKanaProofText()
+        guard let contextual = kanaGlyphs(sample, from: base), let first = contextual.first else {
+            return nil
+        }
+        var independent: [UInt16: KanaGlyph] = [:]
+        for scalar in PlainHanLine.fullwidthKanaScalars {
+            guard let glyph = kanaGlyphs([scalar], from: base)?.first, glyph.advance == first.advance else {
+                return nil
+            }
+            independent[scalar] = glyph
+        }
+        for (scalar, shape) in zip(sample, contextual) {
+            // 原生级联可能使用不同字体。只有同一标量在完整行和裁剪边缘使用同一字形时才可共享坐标。
+            guard let original = independent[scalar],
+                original.glyph == shape.glyph, original.advance == shape.advance,
+                CFEqual(original.font, shape.font)
+            else {
+                return nil
+            }
+        }
+        return Self(font: first.font, advance: first.advance, permitsExtensionA: false, script: .fullwidthKana)
+    }
+
+    /// 业务作用：读取实际有界视口设置下的独立假名字形及各自级联字体。
+    /// 参数说明:
+    /// - characters: 当前需要证明的完整 BMP 标量序列。
+    /// - base: 将实际传给 TextKit 视口的基础字体。
+    /// 返回：与原标量逐一对应的已整形数据；缺字、组合或纵向推进时为空。
+    private static func kanaGlyphs(_ characters: [UInt16], from base: NSFont) -> [KanaGlyph]? {
+        // 测量使用与实际有界视口相同的连字和字距设置，默认字距不能作为固定宽度证据。
+        let text = NSAttributedString(
+            string: String(decoding: characters, as: UTF16.self),
+            attributes: [.font: base, .ligature: 0, .kern: 0]
+        )
+        let line = CTLineCreateWithAttributedString(text)
+        guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else {
+            return nil
+        }
+        var result: [KanaGlyph] = []
+        result.reserveCapacity(characters.count)
+        for run in runs {
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            let count = CTRunGetGlyphCount(run)
+            let range = CTRunGetStringRange(run)
+            guard let font = attributes[kCTFontAttributeName] as? NSFont,
+                count > 0, count <= characters.count - result.count,
+                range.location == result.count, range.length == count,
+                CTRunGetStatus(run).intersection([.rightToLeft, .nonMonotonic]).isEmpty
+            else {
+                return nil
+            }
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var advances = [CGSize](repeating: .zero, count: count)
+            var indices = [CFIndex](repeating: 0, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetAdvances(run, CFRange(), &advances)
+            CTRunGetStringIndices(run, CFRange(), &indices)
+            for index in glyphs.indices {
+                let advance = advances[index]
+                guard glyphs[index] != 0, indices[index] == range.location + index,
+                    advance.height == 0, advance.width.isFinite, advance.width > 0, advance.width <= 4096
+                else {
+                    return nil
+                }
+                result.append(KanaGlyph(font: font, glyph: glyphs[index], advance: advance.width))
+            }
+        }
+        return result.count == characters.count ? result : nil
+    }
+
+    /// 业务作用：覆盖纯日文段落中平假名、片假名、小假名和长音符的相邻整形。
+    /// 参数说明: 无。
+    /// 返回：完整受支持字形表及实际的假名相邻上下文，供同一原生字体复验。
+    private static func fullwidthKanaProofText() -> [UInt16] {
+        let characters = PlainHanLine.fullwidthKanaScalars
+        let contexts: [(UInt16, UInt16)] = [
+            (0x3042, 0x30A2),
+            (0x30A2, 0x3042),
+            (0x3063, 0x30A1),
+            (0x3071, 0x30D1),
+            (0x30FC, 0x30A2),
+        ]
+        return characters + contexts.flatMap { before, after in
+            characters.flatMap { character in
+                [before, character, after]
+            }
+        }
     }
 
     /// 业务作用：对完整字形集合复验可见字形、水平等宽和实际有效步距。
@@ -163,10 +263,11 @@ struct NativeHanLineFont {
         case .han: "中"
         case .hangul: "가"
         case .halfwidthKana: "ｶ"
+        case .fullwidthKana: "あ"
         }
     }
 
-    /// 业务作用：为有界窗口固定需要显式级联的汉字字体，独立韩文与半角假名保留原生级联。
+    /// 业务作用：为有界窗口固定需要显式级联的汉字字体，独立韩文与假名保留原生级联。
     /// 参数说明:
     /// - value: 已读取的单个有界窗口属性字符串，其 UTF-16 坐标对应完整原字节。
     /// 返回：为连续汉字及已确认标点指定字体，其它合格文字保留基础字体带来的原生段落行高。

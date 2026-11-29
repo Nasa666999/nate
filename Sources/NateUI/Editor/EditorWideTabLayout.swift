@@ -525,7 +525,11 @@ extension EditorView {
                     return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil, narrow: narrow)
                 }
                 let han = try PlainHanLine(
-                    text: snapshot.text, range: key.range, deadline: deadline, allowsHalfwidthKana: true
+                    text: snapshot.text,
+                    range: key.range,
+                    deadline: deadline,
+                    allowsHalfwidthKana: true,
+                    allowsFullwidthKana: true
                 )
                 let combining =
                     han == nil
@@ -746,8 +750,8 @@ extension EditorView {
                         metrics: grid.metrics,
                         deadline: deadline
                     )
-                case .halfwidthKana:
-                    // 半角假名只验证了独立字形。含制表的停靠和鼠标定位仍需取得完整证据。
+                case .halfwidthKana, .fullwidthKana:
+                    // 独立假名的固定距只适用于原文的完整字形。制表停靠需要单独的原生证据。
                     return nil
                 }
             }

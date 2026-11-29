@@ -20,6 +20,7 @@ final class PieceNode: Sendable {
     let extendedIdeographs: Bool
     let hangulSyllables: Bool
     let independentHalfwidthKana: Bool
+    let independentFullwidthKana: Bool
     let horizontalASCIIWhitespace: Bool
     let onlyASCIITabs: Bool
 
@@ -61,6 +62,8 @@ final class PieceNode: Sendable {
         extendedIdeographs = ideographs == true
         hangulSyllables = mayHaveThreeByteStride && ideographs == nil && Self.onlyHangulSyllables(bytes[...])
         independentHalfwidthKana = mayHaveThreeByteStride && bytes.first == 239 && Self.onlyHalfwidthKana(bytes[...])
+        independentFullwidthKana =
+            mayHaveThreeByteStride && bytes.first == 227 && Self.onlyFullwidthKana(bytes[...])
         horizontalASCIIWhitespace = bytes.allSatisfy { $0 == 9 || $0 == 32 }
         onlyASCIITabs = horizontalASCIIWhitespace && bytes.allSatisfy { $0 == 9 }
     }
@@ -88,6 +91,7 @@ final class PieceNode: Sendable {
         extendedIdeographs = unifiedIdeographs && (left.extendedIdeographs || right.extendedIdeographs)
         hangulSyllables = left.hangulSyllables && right.hangulSyllables
         independentHalfwidthKana = left.independentHalfwidthKana && right.independentHalfwidthKana
+        independentFullwidthKana = left.independentFullwidthKana && right.independentFullwidthKana
         horizontalASCIIWhitespace = left.horizontalASCIIWhitespace && right.horizontalASCIIWhitespace
         onlyASCIITabs = left.onlyASCIITabs && right.onlyASCIITabs
     }
@@ -136,6 +140,26 @@ final class PieceNode: Sendable {
             let second = bytes[position + 1]
             let third = bytes[position + 2]
             guard bytes[position] == 239, second == 189 && third >= 166 || second == 190 && third <= 157 else {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// 业务作用：为纯平假名和片假名缓存原字节资格，附标、异体选择符与其它文字需要另行确认排版。
+    /// 参数说明:
+    /// - bytes: 端点已经通过 UTF-8 校验的完整叶片范围。
+    /// 返回：非空且每个原标量都属于固定步距可能支持的全角假名集合时为真。
+    static func onlyFullwidthKana(_ bytes: ArraySlice<UInt8>) -> Bool {
+        guard !bytes.isEmpty, bytes.count.isMultiple(of: 3) else {
+            return false
+        }
+        for index in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
+            guard bytes[index] == 227 else {
+                return false
+            }
+            let scalar = UInt16(0x3000) | (UInt16(bytes[index + 1] & 63) << 6) | UInt16(bytes[index + 2] & 63)
+            guard PlainHanLine.usesFullwidthKana(scalar) else {
                 return false
             }
         }
