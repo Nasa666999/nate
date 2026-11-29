@@ -606,6 +606,7 @@ extension ApplicationController {
         case "pageSetup": showPageSetup()
         case "exportHTML", "exportRTF": exportDocument(html: id == "exportHTML")
         case "markdownPreview": previewMarkdown()
+        case "delimitedPreview": previewDelimitedText()
         case "compare": compareDocuments()
         case "cancelDocumentComparison": cancelDocumentComparison()
         case "characterConverter": characterConverter()

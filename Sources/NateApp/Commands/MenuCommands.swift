@@ -382,6 +382,7 @@ extension ApplicationController: NSMenuItemValidation {
             ("ASCII / UTF-8 转 HEX", "tool:hexEncode"), ("HEX 转文本 / 原字节", "tool:hexDecode"),
             ("HEX 转换格式…", "hexConversionSettings"),
             ("导出 HTML…", "exportHTML"), ("导出 RTF…", "exportRTF"), ("Markdown 预览", "markdownPreview"),
+            ("CSV / TSV 表格预览…", "delimitedPreview"),
             ("文档比较…", "compare"), ("字符与进制转换…", "characterConverter"),
         ] {
             add(tools, title, id)
