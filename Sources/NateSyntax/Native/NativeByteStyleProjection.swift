@@ -17,6 +17,7 @@ extension NativeByteStyle {
 struct NativeByteStyleRun<Style: NativeByteStyle>: Equatable, Sendable {
     let range: ByteRange
     let style: Style
+    let indentationWarning: Bool
 }
 
 enum NativeByteStyleProjection {
@@ -25,12 +26,14 @@ enum NativeByteStyleProjection {
     /// - styles: 词法扫描对每个原字节作出的类别决定。
     /// - bytes: 类别对应的完整原始字节。
     /// - base: 区间在原文正文中的起点。
+    /// - indentationWarnings: 原生词法确认且有序的独立警示范围，端点与实际 UTF-8 标量一致。
     /// - budget: 完整分类、样式准备与投影的共同额度。
     /// 返回：最多 65536 个排序且无交叠的样式段，超过总量或范围不对应时拒绝整个区间。
     static func runs<Style: NativeByteStyle>(
         _ styles: [Style],
         bytes: [UInt8],
         base: Int,
+        indentationWarnings: [ByteRange] = [],
         budget: inout ANSILexingBudget
     ) throws -> [NativeByteStyleRun<Style>] {
         guard styles.count == bytes.count else {
@@ -38,18 +41,34 @@ enum NativeByteStyleProjection {
         }
         var result: [NativeByteStyleRun<Style>] = []
         var start = 0
+        var warningIndex = 0
         while start < styles.count {
             try budget.consume()
+            while warningIndex < indentationWarnings.count,
+                indentationWarnings[warningIndex].upper <= base + start
+            {
+                try budget.consume()
+                warningIndex += 1
+            }
+            let warning = warningIndex < indentationWarnings.count ? indentationWarnings[warningIndex] : nil
+            let warned = warning.map { $0.lower <= base + start } ?? false
+            let boundary = warning.map { (warned ? $0.upper : $0.lower) - base } ?? styles.count
             let style = styles[start]
             var end = start + 1
-            while end < styles.count, styles[end] == style || bytes[end] & 0xC0 == 0x80 {
+            while end < styles.count, end < boundary, styles[end] == style || bytes[end] & 0xC0 == 0x80 {
                 try budget.consume()
                 end += 1
             }
             guard result.count < 65_536 else {
                 throw NateError.message("原生词法区间样式超过 65536 段。")
             }
-            result.append(NativeByteStyleRun(range: ByteRange(base + start, base + end), style: style))
+            result.append(
+                NativeByteStyleRun(
+                    range: ByteRange(base + start, base + end),
+                    style: style,
+                    indentationWarning: warned
+                )
+            )
             start = end
         }
         return result
@@ -104,7 +123,8 @@ enum NativeByteStyleProjection {
                     background: style.background,
                     fontStyle: style.fontStyle,
                     lexicalStyle: identifier + ":" + id,
-                    nativeStyle: paletteID
+                    nativeStyle: paletteID,
+                    indentationWarning: run.indentationWarning
                 )
             )
         }

@@ -81,6 +81,7 @@ struct GDScriptLexicalState: Equatable, Sendable {
     var declaration = Declaration.ordinary
     var permitsUniquePath = false
     var pathQuote: UInt32?
+    var warningCursor: GDScriptWarningState?
 }
 
 struct GDScriptScanner: NativeRowLexer {
@@ -93,6 +94,7 @@ struct GDScriptScanner: NativeRowLexer {
     ]
 
     let bytes: [UInt8]
+    var lineStart = 0
     var lineEnd: Int
     var firstNonWhite: Int?
     let rules: NativeOrderedWordRules
@@ -102,24 +104,28 @@ struct GDScriptScanner: NativeRowLexer {
     var cursor = 0
     private var segment = 0
     private var hasExplicitRadix = false
+    private var warnings: GDScriptIndentationWarnings?
 
     /// 业务作用：在当前完整物理行上固定原文、立即可见的前导空白和同源词法。
     /// 参数说明:
     /// - bytes: 含实际物理结束符的完整行送入。
     /// - initial: 同一份正文上一物理行留下的原生词法。
     /// - rules: 当前实际语言的完整原生词表。
+    /// - warnings: 仅用于需要发布同源缩进警示的高亮请求。
     /// - budget: 读取、匹配和投影共用的额度。
     /// 返回：能对实际行末和保留注解位置分别取证的扫描器。
     private init(
         bytes: [UInt8],
         initial: GDScriptLexicalState,
         rules: NativeOrderedWordRules,
+        warnings: GDScriptIndentationWarnings?,
         budget: ANSILexingBudget
     ) {
         self.bytes = bytes
         (lineEnd, firstNonWhite) = Self.physicalBounds(in: bytes, startingAt: 0)
         self.rules = rules
         self.budget = budget
+        self.warnings = warnings
         state = initial
         styles = Array(repeating: .plain, count: bytes.count)
     }
@@ -156,7 +162,7 @@ struct GDScriptScanner: NativeRowLexer {
         rules: NativeOrderedWordRules,
         budget: inout ANSILexingBudget
     ) throws -> (styles: [GDScriptStyle], ending: GDScriptLexicalState) {
-        try scan(
+        let result = try scan(
             bytes,
             bodyEnd: bodyEnd,
             initial: initial,
@@ -164,6 +170,7 @@ struct GDScriptScanner: NativeRowLexer {
             atEOF: bodyEnd == bytes.count,
             budget: &budget
         )
+        return (result.styles, result.ending)
     }
 
     /// 业务作用：普通引号跨真实反斜杠续行时需要完整后继取证，未闭合末态会决定先前全部续行样式。
@@ -196,6 +203,59 @@ struct GDScriptScanner: NativeRowLexer {
         return (range, bytes, result.styles, result.ending)
     }
 
+    /// 业务作用：在原生着色的同一读头上保留实际缩进警示，跨行证据完整后才交给显示。
+    /// 参数说明:
+    /// - tree: 高亮请求固定的原文。
+    /// - start: 当前完整行组在原文中的起点。
+    /// - initial: 之前相邻范围的词法及警示读头状态。
+    /// - rules: 当前固定的 GDScript 词表和样式。
+    /// - budget: 原文、词法和警示范围共用的工作额度。
+    /// 返回：包含样式及独立警示的完整原字节区间；缺失后继或累计范围超过 1 MiB 时拒绝整份。
+    static func preparedHighlight(
+        in tree: PieceTree,
+        at start: Int,
+        initial: GDScriptLexicalState,
+        rules: NativeOrderedWordRules,
+        budget: inout ANSILexingBudget
+    ) throws -> NativeHighlightedRow<Self> {
+        var end = start
+        var bytes: [UInt8] = []
+        var styles: [GDScriptStyle] = []
+        var warnings: [ByteRange] = []
+        var state = initial
+        repeat {
+            let group = try NativeBackslashLines.range(in: tree, at: end, budget: &budget)
+            // 警示可能跨过未闭合普通字面的行尾，先确认同一有界范围再分割视口。
+            guard group.upper - start <= 1_048_576 else {
+                throw NateError.message("GDScript 缩进警示需要完整的 1 MiB 内连续原文。")
+            }
+            let raw = tree.bytes(in: group)
+            let last = tree.lineNumber(at: group.upper - 1)
+            let body = tree.lineRange(last, includeEnding: false)
+            let prepared = try scan(
+                raw,
+                bodyEnd: body.upper - group.lower,
+                initial: state,
+                rules: rules,
+                atEOF: group.upper == tree.byteCount,
+                warnings: GDScriptIndentationWarnings(tree: tree, origin: end, state: state.warningCursor),
+                budget: &budget
+            )
+            end = group.upper
+            bytes.append(contentsOf: raw)
+            styles.append(contentsOf: prepared.styles)
+            warnings.append(contentsOf: prepared.warnings)
+            state = prepared.ending
+        } while state.warningCursor?.pending != nil && end < tree.byteCount
+        return NativeHighlightedRow(
+            range: ByteRange(start, end),
+            bytes: bytes,
+            styles: styles,
+            ending: state,
+            indentationWarnings: warnings
+        )
+    }
+
     /// 业务作用：区分已复验的真正文件末端及连续行组的显示边界。
     /// 参数说明:
     /// - bytes: 当前连续行组的完整原字节。
@@ -203,6 +263,7 @@ struct GDScriptScanner: NativeRowLexer {
     /// - initial: 进入该范围之前的同源词法状态。
     /// - rules: 当前固定的语法资源。
     /// - atEOF: 此范围已抵达真实文档末端时为真。
+    /// - warnings: 正文呈现所绑定的缩进警示读头，纯结构分析不需要此附加通道。
     /// - budget: 分析及输出的共同额度。
     /// 返回：一次交回完整行组，不提前发布尚未结算的原生字符串。
     private static func scan(
@@ -211,12 +272,13 @@ struct GDScriptScanner: NativeRowLexer {
         initial: GDScriptLexicalState,
         rules: NativeOrderedWordRules,
         atEOF: Bool,
+        warnings: GDScriptIndentationWarnings? = nil,
         budget: inout ANSILexingBudget
-    ) throws -> (styles: [GDScriptStyle], ending: GDScriptLexicalState) {
+    ) throws -> (styles: [GDScriptStyle], ending: GDScriptLexicalState, warnings: [ByteRange]) {
         guard (0...bytes.count).contains(bodyEnd), bytes.count <= 1_048_576 else {
             throw NateError.invalidRange
         }
-        var scanner = Self(bytes: bytes, initial: initial, rules: rules, budget: budget)
+        var scanner = Self(bytes: bytes, initial: initial, rules: rules, warnings: warnings, budget: budget)
         let limit = bytes.count + (atEOF ? 1 : 0)
         while scanner.cursor < limit {
             try scanner.budget.consume()
@@ -225,7 +287,8 @@ struct GDScriptScanner: NativeRowLexer {
         scanner.setStyle(scanner.state.style)
         try scanner.budget.check()
         budget = scanner.budget
-        return (scanner.styles, scanner.state)
+        scanner.state.warningCursor = scanner.warnings?.state
+        return (scanner.styles, scanner.state, scanner.warnings?.ranges ?? [])
     }
 
     /// 业务作用：先结算当前词法上下文，再允许同一真实字节进入另一个合法范围。
@@ -233,18 +296,27 @@ struct GDScriptScanner: NativeRowLexer {
     /// 返回：推进原读头或切换词法，任何不能确认的状态不提前发布。
     private mutating func step() throws {
         while cursor > lineEnd, lineEnd < bytes.count {
-            (lineEnd, firstNonWhite) = Self.physicalBounds(in: bytes, startingAt: lineEnd + 1)
+            lineStart = lineEnd + 1
+            (lineEnd, firstNonWhite) = Self.physicalBounds(in: bytes, startingAt: lineStart)
         }
+        let skipsStart = try cursor == lineStart && warnings?.beginsLine(at: cursor, budget: &budget) == false
         let current = scalar(at: cursor)
         let next = scalar(at: cursor + current.width).value
         if cursor == lineEnd {
+            if !skipsStart {
+                warnings?.state.line += 1
+            }
             state.permitsUniquePath = false
             if state.style == .string || state.style == .singleQuoted {
+                warnings?.state.skipsNextLineStart = true
                 state.style = .unfinishedLiteral
                 cursor += current.width
                 setStyle(.plain)
                 return
             }
+        }
+        if state.style.quote == nil {
+            warnings?.observes(cursor)
         }
 
         switch state.style {
@@ -403,10 +475,14 @@ struct GDScriptScanner: NativeRowLexer {
         if value == 92 {
             if !triple, next == 10 || next == 13 {
                 // 普通引号只有显式反斜杠才可继续下一物理行，完整结束符属于旧字面。
+                let observed = next == 13 && byte(at: cursor + width + 1) == 10 ? cursor + width : cursor
+                warnings?.observes(observed)
+                warnings?.state.line += 1
                 state.permitsUniquePath = false
                 cursor = lineEnd + 1
                 return
             }
+            warnings?.observes(cursor + width)
             cursor += width + scalar(at: cursor + width).width
             return
         }
@@ -414,9 +490,11 @@ struct GDScriptScanner: NativeRowLexer {
             !triple || byte(at: cursor + 1) == UInt8(quote) && byte(at: cursor + 2) == UInt8(quote)
         {
             cursor += triple ? 3 : width
+            warnings?.observes(cursor)
             setStyle(.plain)
         }
         else {
+            warnings?.observes(cursor)
             cursor += width
         }
     }

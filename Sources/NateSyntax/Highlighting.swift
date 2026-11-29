@@ -16,6 +16,7 @@ public struct SyntaxToken: Sendable {
     public let lexicalStyle: String
     public let nativeStyle: UInt8?
     public let foldMarker: SyntaxFoldMarker?
+    public let indentationWarning: Bool
 
     /// 业务作用：携带可配置语法呈现，样式不进入正文历史。
     /// 参数说明:
@@ -29,6 +30,7 @@ public struct SyntaxToken: Sendable {
     /// - lexicalStyle: 原词法样式身份，为空时采用基础类别；颜色相同不代表词法作用域相同。
     /// - nativeStyle: 已确认的原生数字样式，为空时从有限数字词法身份读取；不改变结构类别。
     /// - foldMarker: 词法过程明确确认的折叠动作及其实际上下文，没有标记时为空。
+    /// - indentationWarning: 原生词法已确认存在独立的水平空白警示。
     /// 返回：独立呈现属性。
     public init(
         range: ByteRange,
@@ -40,7 +42,8 @@ public struct SyntaxToken: Sendable {
         fontSize: Int? = nil,
         lexicalStyle: String? = nil,
         nativeStyle: UInt8? = nil,
-        foldMarker: SyntaxFoldMarker? = nil
+        foldMarker: SyntaxFoldMarker? = nil,
+        indentationWarning: Bool = false
     ) {
         self.range = range
         self.kind = kind
@@ -52,6 +55,7 @@ public struct SyntaxToken: Sendable {
         self.lexicalStyle = lexicalStyle ?? kind.rawValue
         self.nativeStyle = nativeStyle ?? Self.numericStyle(lexicalStyle)
         self.foldMarker = foldMarker
+        self.indentationWarning = indentationWarning
     }
 
     /// 业务作用：数字样式保留独立的主题覆盖身份，语义词法名称继续用于结构匹配。

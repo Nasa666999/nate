@@ -48,7 +48,7 @@ public enum SyntaxPresentation {
             result[.underlineStyle] = NSUnderlineStyle.single.rawValue
         }
         if let theme {
-            return EditorThemePresentation.applying(
+            result = EditorThemePresentation.applying(
                 result,
                 token: token,
                 font: font,
@@ -57,6 +57,10 @@ public enum SyntaxPresentation {
                 theme: theme,
                 language: language
             )
+        }
+        if token.indentationWarning {
+            result[.underlineStyle] = NSUnderlineStyle([.single, .patternDot]).rawValue
+            result[.underlineColor] = ThemePalette.resolved(.systemRed, appearance: appearance)
         }
         return result
     }

@@ -40,9 +40,50 @@ protocol NativeRowLexer {
         rules: NativeOrderedWordRules,
         budget: inout ANSILexingBudget
     ) throws -> (range: ByteRange, bytes: [UInt8], styles: [Style], ending: Mode)
+
+    /// 业务作用：先取得同一完整原文中的词法和独立呈现警示，再向实际窗口申请投影。
+    /// 参数说明:
+    /// - tree: 当前高亮请求所固定的完整原文。
+    /// - start: 完整物理行或续行组的实际起点。
+    /// - initial: 同一来源上一范围完成后的词法状态。
+    /// - rules: 与当前高亮绑定的完整词法规则。
+    /// - budget: 词法及界面证据共享的额度。
+    /// 返回：词法和需要附加显示的原始范围必须同时完整。
+    static func preparedHighlight(
+        in tree: PieceTree,
+        at start: Int,
+        initial: Mode,
+        rules: NativeOrderedWordRules,
+        budget: inout ANSILexingBudget
+    ) throws -> NativeHighlightedRow<Self>
 }
 
 extension NativeRowLexer {
+    /// 业务作用：只要求启用独立词法呈现的语言另外提供诊断范围。
+    /// 参数说明:
+    /// - tree: 当前高亮使用的固定正文。
+    /// - start: 同一正文中完整物理行或续行组的真实起点。
+    /// - initial: 同一来源的上一范围状态。
+    /// - rules: 当前有效词表与呈现规则。
+    /// - budget: 源读取、词法和输出的共享额度。
+    /// 返回：先确认完整词法，普通语言无需附加警示。
+    static func preparedHighlight(
+        in tree: PieceTree,
+        at start: Int,
+        initial: Mode,
+        rules: NativeOrderedWordRules,
+        budget: inout ANSILexingBudget
+    ) throws -> NativeHighlightedRow<Self> {
+        let row = try preparedRow(in: tree, at: start, initial: initial, rules: rules, budget: &budget)
+        return NativeHighlightedRow(
+            range: row.range,
+            bytes: row.bytes,
+            styles: row.styles,
+            ending: row.ending,
+            indentationWarnings: []
+        )
+    }
+
     /// 业务作用：按实际词法器的续行规则取得完整正文，普通词法器沿物理行建立检查点。
     /// 参数说明: 无。
     /// 返回：需要用原字节反斜杠及紧邻换行合并输入时为真。
@@ -118,6 +159,14 @@ enum NativeBackslashLines {
         }
         return ByteRange(start, end)
     }
+}
+
+struct NativeHighlightedRow<Lexer: NativeRowLexer> {
+    let range: ByteRange
+    let bytes: [UInt8]
+    let styles: [Lexer.Style]
+    let ending: Lexer.Mode
+    let indentationWarnings: [ByteRange]
 }
 
 struct NativeRowCache<Lexer: NativeRowLexer>: Equatable, Sendable {
@@ -233,7 +282,7 @@ enum NativeRowLexing<Lexer: NativeRowLexer> {
         budget: inout ANSILexingBudget
     ) throws {
         try budget.check()
-        let result = try Lexer.preparedRow(
+        let result = try Lexer.preparedHighlight(
             in: tree,
             at: start,
             initial: cache.mode,
@@ -251,6 +300,7 @@ enum NativeRowLexing<Lexer: NativeRowLexer> {
             result.styles,
             bytes: result.bytes,
             base: start,
+            indentationWarnings: result.indentationWarnings,
             budget: &budget
         )
         cache.row = range
