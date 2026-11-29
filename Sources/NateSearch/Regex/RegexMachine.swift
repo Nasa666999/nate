@@ -256,13 +256,22 @@ extension CancellableMatcher {
                         path.state = accepted ?? path.state
                         try push(.node(accepted == nil ? no : yes, depth + 1), onto: &path)
                     case .flags(let sensitive, let dot, let multiline, let child):
-                        try push(
-                            .modes(path.state.sensitive, path.state.dot, path.state.multiline),
-                            onto: &path
-                        )
-                        path.state.sensitive = sensitive ?? path.state.sensitive
-                        path.state.dot = dot ?? path.state.dot
-                        path.state.multiline = multiline ?? path.state.multiline
+                        let nextSensitive = sensitive ?? path.state.sensitive
+                        let nextDot = dot ?? path.state.dot
+                        let nextMultiline = multiline ?? path.state.multiline
+                        // 子树只在局部模式实际改变时保存外层模式，成功或回退后均沿原作用域继续。
+                        if nextSensitive != path.state.sensitive
+                            || nextDot != path.state.dot
+                            || nextMultiline != path.state.multiline
+                        {
+                            try push(
+                                .modes(path.state.sensitive, path.state.dot, path.state.multiline),
+                                onto: &path
+                            )
+                            path.state.sensitive = nextSensitive
+                            path.state.dot = nextDot
+                            path.state.multiline = nextMultiline
+                        }
                         try push(.node(child, depth + 1), onto: &path)
                     case .control(let verb):
                         switch verb {
