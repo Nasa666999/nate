@@ -1,0 +1,186 @@
+import NateCore
+
+struct NativeIndentationRow<Lexer: NativeRowLexer> {
+    let bytes: ArraySlice<UInt8>
+    let styles: ArraySlice<Lexer.Style>
+    let start: Int
+    let targets: [ByteRange]
+    let ending: Lexer.Mode?
+
+    /// 业务作用：定位本行相对位置对应的不可变正文原字节。
+    /// 参数说明:
+    /// - index: 当前字节在本行切片中的位置。
+    /// 返回：所在正文中的绝对字节位置。
+    func sourceOffset(_ index: Int) -> Int {
+        start + index - bytes.startIndex
+    }
+
+    /// 业务作用：识别同一物理行中间只有空白、且两端均为原生代码的实际成对括号。
+    /// 参数说明:
+    /// - operation: 当前语言为真实运算符分配的样式。
+    /// - budget: 与当前全部目标共享的分析额度。
+    /// 返回：可分成内外两行的完整选区。注释、字面及跨行选区不会取得成对资格。
+    func expandablePairs(operation: Lexer.Style, budget: inout ANSILexingBudget) throws -> Set<ByteRange> {
+        guard !targets.isEmpty else {
+            return []
+        }
+        var result = Set<ByteRange>()
+        var targetIndex = 0
+        var previous: Int?
+        for index in bytes.indices {
+            try budget.consume()
+            let byte = bytes[index]
+            if byte == 9 || byte == 32 {
+                continue
+            }
+            if let left = previous, styles[left] == operation, styles[index] == operation,
+                (bytes[left] == 40 && byte == 41 || bytes[left] == 91 && byte == 93
+                    || bytes[left] == 123 && byte == 125)
+            {
+                let openingEnd = sourceOffset(left + 1)
+                let closingStart = sourceOffset(index)
+                while targetIndex < targets.count && targets[targetIndex].lower <= closingStart {
+                    try budget.consume()
+                    let target = targets[targetIndex]
+                    if target.lower >= openingEnd && target.upper <= closingStart {
+                        result.insert(target)
+                    }
+                    targetIndex += 1
+                }
+                if targetIndex == targets.count {
+                    break
+                }
+            }
+            previous = index
+        }
+        return result
+    }
+}
+
+struct NativeIndentationAlignment {
+    private var prefixes: [ByteRange: String] = [:]
+    private var capacity = 1_048_576
+
+    /// 业务作用：把跨行头部的结构缩进锚定在真实开端，多个编辑目标共用原始空白。
+    /// 参数说明:
+    /// - row: 当前物理行的原始前导范围。
+    /// - origin: 先前已经确认的逻辑开端原始前导范围。
+    /// - tree: 与两个范围同源的固定正文。
+    /// 返回：在同一行增加一级，或在真实开端的空白上增加一级。共同容量不足时抛错。
+    mutating func increase(
+        from row: ByteRange,
+        anchoredAt origin: ByteRange?,
+        in tree: PieceTree
+    ) throws -> NewlineIndentationAction {
+        guard let origin, origin != row else {
+            return .increase
+        }
+        if let prefix = prefixes[origin] {
+            return .align(prefix: prefix, levels: 1)
+        }
+        // 先核对共同容量，多个目标共享一个已确认的原始空白字符串。
+        guard origin.count <= capacity else {
+            throw NateError.message("原生结构缩进的共同原始前缀超过 1 MiB。")
+        }
+        capacity -= origin.count
+        let prefix = tree.text(in: origin)
+        prefixes[origin] = prefix
+        return .align(prefix: prefix, levels: 1)
+    }
+}
+
+enum NativeIndentationSource<Lexer: NativeRowLexer> {
+    /// 业务作用：在同一正文中传播原生词法，供全部换行目标共享物理行和语言证据。
+    /// 参数说明:
+    /// - tree: 当前输入事务所固定的正文。
+    /// - ranges: 已复验原字节边界的完整换行目标。
+    /// - rules: 只适用于当前原生扫描器的完整资源。
+    /// - deadline: 词法、结构和发布共用的截止。
+    /// - permit: 当前输入事务继续准备的资格。
+    /// - visit: 在同一额度内处理每个已确认物理行的结构动作。
+    /// 返回：只遍历至最后一个有目标的行。容量、取消或前置来源不完整时抛错。
+    static func scan(
+        in tree: PieceTree,
+        ranges: [ByteRange],
+        rules: NativeOrderedWordRules?,
+        deadline: ContinuousClock.Instant,
+        permit: @Sendable () -> Bool,
+        visit: (NativeIndentationRow<Lexer>, inout ANSILexingBudget) throws -> Void
+    ) throws {
+        var byLine: [Int: [ByteRange]] = [:]
+        for range in ranges {
+            try check(deadline: deadline, permit: permit)
+            byLine[tree.lineNumber(at: range.lower), default: []].append(range)
+        }
+        guard let last = byLine.keys.max(), last < 1_048_576,
+            tree.lineRange(last).upper <= 67_108_864,
+            let rules
+        else {
+            throw NateError.message("原生结构缩进需要完整规则及前置 64 MiB 或 1048576 行范围内的原文。")
+        }
+        var budget = ANSILexingBudget(deadline: deadline, maximumSteps: 134_217_728)
+        var state = Lexer.initial
+        var group: (range: ByteRange, bytes: [UInt8], styles: [Lexer.Style], ending: Lexer.Mode)?
+        for line in 0...last {
+            try check(deadline: deadline, permit: permit)
+            let physical = tree.lineRange(line)
+            let body = tree.lineRange(line, includeEnding: false)
+            if !physical.isEmpty && physical.lower >= (group?.range.upper ?? -1) {
+                let prepared = try Lexer.preparedRow(
+                    in: tree,
+                    at: physical.lower,
+                    initial: state,
+                    rules: rules,
+                    budget: &budget
+                )
+                // 连续字面可查证到后继物理行，全部证据仍计入这次编辑的源容量。
+                guard prepared.range.upper <= 67_108_864 else {
+                    throw NateError.message("原生结构缩进的连续行证据超过前置 64 MiB。")
+                }
+                group = prepared
+                state = prepared.ending
+            }
+            let targets = (byLine[line] ?? []).sorted { $0.lower < $1.lower }
+            let ending = group?.range.upper == physical.upper ? group?.ending : nil
+            if body.isEmpty {
+                try visit(
+                    NativeIndentationRow(
+                        bytes: ArraySlice(),
+                        styles: ArraySlice(),
+                        start: body.lower,
+                        targets: targets,
+                        ending: ending
+                    ),
+                    &budget
+                )
+            }
+            else if let group {
+                let slice = (body.lower - group.range.lower)..<(body.upper - group.range.lower)
+                try visit(
+                    NativeIndentationRow(
+                        bytes: group.bytes[slice],
+                        styles: group.styles[slice],
+                        start: body.lower,
+                        targets: targets,
+                        ending: ending
+                    ),
+                    &budget
+                )
+            }
+        }
+        // 前置词法、全部目标和结构输出必须在仍拥有输入资格时同时完成。
+        try check(deadline: deadline, permit: permit)
+    }
+
+    /// 业务作用：保持原生结构缩进与当前真实输入生命周期绑定。
+    /// 参数说明:
+    /// - deadline: 当前输入全部目标共用的截止。
+    /// - permit: 能否继续计算并交还本次输入准备结果。
+    /// 返回：仍有资格时通过；取消或失效时立即抛错。
+    private static func check(deadline: ContinuousClock.Instant, permit: @Sendable () -> Bool) throws {
+        try Task.checkCancellation()
+        guard permit(), ContinuousClock.now < deadline else {
+            throw NateError.message("原生结构缩进已取消或超过共同截止。")
+        }
+    }
+}
