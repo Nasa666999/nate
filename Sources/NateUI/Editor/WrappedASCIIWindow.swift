@@ -207,9 +207,10 @@ final class WrappedASCIIWindow: LongLineProjection {
             {
                 return nil
             }
-            if !wordIndex.combiningPairs.isEmpty,
+            if !wordIndex.combiningPairs.isEmpty || !wordIndex.combiningTriples.isEmpty,
                 !NativeNarrowUnicodeFont.provesCombining(
                     wordIndex.combiningPairs,
+                    triples: wordIndex.combiningTriples,
                     font: actual,
                     advance: advance,
                     appearance: appearance,
@@ -867,7 +868,8 @@ final class WrappedASCIIWindow: LongLineProjection {
             indexedRows: indexedRows,
             tabWidth: wordIndex?.tabWidth,
             narrowLetters: wordIndex?.narrowScalars.isEmpty == false,
-            combiningLetters: wordIndex?.combiningPairs.isEmpty == false,
+            combiningLetters: wordIndex?.combiningPairs.isEmpty == false
+                || wordIndex?.combiningTriples.isEmpty == false,
             mixedHan: wordIndex?.mixedHanMetrics
         )
     }

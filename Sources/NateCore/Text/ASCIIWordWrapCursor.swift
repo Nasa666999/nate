@@ -346,7 +346,7 @@ extension ASCIIWordWrapIndex {
         /// - tabWidth: 当前语言原制表宽度。
         /// - contentEnd: 完整段落最后一个非空白之后的端点。
         /// - narrowLetters: 原位置已经证明可包含完整两字节窄字母时为真。
-        /// - combinesMarks: 同一正文已验证 ASCII 字母与单个附标可共享一列时为真。
+        /// - combinesMarks: 同一正文已验证基字母与附标共享一列时为真。
         /// 返回：视觉行原字节终点及从该行行首得出的实际像素列数。
         private mutating func nextTabbedRow(
             after start: Int,
@@ -409,12 +409,13 @@ extension ASCIIWordWrapIndex {
                     if cells >= columns {
                         return lastBreak ?? (position, cells)
                     }
-                    // 允许附标的原文已经证明 U+0300 段字节跟随合法字母，逻辑断点必须越过完整组合。
-                    let width = narrow ? 2 : 1
-                    let attached =
-                        combinesMarks && position + width < range.upper
-                        && byte(at: position + width) == 204
-                    position += width + (attached ? 2 : 0)
+                    // 同源索引已确认每个附标的完整两字节和归属，断点必须越过全部附标。
+                    position += narrow ? 2 : 1
+                    while combinesMarks, position < range.upper,
+                        PlainCombiningLine.isMarkLead(byte(at: position))
+                    {
+                        position += 2
+                    }
                     cells += 1
                     if punctuation != nil, try acceptsBreak(at: position) {
                         lastBreak = (position, cells)

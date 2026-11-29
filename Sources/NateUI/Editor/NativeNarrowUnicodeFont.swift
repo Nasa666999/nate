@@ -45,6 +45,7 @@ enum NativeNarrowUnicodeFont {
     /// 业务作用：用实际原文组合复验字形的占列及簇内插入点，裁剪后仍按同一字形宽度平移。
     /// 参数说明:
     /// - pairs: 同一长行中已确认为完整组合的基本字母与附标。
+    /// - triples: 同一长行中已确认的基本字母与两个规范附标。
     /// - font: 当前主题和缩放后的实际基础字体。
     /// - advance: 实际 ASCII 字形的单列步距。
     /// - appearance: 当前原生窗口外观。
@@ -52,33 +53,50 @@ enum NativeNarrowUnicodeFont {
     /// 返回：组合字形、簇内位置和制表停靠与实际 TextKit 一致时为真。
     static func provesCombining(
         _ pairs: [UInt32],
+        triples: [UInt64] = [],
         font: NSFont,
         advance: CGFloat,
         appearance: NSAppearance,
         tabWidth: Int? = nil
     ) -> Bool {
+        guard !pairs.isEmpty || !triples.isEmpty, (1...32).contains(tabWidth ?? 4) else {
+            return false
+        }
+        let singleMarks = pairs.map { [UInt16($0 >> 16), UInt16(truncatingIfNeeded: $0)] }
+        let doubleMarks = triples.map {
+            [UInt16($0 >> 32), UInt16(truncatingIfNeeded: $0 >> 16), UInt16(truncatingIfNeeded: $0)]
+        }
         var units: [UInt16] = []
         var columns = [0]
         var column = 0
-        for pair in pairs {
-            units += [65, UInt16(pair >> 16), UInt16(truncatingIfNeeded: pair), 97]
-            columns += [column + 1, column + 2, column + 2, column + 3]
-            column += 3
-            if let tabWidth {
-                units.append(9)
-                column += tabWidth - column % tabWidth
+        for group in singleMarks + doubleMarks {
+            let prefixes: [[UInt16]] =
+                group.count == 2 ? [[65]] : [[65], [122, 65], [65, 46], [97, 65, 46]]
+            for prefix in prefixes {
+                units += prefix + group + [97]
+                for _ in prefix {
+                    column += 1
+                    columns.append(column)
+                }
+                column += 1
+                columns += Array(repeating: column, count: group.count)
+                column += 1
                 columns.append(column)
+                if let tabWidth {
+                    units.append(9)
+                    column += tabWidth - column % tabWidth
+                    columns.append(column)
+                }
             }
         }
-        return !pairs.isEmpty
-            && aligns(
-                units,
-                columns: columns,
-                font: font,
-                advance: advance,
-                appearance: appearance,
-                tabWidth: tabWidth ?? 4
-            )
+        return aligns(
+            units,
+            columns: columns,
+            font: font,
+            advance: advance,
+            appearance: appearance,
+            tabWidth: tabWidth ?? 4
+        )
     }
 
     /// 业务作用：只在样本文字的每个真实插入点都落在预期网格时授予长行前缀坐标。

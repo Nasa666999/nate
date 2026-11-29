@@ -124,6 +124,7 @@ final class LongLineWindow: LongLineProjection {
             guard
                 NativeNarrowUnicodeFont.provesCombining(
                     combiningLine.combiningPairs,
+                    triples: combiningLine.combiningTriples,
                     font: actualFont,
                     advance: advance,
                     appearance: appearance,

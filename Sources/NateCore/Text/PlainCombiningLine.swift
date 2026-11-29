@@ -6,6 +6,7 @@ public struct PlainCombiningLine: Sendable {
     public let cellCount: Int
     public let independentScalars: [UInt16]
     public let combiningPairs: [UInt32]
+    public let combiningTriples: [UInt64]
     public let tabWidth: Int?
     let containsASCIIPunctuation: Bool
 
@@ -43,12 +44,34 @@ public struct PlainCombiningLine: Sendable {
             }
         )
     }()
+    private static let triples: Set<UInt64> = {
+        let ranges: [ClosedRange<UInt32>] = [0x1E00...0x1EFF, 0x1F00...0x1FFF, 0x400...0x481]
+        return Set(
+            ranges.joined().compactMap { value in
+                guard let scalar = UnicodeScalar(value) else {
+                    return nil
+                }
+                let units = Array(String(scalar).decomposedStringWithCanonicalMapping.utf16)
+                guard units.count == 3, units.dropFirst().allSatisfy({ (0x300...0x36F).contains($0) }) else {
+                    return nil
+                }
+                let base = units[0]
+                guard
+                    (65...90).contains(base) || (97...122).contains(base)
+                        || PlainNarrowUnicodeLine.contains(base)
+                else {
+                    return nil
+                }
+                return UInt64(base) << 32 | UInt64(units[1]) << 16 | UInt64(units[2])
+            }
+        )
+    }()
 
     private let text: PieceTree
     private let sourceIdentity: UUID
     private let checkpoints: [Position]
 
-    /// 业务作用：确认拉丁、希腊和西里尔字母及其单个规范附标，用稀疏索引保留完整字形、UTF-16 和原字节。
+    /// 业务作用：确认有规范分解依据的拉丁、希腊和西里尔组合，用稀疏索引保留完整字形、UTF-16 和原字节。
     /// 参数说明:
     /// - source: 当前视图的固定原文。
     /// - range: 不含物理结束符的完整逻辑行。
@@ -75,7 +98,9 @@ public struct PlainCombiningLine: Sendable {
         var checkpoints = [position]
         var independent: Set<UInt16> = []
         var combinations: Set<UInt32> = []
+        var doubleMarks: Set<UInt64> = []
         var precedingBase: UInt16?
+        var pendingPair: UInt32?
         var glyphs = 0
         var containsTab = false
         var hasPunctuation = false
@@ -95,19 +120,32 @@ public struct PlainCombiningLine: Sendable {
                     let scalar =
                         size == 1
                         ? UInt16(leading) : UInt16(leading & 31) << 6 | UInt16(bytes[offset + 1] & 63)
-                    if leading == 204 {
-                        // 分块可以落在附标前。只有与上一原始字母组成已知字形时，附标才共享其编辑列。
-                        guard let base = precedingBase else {
-                            throw Qualification.unsupported
+                    if Self.isMarkLead(leading) {
+                        // 分块可以落在任意两个标量间。取得下一个基字母或第二个附标后才确认完整组合。
+                        if let pair = pendingPair {
+                            let triple = UInt64(pair) << 16 | UInt64(scalar)
+                            guard Self.triples.contains(triple) else {
+                                throw Qualification.unsupported
+                            }
+                            doubleMarks.insert(triple)
+                            pendingPair = nil
                         }
-                        let pair = UInt32(base) << 16 | UInt32(scalar)
-                        guard Self.pairs.contains(pair) else {
-                            throw Qualification.unsupported
+                        else {
+                            guard let base = precedingBase else {
+                                throw Qualification.unsupported
+                            }
+                            pendingPair = UInt32(base) << 16 | UInt32(scalar)
+                            precedingBase = nil
                         }
-                        combinations.insert(pair)
-                        precedingBase = nil
                     }
                     else {
+                        if let pair = pendingPair {
+                            guard Self.pairs.contains(pair) else {
+                                throw Qualification.unsupported
+                            }
+                            combinations.insert(pair)
+                            pendingPair = nil
+                        }
                         if size == 2 {
                             guard PlainNarrowUnicodeLine.contains(scalar) else {
                                 throw Qualification.unsupported
@@ -134,12 +172,18 @@ public struct PlainCombiningLine: Sendable {
                     position.character += 1
                 }
             }
+            if let pair = pendingPair {
+                guard Self.pairs.contains(pair) else {
+                    throw Qualification.unsupported
+                }
+                combinations.insert(pair)
+            }
         }
         catch Qualification.unsupported {
             return nil
         }
         try Self.check(deadline)
-        guard !combinations.isEmpty else {
+        guard !combinations.isEmpty || !doubleMarks.isEmpty else {
             return nil
         }
         checkpoints.append(position)
@@ -150,6 +194,7 @@ public struct PlainCombiningLine: Sendable {
         cellCount = position.cell
         independentScalars = independent.sorted()
         combiningPairs = combinations.sorted()
+        combiningTriples = doubleMarks.sorted()
         self.tabWidth = containsTab ? tabWidth : nil
         containsASCIIPunctuation = hasPunctuation
         self.checkpoints = checkpoints
@@ -175,7 +220,7 @@ public struct PlainCombiningLine: Sendable {
         if cell == cellCount {
             return characterCount
         }
-        return seek(from: checkpoint(atOrBefore: cell, using: \.cell)) { $0.cell <= cell }.character
+        return seek(from: checkpoint(atOrBefore: cell, using: \.cell)) { $0.cell <= cell }.before.character
     }
 
     /// 业务作用：窗口的 UTF-16 裁剪范围向前收束到实际组合字形边界。
@@ -191,7 +236,10 @@ public struct PlainCombiningLine: Sendable {
     /// - character: 相对完整逻辑行首的原始 UTF-16 偏移。
     /// 返回：不早于请求的首个完整组合边界，行外为空。
     public func boundary(atOrAfter character: Int) -> Int? {
-        position(atOrBefore: character).map { $0.character == character ? character : character + 1 }
+        guard let bounds = characterBounds(at: character) else {
+            return nil
+        }
+        return bounds.before.character == character ? character : bounds.after?.character
     }
 
     /// 业务作用：完整行的横向前缀沿原生插入点度量，一个受支持组合只占一列。
@@ -229,10 +277,26 @@ public struct PlainCombiningLine: Sendable {
     /// - character: 相对行首的原始 UTF-16 端点。
     /// 返回：不越过请求字符的完整组合边界，行外为空。
     private func position(atOrBefore character: Int) -> Position? {
+        characterBounds(at: character)?.before
+    }
+
+    /// 业务作用：同时确认 UTF-16 请求位置两侧的完整组合端点，调用者可以向任一方向裁剪。
+    /// 参数说明:
+    /// - character: 相对行首的原始 UTF-16 端点。
+    /// 返回：最近的前侧边界和可用的后侧边界，行外为空。
+    private func characterBounds(at character: Int) -> (before: Position, after: Position?)? {
         guard (0...characterCount).contains(character) else {
             return nil
         }
         return seek(from: checkpoint(atOrBefore: character, using: \.character)) { $0.character <= character }
+    }
+
+    /// 业务作用：组合索引与换行扫描共用已确认的附标首字节范围，避免分割原字形。
+    /// 参数说明:
+    /// - byte: 当前 UTF-8 标量的首字节。
+    /// 返回：属于附标候选区时为真；扫描资格仍需确认完整原始序列。
+    static func isMarkLead(_ byte: UInt8) -> Bool {
+        byte == 204 || byte == 205
     }
 
     /// 业务作用：按实际字形列或 UTF-16 端点查找同一个原字节检查点区间。
@@ -259,31 +323,38 @@ public struct PlainCombiningLine: Sendable {
     /// 参数说明:
     /// - checkpoint: 请求坐标前的已验证检查点编号。
     /// - fits: 给定下一完整边界是否仍处于请求坐标内。
-    /// 返回：范围内最后一个不越过请求的完整字形位置。
-    private func seek(from checkpoint: Int, fits: (Position) -> Bool) -> Position {
+    /// 返回：最后一个不越过请求的边界和可用的首个后继边界。
+    private func seek(
+        from checkpoint: Int,
+        fits: (Position) -> Bool
+    ) -> (before: Position, after: Position?) {
         var position = checkpoints[checkpoint]
         guard checkpoint + 1 < checkpoints.count else {
-            return position
+            return (position, nil)
         }
         let base = position.byte
         let end = checkpoints[checkpoint + 1].byte
         let bytes = text.bytes(in: ByteRange(base, end))
         while position.byte < end {
             let local = position.byte - base
-            let width = bytes[local] < 128 ? 1 : 2
-            let combining = local + width < bytes.count && bytes[local + width] == 204
+            var end = local + (bytes[local] < 128 ? 1 : 2)
+            var characters = 1
+            while end < bytes.count, Self.isMarkLead(bytes[end]) {
+                end += 2
+                characters += 1
+            }
             let next = Position(
-                byte: position.byte + width + (combining ? 2 : 0),
-                character: position.character + (combining ? 2 : 1),
+                byte: base + end,
+                character: position.character + characters,
                 cell: position.cell
                     + ASCIITabColumns.advance(for: bytes[local], from: position.cell, tabWidth: tabWidth ?? 4)
             )
             guard fits(next) else {
-                break
+                return (position, next)
             }
             position = next
         }
-        return position
+        return (position, nil)
     }
 
     /// 业务作用：扫描取消或超过时限时撤销整行资格，局部证据不能授予远端排版。
