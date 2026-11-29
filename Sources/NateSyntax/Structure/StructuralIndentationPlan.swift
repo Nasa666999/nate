@@ -69,7 +69,7 @@ public struct StructuralIndentationPlan: Sendable {
                 || identifier == "pascal" || identifier == "nim" || identifier == "vhdl"
                 || identifier == "tcl" || identifier == "verilog" || identifier == "erlang"
                 || identifier == "caml" || identifier == "haskell" || identifier == "gdscript"
-                || identifier == "visualprolog" || identifier == "baanc"
+                || identifier == "visualprolog" || identifier == "baanc" || identifier == "oscript"
                 || identifier == "postscript"
                 || fortran || lisp
                 || curly.contains(identifier))
@@ -177,6 +177,16 @@ public struct StructuralIndentationPlan: Sendable {
         }
         if identifier == "baanc" {
             actions = try BaanIndentationPlan.actions(
+                snapshot: snapshot,
+                language: language,
+                ranges: ranges,
+                deadline: deadline,
+                permit: permit
+            )
+            return
+        }
+        if identifier == "oscript" {
+            actions = try OScriptIndentationPlan.actions(
                 snapshot: snapshot,
                 language: language,
                 ranges: ranges,
