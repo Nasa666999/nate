@@ -2,6 +2,64 @@ import Foundation
 import NateCore
 
 extension CancellableMatcher {
+    /// 业务作用：只有懒惰全字符重复紧接必须先通过行首的正向断言时，才能省去失败端点的调度。
+    /// 参数说明:
+    /// - repetition: 当前已进入执行的正则重复。
+    /// - path: 当前路径的原始位置、模式及待执行续接。
+    /// 返回：断言行首的真实多行模式；有其它作用、深度不足或无法证明时为空。
+    func anchoredExit(of repetition: RegexRepeat, on path: RegexPath) -> Bool? {
+        guard acceleratesStructureAssertions, path.state.dot, !repetition.greedy, repetition.canExpand,
+            repetition.count >= repetition.minimum, repetition.depth < 252,
+            case .any = repetition.child,
+            case .node(var following, let depth)? = path.pending.last, depth < 250
+        else {
+            return nil
+        }
+        var multiline = path.state.multiline
+        if case .flags(_, _, let flag, let child) = following {
+            multiline = flag ?? multiline
+            following = child
+        }
+        guard case .assertion(var prefix, true, nil) = following else {
+            return nil
+        }
+        if case .sequence(let children) = prefix, let first = children.first {
+            prefix = first
+        }
+        if case .flags(_, _, let flag, let child) = prefix {
+            multiline = flag ?? multiline
+            prefix = child
+        }
+        guard case .anchor("^") = prefix else {
+            return nil
+        }
+        return multiline
+    }
+
+    /// 业务作用：按当前范围找到下一个能进入此断言的完整位置，仍使用真实 UTF-16 计数。
+    /// 参数说明:
+    /// - state: 原搜索路径，捕获、起点与局部模式保持原值。
+    /// - expansion: 该次重复尚可消费的 UTF-16 单元上限。
+    /// - multiline: 已证明的实际断言行首模式。
+    /// 返回：成功时推进位置并交回消费量。到目标末尾或重复上限仍无端点时为空。
+    mutating func advanceToAnchoredExit(
+        state: inout MatchState, expansion: Int, multiline: Bool
+    ) throws -> Int? {
+        let start = state.position
+        var position = start
+        let required = RegexRequiredStart.lineStart(multiline: multiline)
+        while !admits(required, at: position) {
+            guard position < inputEnd, position - start < expansion else {
+                return nil
+            }
+            // 扫描的每个原单元仍计入同一执行预算，丢失搜索权限时不能继续向远端检查。
+            try checkpoint()
+            position += 1
+        }
+        state.position = position
+        return position - start
+    }
+
     /// 业务作用：将重复的扩展与退出路径按贪婪或懒惰优先级压入回溯栈，不预先枚举全部结果。
     /// 参数说明:
     /// - repetition: 当前次数、上下限、子表达式及扩展资格。

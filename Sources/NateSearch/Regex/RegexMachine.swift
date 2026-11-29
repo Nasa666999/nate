@@ -84,7 +84,17 @@ extension CancellableMatcher {
                     path.state.sensitive = sensitive
                     path.state.dot = dot
                     path.state.multiline = multiline
-                case .repetition(let repetition):
+                case .repetition(var repetition):
+                    if let multiline = anchoredExit(of: repetition, on: path) {
+                        // 中间位置的断言必在首个锚点失败，无需复制捕获或排入不能执行的回溯路径。
+                        guard let skipped = try advanceToAnchoredExit(
+                            state: &path.state, expansion: repetition.maximum - repetition.count, multiline: multiline
+                        )
+                        else {
+                            continue backtrack
+                        }
+                        repetition.count += skipped
+                    }
                     try scheduleRepeat(repetition, path: &path, choices: &choices)
                 case .repeated(var repetition, let previous):
                     repetition.count += 1
