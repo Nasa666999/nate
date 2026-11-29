@@ -195,14 +195,18 @@ extension ApplicationController: NSMenuItemValidation {
         let namedShortcuts =
             macroLibrary.definitions.compactMap(\.shortcut)
             + runCommands.library.commands.compactMap(\.shortcut)
-        for (title, command, key, extend) in [
-            ("上一段落", EditorCommand.paragraphPrevious, "[", false),
-            ("下一段落", .paragraphNext, "]", false),
-            ("向上选择到段落边界", .extendParagraphPrevious, "[", true),
-            ("向下选择到段落边界", .extendParagraphNext, "]", true),
+        for (title, group, command, key, extend) in [
+            ("上一段落", "paragraph", EditorCommand.paragraphPrevious, "[", false),
+            ("下一段落", "paragraph", .paragraphNext, "]", false),
+            ("向上选择到段落边界", "paragraph", .extendParagraphPrevious, "[", true),
+            ("向下选择到段落边界", "paragraph", .extendParagraphNext, "]", true),
+            ("前一个词段", "subword", .subwordLeft, "/", false),
+            ("后一个词段", "subword", .subwordRight, "\\", false),
+            ("向前选择到词段边界", "subword", .extendSubwordLeft, "/", true),
+            ("向后选择到词段边界", "subword", .extendSubwordRight, "\\", true),
         ] {
-            let id = "paragraph:" + command.rawValue
-            // 新段落命令不能夺走旧宏、运行配置或显式绑定持有的 Control 组合。
+            let id = group + ":" + command.rawValue
+            // 新导航命令不能夺走旧宏、运行配置或显式绑定持有的 Control 组合。
             let shortcut = try? KeyboardShortcut(key: key, modifiers: extend ? 12 : 4)
             let occupied =
                 shortcut.map { shortcut in

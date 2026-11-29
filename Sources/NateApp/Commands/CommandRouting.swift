@@ -18,12 +18,14 @@ extension ApplicationController {
         else {
             return
         }
-        if id.hasPrefix("paragraph:") {
-            let identifier = String(id.dropFirst("paragraph:".count))
-            if let command = EditorCommand(rawValue: identifier),
-                [.paragraphPrevious, .paragraphNext, .extendParagraphPrevious, .extendParagraphNext].contains(
-                    command
-                ),
+        if id.hasPrefix("paragraph:") || id.hasPrefix("subword:") {
+            let fields = id.split(separator: ":", maxSplits: 1)
+            let commands: [EditorCommand] =
+                id.hasPrefix("paragraph:")
+                ? [.paragraphPrevious, .paragraphNext, .extendParagraphPrevious, .extendParagraphNext]
+                : [.subwordLeft, .subwordRight, .extendSubwordLeft, .extendSubwordRight]
+            if fields.count == 2, let command = EditorCommand(rawValue: String(fields[1])),
+                commands.contains(command),
                 let (_, _, editor) = quickFindContext()
             {
                 editor.performEditorCommand(command)

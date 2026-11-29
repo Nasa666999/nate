@@ -199,6 +199,10 @@ public enum MacroActionPresentation {
         case .paragraphNext: return "移到后一个段落边界"
         case .extendParagraphPrevious: return "向前扩展到段落边界"
         case .extendParagraphNext: return "向后扩展到段落边界"
+        case .subwordLeft: return "移到前一个词段"
+        case .subwordRight: return "移到后一个词段"
+        case .extendSubwordLeft: return "向前扩展到词段边界"
+        case .extendSubwordRight: return "向后扩展到词段边界"
         case .selectAll: return "全选正文"
         case .collapseSelection: return "只保留主选区"
         }

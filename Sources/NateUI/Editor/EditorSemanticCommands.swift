@@ -48,6 +48,11 @@ extension EditorView {
                 forward: command == .paragraphNext || command == .extendParagraphNext,
                 extend: command == .extendParagraphPrevious || command == .extendParagraphNext
             )
+        case .subwordLeft, .subwordRight, .extendSubwordLeft, .extendSubwordRight:
+            succeeded = moveSubword(
+                forward: command == .subwordRight || command == .extendSubwordRight,
+                extend: command == .extendSubwordLeft || command == .extendSubwordRight
+            )
         case .documentStart, .documentEnd, .extendDocumentStart, .extendDocumentEnd:
             let end = command == .documentEnd || command == .extendDocumentEnd
             let extend = command == .extendDocumentStart || command == .extendDocumentEnd
@@ -160,6 +165,44 @@ extension EditorView {
                 return TextSelection(anchor: extend ? selection.anchor : target, head: target)
             }
             // 先证明所有目标与稳定选择都可发布，任何一个长分隔段失败都不会移动其余光标。
+            try setSelectionState(state.acceptingGeometries(targets))
+            return true
+        }
+        catch {
+            onStatus?(error.localizedDescription)
+            return false
+        }
+    }
+
+    /// 业务作用：按词内边界移动或扩展当前视图的原始选择，跳过已折叠的逻辑行。
+    /// 参数说明:
+    /// - forward: 朝正文后续字节移动时为真。
+    /// - extend: 真时保留各选择的原固定端。
+    /// 返回：合法的全部目标一次发布，源证据或扫描容量不足时保留全部原选择。
+    private func moveSubword(forward: Bool, extend: Bool) -> Bool {
+        // 只有属于当前正文修订的稳定选择才能参与词内导航。
+        guard let state = viewSelectionState, selectionStateRevision == document.revision else {
+            return false
+        }
+        let text = document.text
+        do {
+            var navigation = try SubwordNavigation(text: text, settings: wordBoundaries)
+            let targets = try state.selections.map { selection in
+                var target = try navigation.destination(from: selection.head, forward: forward)
+                let line = text.lineNumber(at: target)
+                if projection.hidden.contains(line) {
+                    let visible = projection.adjacentLine(to: line, direction: forward ? 1 : -1)
+                    if projection.hidden.contains(visible) {
+                        target = selection.head
+                    }
+                    else {
+                        let range = text.lineRange(visible, includeEnding: false)
+                        target = forward ? range.lower : range.upper
+                    }
+                }
+                return TextSelection(anchor: extend ? selection.anchor : target, head: target)
+            }
+            // 统一完成所有光标后再更新选择，后到的无效字形不能留下部分导航结果。
             try setSelectionState(state.acceptingGeometries(targets))
             return true
         }
