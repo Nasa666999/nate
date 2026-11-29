@@ -79,7 +79,7 @@ public struct SyntaxToken: Sendable {
             || lexicalStyle == "nncrontab:2"
             || lexicalStyle == "ada:11"
             || lexicalStyle == "autoit:12"
-            || lexicalStyle == "erlang:31"
+            || lexicalStyle == "erlang:19" || lexicalStyle == "erlang:31"
             || ["pascal:5", "pascal:6", "pascal:14"].contains(lexicalStyle)
     }
 }
