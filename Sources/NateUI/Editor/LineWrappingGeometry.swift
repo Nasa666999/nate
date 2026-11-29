@@ -168,7 +168,8 @@ extension LineLayout {
     /// - narrowLetters: 同一原文及字体已确认的独立窄字母需要按标量定位宽度时为真。
     /// - combiningLetters: 已确认受支持的组合簇与单字母等宽，按完整字形而非 UTF-16 单元计列时为真。
     /// - mixedHan: 同一容器中原生验证的两类字形步距与视觉行高度。
-    /// - fullwidthKana: 物理段首选定的全角假名实际步距，用于逐个视觉行核对字形插入点。
+    /// - kanaGlyphs: 物理段首选定的假名与混排实际步距，用于逐个视觉行核对字形插入点。
+    /// - kanaContext: 片段开始前的真实连续假名级联。
     /// 返回：真实等宽软换行证据；存在未解释换行或坐标差异时为空。
     func uniformWrapping(
         advance: CGFloat,
@@ -178,10 +179,11 @@ extension LineLayout {
         narrowLetters: Bool = false,
         combiningLetters: Bool = false,
         mixedHan: MixedHanWrapMetrics? = nil,
-        fullwidthKana: FullwidthKanaMetrics? = nil
+        kanaGlyphs: EastAsianGlyphMetrics? = nil,
+        kanaContext: EastAsianGlyphMetrics.KanaContext = .ordinary
     ) -> WrappedASCIIGeometry? {
         guard unavailableReason == nil, orderedPositions, orderedHeights, let first = nativeLines.first,
-            (mixedHan == nil && fullwidthKana == nil) || indexedRows != nil
+            (mixedHan == nil && kanaGlyphs == nil) || indexedRows != nil
         else {
             return nil
         }
@@ -214,6 +216,7 @@ extension LineLayout {
             mixedGrid = nil
         }
         var variableTop: CGFloat = 0
+        var glyphContext = kanaContext
         for (index, row) in nativeLines.enumerated() {
             let indexed = indexedRows?[index]
             let lower: Int
@@ -296,9 +299,9 @@ extension LineLayout {
             else {
                 originY = CGFloat(index) * pitch
                 rowBottom = bottom + originY
-                if let fullwidthKana, let indexed {
+                if let kanaGlyphs, let indexed {
                     let units = content.snapshot.text.text(in: indexed).utf16
-                    guard let positions = fullwidthKana.caretPositions(in: units),
+                    guard let positions = kanaGlyphs.caretPositions(in: units, advancingContext: &glyphContext),
                         positions.count == count + 1, let last = positions.last
                     else {
                         return nil

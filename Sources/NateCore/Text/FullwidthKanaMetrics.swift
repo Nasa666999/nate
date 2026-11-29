@@ -57,22 +57,6 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
         return glyphs.caretPositions(in: units)
     }
 
-    /// 业务作用：根据当前字体的实际字形归属识别另一种步距。
-    /// 参数说明:
-    /// - scalar: 纯假名行内已经确认的原标量。
-    /// 返回：该标量采用第二种步距时为真。
-    func usesSecondaryAdvance(_ scalar: UInt16) -> Bool {
-        glyphs.group(of: scalar) == 1
-    }
-
-    /// 业务作用：用整数计数计算完整前缀距离，避免超长行在逐字符浮点累加后偏离真实位置。
-    /// 参数说明:
-    /// - total: 从原文行首起算的完整标量数。
-    /// - secondary: 其中实际使用第二种步距的标量数。
-    /// 返回：完整原文前缀的横向距离。
-    func distance(total: Int, secondary: Int) -> Double {
-        glyphs.distance(total: total, counts: .init(second: secondary))
-    }
 }
 
 public struct FullwidthKanaWrapMetrics: Sendable, Equatable {

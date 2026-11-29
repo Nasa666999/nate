@@ -22,6 +22,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         let row: Int
         let byte: Int
         let y: Double
+        var kanaContext: EastAsianGlyphMetrics.KanaContext = .ordinary
     }
 
     enum Refusal: Error {
@@ -38,6 +39,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case fullwidthKana
         case variableFullwidthKana(FullwidthKanaWrapMetrics)
         case hanAndKana
+        case variableHanKana(HanKanaWrapMetrics)
         case mixedHan(MixedHanWrapMetrics)
         case mixedHanTabs(
             MixedHanWrapMetrics,
@@ -71,9 +73,43 @@ public struct ASCIIWordWrapIndex: Sendable {
 
     /// 业务作用：让原生视口按真实混排段首复验字体级联和已有日文断点。
     /// 参数说明: 无。
-    /// 返回：当前索引只对应同宽的基本汉字与全角假名混排时为真。
+    /// 返回：当前断点来自基本汉字与全角假名混排时为真。
     public var usesHanAndKanaFont: Bool {
-        script == .hanAndKana
+        script == .hanAndKana || hanKanaWrapMetrics != nil
+    }
+
+    /// 业务作用：原生视口按实际物理段首与连续假名规则复验混排换行。
+    /// 参数说明: 无。
+    /// 返回：多步距混排及其容器的完整度量，其它脚本为空。
+    public var hanKanaWrapMetrics: HanKanaWrapMetrics? {
+        if case .variableHanKana(let metrics) = script {
+            return metrics
+        }
+        return nil
+    }
+
+    /// 业务作用：原生视口按当前索引的字形证据逐个核对视觉行插入点。
+    /// 参数说明: 无。
+    /// 返回：需逐字形复验的假名字宽，等步距或其它脚本为空。
+    public var indexedKanaGlyphs: EastAsianGlyphMetrics? {
+        hanKanaWrapMetrics?.glyphs ?? fullwidthKanaWrapMetrics?.glyphs.glyphs
+    }
+
+    /// 业务作用：从完整原文的有界锚点恢复任意裁剪起点的连续假名状态。
+    /// 参数说明:
+    /// - byte: 当前逻辑行的真实 UTF-8 插入端点。
+    /// 返回：该端点开始时的字体级联。无需上下文的行或无效端点使用原始级联。
+    public func kanaContext(before byte: Int) -> EastAsianGlyphMetrics.KanaContext {
+        guard let glyphs = hanKanaWrapMetrics?.glyphs, glyphs.hasKanaContext,
+            range.lower <= byte, byte <= range.upper, (byte - range.lower).isMultiple(of: 3)
+        else {
+            return .ordinary
+        }
+        let anchor = anchor(at: byte, by: \.byte)
+        var cursor = Cursor(text: text, range: range, script: script, punctuation: nil,
+                            kanaContext: anchor.kanaContext)
+        cursor.advanceKanaContext(in: ByteRange(anchor.byte, byte), glyphs: glyphs)
+        return cursor.kanaContext
     }
 
     /// 业务作用：原生视口使用后台选定的两种步距复验断点和每个插入点。
@@ -542,6 +578,37 @@ public struct ASCIIWordWrapIndex: Sendable {
         return try Self(text: text, range: range, columns: columns, narrow: nil, han: source, deadline: deadline)
     }
 
+    /// 业务作用：为有不同原生步距或连续假名上下文的混排行记录真实断点和级联锚点。
+    /// 参数说明:
+    /// - text: 当前不可变的完整文档。
+    /// - range: 排除原物理结束符的真实字节范围。
+    /// - source: 同一原文的混排行独立字形证据。
+    /// - metrics: 当前物理段首、字体和实际容器的原生拟合条件。
+    /// - deadline: 整条原文断点准备前固定的截止。
+    /// 返回：完整断点与稀疏级联状态；来源、配置或范围不可用时为空。
+    public static func withMeasuredHanAndKana(
+        text: PieceTree,
+        range: ByteRange,
+        source: PlainHanLine,
+        metrics: HanKanaWrapMetrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard source.containsHanAndKana,
+            source.hanKanaMetrics == nil || source.hanKanaMetrics == metrics.glyphs
+        else {
+            return nil
+        }
+        return try Self(
+            text: text,
+            range: range,
+            columns: metrics.columns,
+            narrow: nil,
+            han: source,
+            variableHanKana: metrics,
+            deadline: deadline
+        )
+    }
+
     /// 业务作用：为 ASCII 字母数字和真正的 Tab 保留每个视觉行的完整原始断点。
     /// 参数说明:
     /// - text: 当前提交的不可变正文。
@@ -808,6 +875,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         narrow: PlainNarrowUnicodeLine?,
         han: PlainHanLine?,
         variableKana: FullwidthKanaWrapMetrics? = nil,
+        variableHanKana: HanKanaWrapMetrics? = nil,
         mixedHan: MixedHanWrapMetrics? = nil,
         tabs: ASCIITabColumns? = nil,
         narrowTabs: HanTabColumns? = nil,
@@ -890,7 +958,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                     script = variableKana.map(Script.variableFullwidthKana) ?? .fullwidthKana
                 }
                 else if han.containsHanAndKana {
-                    script = .hanAndKana
+                    script = variableHanKana.map(Script.variableHanKana) ?? .hanAndKana
                 }
                 else {
                     script = .han
@@ -1003,7 +1071,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                     }
                 }
                 if start - anchors[anchors.count - 1].byte >= Self.anchorDistance {
-                    anchors.append(Anchor(row: row, byte: start, y: height))
+                    anchors.append(Anchor(row: row, byte: start, y: height, kanaContext: cursor.kanaContext))
                 }
                 let next = try cursor.nextRow(after: start, columns: columns)
                 widest = max(widest, next.cells)
@@ -1132,7 +1200,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         let anchor = anchor(at: target, by: \.byte)
         var row = anchor.row
         var start = anchor.byte
-        var cursor = Cursor(text: text, range: range, script: script, punctuation: punctuation)
+        var cursor = Cursor(text: text, range: range, script: script, punctuation: punctuation,
+                            kanaContext: anchor.kanaContext)
         while let next = try? cursor.nextRow(after: start, columns: columns) {
             if target < next.end {
                 return row
@@ -1153,7 +1222,8 @@ public struct ASCIIWordWrapIndex: Sendable {
             return nil
         }
         let anchor = anchor(at: row, by: \.row)
-        var cursor = Cursor(text: text, range: range, script: script, punctuation: punctuation)
+        var cursor = Cursor(text: text, range: range, script: script, punctuation: punctuation,
+                            kanaContext: anchor.kanaContext)
         var start = anchor.byte
         var output: [ByteRange] = []
         output.reserveCapacity(count)

@@ -9,6 +9,7 @@ extension ASCIIWordWrapIndex {
         private var punctuation: MonospaceLineBreaks.Cursor?
         private var pageStart = 0
         private var page: [UInt8] = []
+        private(set) var kanaContext: EastAsianGlyphMetrics.KanaContext
         private static let cannotStartFullwidthKana = Set("ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶー".utf16)
 
         /// 业务作用：视觉行只从固定的原文树读取已确认范围，查找相邻字节不会整体复制逻辑行。
@@ -17,11 +18,19 @@ extension ASCIIWordWrapIndex {
         /// - range: 原逻辑行的合法原字节范围。
         /// - script: 原文范围已确认的字形类别。
         /// - punctuation: 可用的完整原生标点分页。
+        /// - kanaContext: 当前位置前从已确认的断行锚点继承的假名级联。
         /// 返回：独立的有界读缓存。
-        init(text: PieceTree, range: ByteRange, script: Script, punctuation: MonospaceLineBreaks?) {
+        init(
+            text: PieceTree,
+            range: ByteRange,
+            script: Script,
+            punctuation: MonospaceLineBreaks?,
+            kanaContext: EastAsianGlyphMetrics.KanaContext = .ordinary
+        ) {
             self.text = text
             self.range = range
             self.script = script
+            self.kanaContext = kanaContext
             if case .mixedHanTabs(_, _, _, _, _, let widths) = script {
                 koreanWidths = widths
             }
@@ -47,7 +56,14 @@ extension ASCIIWordWrapIndex {
                 return nextKanaRow(after: start, capacity: min(range.upper, start + columns * 3))
             }
             if case .variableFullwidthKana(let metrics) = script {
-                return nextVariableKanaRow(after: start, metrics: metrics)
+                return nextVariableKanaRow(
+                    after: start, columns: metrics.columns, glyphs: metrics.glyphs.glyphs, fittingWidth: metrics.fittingWidth
+                )
+            }
+            if case .variableHanKana(let metrics) = script {
+                return nextVariableKanaRow(
+                    after: start, columns: metrics.columns, glyphs: metrics.glyphs, fittingWidth: metrics.fittingWidth
+                )
             }
             if case .mixedHan(let metrics) = script {
                 try requireMixedHanRowStart(at: start)
@@ -961,29 +977,57 @@ extension ASCIIWordWrapIndex {
             return (boundary, (boundary - start) / 3)
         }
 
-        /// 业务作用：按两种实际字形宽度推进到原生容器边界，再应用同一日文行首限制。
+        /// 业务作用：按每个实际字形的步距推进，在真正的日文断点保留原文级联状态。
         /// 参数说明:
         /// - start: 上一视觉行确认的完整原字节边界。
-        /// - metrics: 当前物理段首、字体和实际容器的有界拟合条件。
+        /// - columns: 当前容器按最窄原生字形可达到的最大个数。
+        /// - glyphs: 已按物理段首和连续假名段确认的各个实际字宽。
+        /// - fittingWidth: 当前容器已确认的原生拟合上界。
         /// 返回：下一视觉行的完整原字节终点及字形数。
         private mutating func nextVariableKanaRow(
             after start: Int,
-            metrics: FullwidthKanaWrapMetrics
+            columns: Int,
+            glyphs: EastAsianGlyphMetrics,
+            fittingWidth: Double
         ) -> (end: Int, cells: Int) {
-            let limit = min(range.upper, start + metrics.columns * 3)
+            let limit = min(range.upper, start + columns * 3)
             var end = start
-            var alternate = 0
+            var counts = EastAsianGlyphMetrics.Counts()
+            var context = kanaContext
+            var acceptedBreak = (byte: start, context: context)
             while end < limit {
-                if metrics.glyphs.usesSecondaryAdvance(hanScalar(at: end)) {
-                    alternate += 1
+                let scalar = hanScalar(at: end)
+                if !Self.cannotStartFullwidthKana.contains(scalar) {
+                    acceptedBreak = (end, context)
                 }
+                var following = context
+                counts.add(glyphs.group(of: scalar, context: &following))
                 let count = (end - start) / 3 + 1
-                if end > start, metrics.glyphs.distance(total: count, secondary: alternate) > metrics.fittingWidth {
+                if end > start, glyphs.distance(total: count, counts: counts) > fittingWidth {
                     break
                 }
                 end += 3
+                context = following
             }
-            return nextKanaRow(after: start, capacity: end)
+            // 行首禁则可能回到较早的原端点，下一行只继承实际已被消费的字形状态。
+            if end < range.upper, Self.cannotStartFullwidthKana.contains(hanScalar(at: end)), acceptedBreak.byte > start {
+                kanaContext = acceptedBreak.context
+                return (acceptedBreak.byte, (acceptedBreak.byte - start) / 3)
+            }
+            kanaContext = context
+            return (end, (end - start) / 3)
+        }
+
+        /// 业务作用：从已验证索引锚点恢复裁剪起点的连续假名级联。
+        /// 参数说明:
+        /// - span: 锚点到目标的已验证固定三字节范围。
+        /// - glyphs: 当前段落已确认的混排步距和连续假名规则。
+        /// 返回：游标状态只推进到实际裁剪起点。
+        mutating func advanceKanaContext(in span: ByteRange, glyphs: EastAsianGlyphMetrics) {
+            for byte in stride(from: span.lower, to: span.upper, by: 3) {
+                let scalar = hanScalar(at: byte)
+                _ = glyphs.usesAlternateKana(scalar, context: &kanaContext)
+            }
         }
 
         /// 业务作用：直接在同源 UTF-8 中取得已证明的完整三字节东亚文字标量。

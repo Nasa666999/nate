@@ -132,7 +132,7 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
     /// 业务作用：为原生容器校准提供实际最窄字形。
     /// 参数说明: 无。
     /// 返回：实际最窄组的原标量及对应步距。
-    var narrowestGlyph: (scalar: UInt16, advance: Double) {
+    public var narrowestGlyph: (scalar: UInt16, advance: Double) {
         if primaryAdvance <= secondaryAdvance && primaryAdvance <= tertiaryAdvance {
             return (sampleScalars[0], primaryAdvance)
         }
@@ -140,6 +140,13 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
             return (sampleScalars[1], secondaryAdvance)
         }
         return (sampleScalars[2], tertiaryAdvance)
+    }
+
+    /// 业务作用：容器比单个字形还窄时也保留完整字形的可见右端。
+    /// 参数说明: 无。
+    /// 返回：当前级联中最宽的单个有效字形步距。
+    public var maximumAdvance: Double {
+        max(primaryAdvance, secondaryAdvance, tertiaryAdvance)
     }
 
     /// 业务作用：从已经通过该字形集合验证的原文直接定位原生步距组。
@@ -197,6 +204,16 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
     /// - startingAt: 裁剪起点的原文假名级联状态。
     /// 返回：含首个零坐标的完整插入点列表，字形未覆盖或超过 65536 字符时为空。
     public func caretPositions(in units: String.UTF16View, startingAt: KanaContext = .ordinary) -> [Double]? {
+        var context = startingAt
+        return caretPositions(in: units, advancingContext: &context)
+    }
+
+    /// 业务作用：让相邻原生视觉行按原文顺序共同继承连续假名状态。
+    /// 参数说明:
+    /// - units: 当前视觉行实际排版的有界原文。
+    /// - advancingContext: 进入当前视觉行前的状态，成功时推进至该行末尾。
+    /// 返回：当前行从零起算的原标量插入点；不合格时保留原状态并返回空。
+    public func caretPositions(in units: String.UTF16View, advancingContext: inout KanaContext) -> [Double]? {
         let count = units.count
         guard count <= 65_536 else {
             return nil
@@ -204,7 +221,7 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
         var positions = [0.0]
         positions.reserveCapacity(count + 1)
         var counts = Counts()
-        var context = startingAt
+        var context = advancingContext
         for scalar in units {
             let index = Int(scalar) - Int(firstScalar)
             guard groups.indices.contains(index), groups[index] != .max else {
@@ -213,6 +230,35 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
             counts.add(group(of: scalar, context: &context))
             positions.append(distance(total: positions.count, counts: counts))
         }
+        advancingContext = context
         return positions
+    }
+}
+
+public struct HanKanaWrapMetrics: Sendable, Equatable {
+    public let glyphs: EastAsianGlyphMetrics
+    public let width: Double
+    public let columns: Int
+    let fittingWidth: Double
+
+    /// 业务作用：将当前混排级联与 TextKit 已确认的实际容器容量绑定。
+    /// 参数说明:
+    /// - glyphs: 按完整原文物理段首确认的汉字和假名字形。
+    /// - width: 当前原生编辑器容器的真实横向宽度。
+    /// - columns: 最窄合法字形在当前容器中的最大实际个数。
+    /// - fittingWidth: 当前原生拟合容差下的真实断行上界。
+    /// 返回：完整有界的断行条件，字形或容量证据不足时为空。
+    public init?(glyphs: EastAsianGlyphMetrics, width: Double, columns: Int, fittingWidth: Double) {
+        guard !glyphs.isUniform || glyphs.hasKanaContext,
+            width.isFinite, width > 0, (1...8192).contains(columns),
+            width / glyphs.narrowestGlyph.advance <= 8192,
+            fittingWidth.isFinite, (width...width + 0.01).contains(fittingWidth)
+        else {
+            return nil
+        }
+        self.glyphs = glyphs
+        self.width = width
+        self.columns = columns
+        self.fittingWidth = fittingWidth
     }
 }

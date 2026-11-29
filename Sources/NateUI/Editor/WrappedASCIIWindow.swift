@@ -51,8 +51,8 @@ final class WrappedASCIIWindow: LongLineProjection {
         if wordIndex?.hebrewMetrics != nil {
             return containerWidth
         }
-        if wordIndex?.fullwidthKanaWrapMetrics != nil {
-            return max(containerWidth, advance)
+        if let glyphs = wordIndex?.indexedKanaGlyphs {
+            return max(containerWidth, glyphs.maximumAdvance)
         }
         return CGFloat(max(metrics.columns, wordIndex?.maximumRowLength ?? 0)) * advance
     }
@@ -103,6 +103,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         let mixed = wordIndex?.mixedHanMetrics
         let hebrew = wordIndex?.hebrewMetrics
         let variableKana = wordIndex?.fullwidthKanaWrapMetrics
+        let variableHanKana = wordIndex?.hanKanaWrapMetrics
         let mixedScripts = mixed?.hangulAdvance != nil
         let han: NativeHanLineFont?
         if let mixed, mixedScripts {
@@ -144,11 +145,12 @@ final class WrappedASCIIWindow: LongLineProjection {
             han = kana
         }
         else if let ideographs, let first = ideographs.firstHanKanaScalar {
-            // 视觉行必须继承实际物理行首的两种字形级联；同宽证据不足时不能沿用旧断点。
+            // 原始段首及连续假名级联必须与后台记录一致，视口切片首字不能更换原断点。
             guard wordIndex?.usesHanAndKanaFont == true, ideographs.range == range,
                 ideographs.matches(snapshot.text),
                 let measured = NativeHanLineFont.hanAndKana(from: actual, first: first),
-                let metrics = measured.hanKanaMetrics, metrics.isUniform, !metrics.hasKanaContext,
+                let metrics = measured.hanKanaMetrics,
+                variableHanKana.map({ $0.glyphs == metrics }) ?? (metrics.isUniform && !metrics.hasKanaContext),
                 ideographs.hanKanaMetrics == nil
             else {
                 return nil
@@ -294,6 +296,16 @@ final class WrappedASCIIWindow: LongLineProjection {
                 }
                 grid = measured.geometry
             }
+            else if let variableHanKana, let han {
+                // 宽度或真实级联变化后，旧坐标不能用于当前混排容器。
+                guard let measured = Self.measuredHanKana(
+                    font: actual, width: containerWidth, appearance: appearance, hanKana: han
+                ), measured.metrics == variableHanKana
+                else {
+                    return nil
+                }
+                grid = measured.geometry
+            }
             else if hebrew == nil {
                 grid = Self.referenceGeometry(
                     font: actual,
@@ -371,7 +383,7 @@ final class WrappedASCIIWindow: LongLineProjection {
                 theme: theme,
                 language: language,
                 fontZoomAdjustment: fontZoomAdjustment,
-                hanFont: han,
+                hanFont: han?.startingKanaContext(wordIndex?.kanaContext(before: sampleRange.lower) ?? .ordinary),
                 tabWidth: wordIndex?.tabWidth ?? 4,
                 rightToLeft: hebrew != nil
             )
@@ -470,29 +482,73 @@ final class WrappedASCIIWindow: LongLineProjection {
         guard let glyphs = kana.kanaMetrics, !glyphs.isUniform else {
             return nil
         }
-        let narrow = glyphs.narrowestGlyph
+        guard let proof = measureKanaCapacity(
+            font: font, width: width, appearance: appearance, han: kana, narrow: glyphs.narrowestGlyph
+        ), let metrics = FullwidthKanaWrapMetrics(
+            glyphs: glyphs, width: width, columns: proof.geometry.columns, fittingWidth: proof.fittingWidth
+        )
+        else {
+            return nil
+        }
+        return (metrics, proof.geometry)
+    }
+
+    /// 业务作用：用最窄真实字形校准汉字假名混排软换行的原生容量与行高。
+    /// 参数说明:
+    /// - font: 当前窗口真实的基础字体。
+    /// - width: TextKit 正文容器的实际宽度。
+    /// - appearance: 当前原生编辑视图外观。
+    /// - hanKana: 当前物理段首已确认的完整混排字体。
+    /// 返回：实际字形和边界都通过复验时提供断点度量及原生行距。
+    static func measuredHanKana(
+        font: NSFont,
+        width: CGFloat,
+        appearance: NSAppearance,
+        hanKana: NativeHanLineFont
+    ) -> (metrics: HanKanaWrapMetrics, geometry: WrappedASCIIGeometry)? {
+        guard let glyphs = hanKana.hanKanaMetrics,
+            let proof = measureKanaCapacity(
+                font: font, width: width, appearance: appearance, han: hanKana, narrow: glyphs.narrowestGlyph
+            ), let metrics = HanKanaWrapMetrics(
+                glyphs: glyphs, width: width, columns: proof.geometry.columns, fittingWidth: proof.fittingWidth
+            )
+        else {
+            return nil
+        }
+        return (metrics, proof.geometry)
+    }
+
+    /// 业务作用：以原生试样确认当前字体在实际拟合容差两侧的断点和最大字形容量。
+    /// 参数说明:
+    /// - font: 实际原生编辑视图的基础字体。
+    /// - width: 本视图的真实容器宽度。
+    /// - appearance: 当前原生外观。
+    /// - han: 已确认的原文级联字体。
+    /// - narrow: 当前级联最窄实际字形及对应步距。
+    /// 返回：实际拟合边界、视觉行容量与几何，存在差异时为空。
+    private static func measureKanaCapacity(
+        font: NSFont,
+        width: CGFloat,
+        appearance: NSAppearance,
+        han: NativeHanLineFont,
+        narrow: (scalar: UInt16, advance: Double)
+    ) -> (geometry: WrappedASCIIGeometry, fittingWidth: CGFloat)? {
         let sample = (String(decoding: [narrow.scalar], as: UTF16.self), CGFloat(narrow.advance))
         let doubleWidth = CGFloat(narrow.advance) * 2
         // 原生引擎在字形拟合时接受千分之一点余量。两侧实际试样和当前容器的最大列数必须都吻合。
         let allowance: CGFloat = 0.001
         guard width.isFinite, width > 0, width / narrow.advance <= 8192,
             referenceGeometry(font: font, width: doubleWidth - 0.000_99, appearance: appearance,
-                              hanFont: kana, sample: sample)?.columns == 2,
+                              hanFont: han, sample: sample)?.columns == 2,
             referenceGeometry(font: font, width: doubleWidth - 0.001_01, appearance: appearance,
-                              hanFont: kana, sample: sample)?.columns == 1,
+                              hanFont: han, sample: sample)?.columns == 1,
             let geometry = referenceGeometry(font: font, width: width, appearance: appearance,
-                                             hanFont: kana, sample: sample),
-            geometry.columns == max(1, Int((width + allowance) / narrow.advance)),
-            let metrics = FullwidthKanaWrapMetrics(
-                glyphs: glyphs,
-                width: width,
-                columns: geometry.columns,
-                fittingWidth: width + allowance
-            )
+                                             hanFont: han, sample: sample),
+            geometry.columns == max(1, Int((width + allowance) / narrow.advance))
         else {
             return nil
         }
-        return (metrics, geometry)
+        return (geometry, width + allowance)
     }
 
     /// 业务作用：用实际视口的纵坐标推导原生行窗口，远处滚动不排版先前的全部字形。
@@ -922,7 +978,7 @@ final class WrappedASCIIWindow: LongLineProjection {
                 theme: theme,
                 language: language,
                 fontZoomAdjustment: fontZoomAdjustment,
-                hanFont: hanFont,
+                hanFont: hanFont?.startingKanaContext(wordIndex?.kanaContext(before: segment.lower) ?? .ordinary),
                 tabWidth: wordIndex?.tabWidth ?? 4,
                 rightToLeft: hebrew != nil
             )
@@ -1091,7 +1147,8 @@ final class WrappedASCIIWindow: LongLineProjection {
             combiningLetters: wordIndex?.combiningPairs.isEmpty == false
                 || wordIndex?.combiningTriples.isEmpty == false,
             mixedHan: wordIndex?.mixedHanMetrics,
-            fullwidthKana: wordIndex?.fullwidthKanaWrapMetrics?.glyphs
+            kanaGlyphs: wordIndex?.indexedKanaGlyphs,
+            kanaContext: wordIndex?.kanaContext(before: candidate.range.lower) ?? .ordinary
         )
     }
 
