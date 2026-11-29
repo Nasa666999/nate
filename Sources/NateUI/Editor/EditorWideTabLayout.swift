@@ -861,15 +861,20 @@ extension EditorView {
         deadline: ContinuousClock.Instant
     ) async throws -> ArabicSoftWrapIndex? {
         let eligibility = Task.detached(priority: .userInitiated) {
-            try ArabicLineIndex.sourceBoundaries(in: snapshot.text, range: key.range, deadline: deadline)
+            try ArabicLineIndex.sourceSections(
+                in: snapshot.text,
+                range: key.range,
+                deadline: deadline,
+                permitsLatinAndDigits: true
+            )
         }
-        let boundaries = try await withTaskCancellationHandler(
+        let evidence = try await withTaskCancellationHandler(
             operation: { try await eligibility.value },
             onCancel: { eligibility.cancel() }
         )
         try Task.checkCancellation()
         // 原文扫描期间字体或视图可能已变化，旧来源不应在主线程创建任何后续窗口。
-        guard let boundaries, self.wideTabKey(key.range) == key else {
+        guard let evidence, self.wideTabKey(key.range) == key else {
             return nil
         }
         let originalFont = font
@@ -880,7 +885,8 @@ extension EditorView {
         return try await ArabicSoftWrapIndex.measure(
             snapshot: snapshot,
             range: key.range,
-            boundaries: boundaries,
+            boundaries: evidence.boundaries,
+            hasMixedDirection: evidence.mixed,
             deadline: deadline
         ) { range in
             LineLayout(

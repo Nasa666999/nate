@@ -307,6 +307,9 @@ final class ArabicLineWindow: VisualLineProjection {
         }
         let local = viewport.offsetBy(dx: -window.offset.x, dy: -window.offset.y)
         let text = window.native.content.rendered.string as NSString
+        if case .wrapped(let index) = source, index.hasMixedDirection {
+            return visibleMixedRows(in: local, window: window, text: text)
+        }
         if let bands = window.directionBands, let row = window.native.nativeLines.first {
             guard local.intersects(row.bounds) else {
                 return []
@@ -343,6 +346,46 @@ final class ArabicLineWindow: VisualLineProjection {
                 NSRange(location: window.native.originUTF16 + composed.location, length: composed.length)
             )
         }
+    }
+
+    /// 业务作用：从混排软换行取得真实可见字节，部分横向裁剪时以 TextKit 字形矩形确认。
+    /// 参数说明:
+    /// - viewport: 平移至当前原生窗口后的可见矩形。
+    /// - window: 已验证同一原文、断点及方向的局部段落。
+    /// - text: 局部段落的实际 UTF-16 视图。
+    /// 返回：按原文排序的可见字节，保留完整附标和选择范围。
+    private func visibleMixedRows(in viewport: NSRect, window: Window, text: NSString) -> [ByteRange] {
+        var result: [ByteRange] = []
+        let origin = window.native.originUTF16
+        for row in window.native.nativeLines where viewport.intersects(row.bounds) {
+            let length = row.upper - row.lower
+            if viewport.minX <= row.bounds.minX, viewport.maxX >= row.bounds.maxX,
+                let span = snapshot.text.byteRange(NSRange(location: origin + row.lower, length: length))
+            {
+                result.append(span)
+                continue
+            }
+            // 双向视觉行被边栏或容器裁去一部分时，两端命中可能跨越不可见字串。直接读取实际选择片段。
+            var local = row.lower
+            while local < row.upper {
+                let cluster = text.rangeOfComposedCharacterSequence(at: local)
+                local = NSMaxRange(cluster)
+                guard
+                    let bytes = snapshot.text.byteRange(
+                        NSRange(location: origin + cluster.location, length: cluster.length)
+                    ), window.native.selectionRects(bytes).contains(where: { viewport.intersects($0) })
+                else {
+                    continue
+                }
+                if let last = result.last, last.upper >= bytes.lower {
+                    result[result.count - 1] = ByteRange(last.lower, max(last.upper, bytes.upper))
+                }
+                else {
+                    result.append(bytes)
+                }
+            }
+        }
+        return result
     }
 
     /// 业务作用：在完整行坐标中绘制实际原生整形的正文。
@@ -496,9 +539,10 @@ final class ArabicLineWindow: VisualLineProjection {
         var upperRow = requested.upperBound
         // 真实视觉行可以从连写词内部开始。把窗口两端推至原空格，保留窄容器中相邻视觉行的字形语境。
         while lowerRow > 0,
-            !ArabicSoftWrapIndex.followsSpace(
+            !ArabicSoftWrapIndex.hasStableStart(
                 in: snapshot.text,
-                at: originUTF16 + index.rows[lowerRow - 1].upper
+                at: originUTF16 + index.rows[lowerRow - 1].upper,
+                mixed: index.hasMixedDirection
             )
         {
             lowerRow -= 1
@@ -532,8 +576,8 @@ final class ArabicLineWindow: VisualLineProjection {
                 local.upper + units.lowerBound == expected.upper,
                 abs(local.bounds.minY + dy - index.y(of: number)) < 0.03,
                 abs(local.bounds.height - index.rowHeight) < 0.03,
-                abs(local.caret(at: local.lower).minX - expected.right) < 0.03,
-                abs(local.caret(at: local.upper).minX - expected.left) < 0.03
+                abs(local.caret(at: local.lower).minX - expected.leading) < 0.03,
+                abs(local.caret(at: local.upper).minX - expected.trailing) < 0.03
             else {
                 return nil
             }

@@ -4,8 +4,8 @@ import NateCore
 struct ArabicSoftWrapIndex: Sendable {
     struct Row: Sendable {
         let upper: Int
-        let right: CGFloat
-        let left: CGFloat
+        let leading: CGFloat
+        let trailing: CGFloat
     }
 
     let range: ByteRange
@@ -14,6 +14,7 @@ struct ArabicSoftWrapIndex: Sendable {
     let height: CGFloat
     let rowHeight: CGFloat
     let rows: [Row]
+    let hasMixedDirection: Bool
     private let top: CGFloat
     private let pitch: CGFloat
     private let identity: UUID
@@ -24,6 +25,7 @@ struct ArabicSoftWrapIndex: Sendable {
     /// - snapshot: 当前不可变正文及修订。
     /// - range: 原始物理行正文范围。
     /// - boundaries: 同一正文中经确认的原文空格边界。
+    /// - hasMixedDirection: 原物理行包含经确认的拉丁字串和数字。
     /// - deadline: 原文确认、原生排版与接缝复验共用的截止。
     /// - layout: 使用当前字体、方向和容器排版有界窗口的实际 TextKit 调用。
     /// 返回：完整视觉行及原文定位；原文、时间及接缝证据不足时不交付部分索引。
@@ -32,6 +34,7 @@ struct ArabicSoftWrapIndex: Sendable {
         snapshot: DocumentSnapshot,
         range: ByteRange,
         boundaries: [ArabicLineIndex.Boundary],
+        hasMixedDirection: Bool = false,
         deadline: ContinuousClock.Instant,
         layout: (ByteRange) -> LineLayout
     ) async throws -> Self? {
@@ -79,9 +82,10 @@ struct ArabicSoftWrapIndex: Sendable {
                 nextStart = max(0, complete - 2)
                 // 容器过窄时一个连写词可能跨多条视觉行。下一片段从词前的真实断点恢复字形。
                 while nextStart > 0,
-                    !Self.followsSpace(
+                    !Self.hasStableStart(
                         in: snapshot.text,
-                        at: origin + before + native.nativeLines[nextStart].lower
+                        at: origin + before + native.nativeLines[nextStart].lower,
+                        mixed: hasMixedDirection
                     )
                 {
                     nextStart -= 1
@@ -122,9 +126,10 @@ struct ArabicSoftWrapIndex: Sendable {
             }
             var lower = 0
             for (index, row) in native.nativeLines.prefix(complete).enumerated() {
-                let right = row.caret(at: row.lower).minX
-                let left = row.caret(at: row.upper).minX
-                guard row.lower == lower, row.upper > row.lower, right.isFinite, left.isFinite, right >= left,
+                let leading = row.caret(at: row.lower).minX
+                let trailing = row.caret(at: row.upper).minX
+                guard row.lower == lower, row.upper > row.lower, leading.isFinite, trailing.isFinite,
+                    hasMixedDirection || leading >= trailing,
                     abs(row.bounds.minY - baseline.top - CGFloat(index) * baseline.pitch) < 0.03,
                     abs(row.bounds.height - baseline.height) < 0.03
                 else {
@@ -141,7 +146,13 @@ struct ArabicSoftWrapIndex: Sendable {
                     }
                 }
                 else {
-                    records.append(Row(upper: before + row.upper, right: right, left: left))
+                    records.append(
+                        Row(
+                            upper: before + row.upper,
+                            leading: leading,
+                            trailing: trailing
+                        )
+                    )
                 }
             }
             width = max(width, native.width)
@@ -174,6 +185,7 @@ struct ArabicSoftWrapIndex: Sendable {
             ),
             rowHeight: baseline.height,
             rows: records,
+            hasMixedDirection: hasMixedDirection,
             top: baseline.top,
             pitch: baseline.pitch,
             identity: snapshot.text.sourceIdentity
@@ -190,6 +202,26 @@ struct ArabicSoftWrapIndex: Sendable {
             return false
         }
         return text.byte(at: byte - 1) == 32
+    }
+
+    /// 业务作用：软换行裁剪从实际强字母开始，保留前置数字依赖的原文字母方向。
+    /// 参数说明:
+    /// - text: 当前完整物理行所属的原始正文。
+    /// - character: 当前视觉行的真实 UTF-16 起点。
+    /// - mixed: 原物理行是否有需要强方向上下文的拉丁字串或数字。
+    /// 返回：此原文起点能够单独接续排版时为真。
+    static func hasStableStart(in text: PieceTree, at character: Int, mixed: Bool) -> Bool {
+        guard followsSpace(in: text, at: character) else {
+            return false
+        }
+        guard mixed else {
+            return true
+        }
+        // 数字与空格依赖此前的强方向，候选片段要保留它们原本的字母上下文。
+        guard let byte = text.byteOffset(utf16: character), let first = text.byte(at: byte) else {
+            return false
+        }
+        return first == 216 || first == 217 || (65...90).contains(first) || (97...122).contains(first)
     }
 
     /// 业务作用：仅用建立断点时的不可变正文解释视口。

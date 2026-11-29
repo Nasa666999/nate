@@ -82,7 +82,7 @@ public struct ArabicLineIndex: Sendable {
         measure: (String, Int?) -> Measurement?
     ) throws {
         guard
-            let evidence = try Self.scan(
+            let evidence = try Self.sourceSections(
                 in: source,
                 range: range,
                 deadline: deadline,
@@ -281,7 +281,8 @@ public struct ArabicLineIndex: Sendable {
         range: ByteRange,
         deadline: ContinuousClock.Instant
     ) throws -> [Boundary]? {
-        try scan(in: source, range: range, deadline: deadline, permitsLatinAndDigits: false)?.boundaries
+        try sourceSections(in: source, range: range, deadline: deadline, permitsLatinAndDigits: false)?
+            .boundaries
     }
 
     /// 业务作用：以真实空格与强阿拉伯方向找到长行可以独立整形的字节锚点。
@@ -291,7 +292,7 @@ public struct ArabicLineIndex: Sendable {
     /// - deadline: 字节扫描和字体测量共用的实际截止。
     /// - permitsLatinAndDigits: 是否允许有界的右到左及 ASCII 字母数字混排。
     /// 返回：真实段落边界及混排状态，方向控制、未知标量或方向作用域超出证据时为空。
-    private static func scan(
+    public static func sourceSections(
         in source: PieceTree,
         range: ByteRange,
         deadline: ContinuousClock.Instant,
