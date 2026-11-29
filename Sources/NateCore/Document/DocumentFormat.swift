@@ -29,6 +29,21 @@ public enum LineEnding: String, Sendable, Codable, CaseIterable {
         }
         return .lf
     }
+
+    /// 业务作用：从完整正文树选择插入换行规则，跨分块的 CRLF 仍是一个换行。
+    /// 参数说明:
+    /// - tree: 已确认完整的正文树。
+    /// 返回：首个实际换行的类型；没有换行时使用 LF。
+    public static func detect(_ tree: PieceTree) -> LineEnding {
+        guard tree.lineCount > 1 else {
+            return .lf
+        }
+        let startOfNextLine = tree.lineStart(1)
+        if tree.byte(at: startOfNextLine - 1) == 13 {
+            return .cr
+        }
+        return tree.byte(at: startOfNextLine - 2) == 13 ? .crlf : .lf
+    }
 }
 
 public struct DocumentFormat: Sendable, Codable, Equatable {

@@ -4,6 +4,45 @@ import NateCore
 struct LegacyCodePage: Sendable {
     let decoded: [UInt32: UInt32]
     let encoded: [UInt32: UInt32]
+
+    /// 业务作用：在完成的源字符位置切块，沿用代码页表决定单字节与双字节解释。
+    /// 参数说明:
+    /// - bytes: 从字符边界起算的连续原字节。
+    /// - page: 实际代码页，用于非法序列说明。
+    /// - offset: 当前原文块在去除 BOM 后的字节位置。
+    /// - last: 已确认到达原文末尾时为真。
+    /// 返回：严格解码的文本和已消费长度；最多留一个首字节给下一块，末尾截断失败。
+    func decode(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        page: UInt32,
+        offset: Int,
+        last: Bool
+    ) throws -> (text: String, consumed: Int) {
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(bytes.count)
+        var index = 0
+        while index < bytes.count {
+            let single = UInt32(1 << 24) | UInt32(bytes[index])
+            var value = decoded[single]
+            if value != nil {
+                index += 1
+            }
+            else if index + 1 < bytes.count {
+                let double = UInt32(2 << 24) | UInt32(bytes[index]) << 8 | UInt32(bytes[index + 1])
+                value = decoded[double]
+                index += 2
+            }
+            else if !last {
+                break
+            }
+            // 连续读入时可延后解释块尾首字节；真正到达文件末尾后不得补字符。
+            guard let value, let scalar = Unicode.Scalar(value) else {
+                throw NateError.message("CP\(page) 在字节 \(offset + index) 处包含非法或截断序列。")
+            }
+            scalars.append(scalar)
+        }
+        return (String(scalars), index)
+    }
 }
 
 public struct LegacyCodecCatalog: Sendable {
@@ -55,30 +94,20 @@ public struct LegacyCodecCatalog: Sendable {
     /// - page: 明确的 Windows 代码页。
     /// 返回：表内代码页的解码结果；无该代码页时为空。
     public func decode(_ data: Data, page: UInt32) throws -> String? {
-        guard let table = tables[page] else {
+        guard let table = table(for: page) else {
             return nil
         }
-        let bytes = [UInt8](data)
-        var scalars = String.UnicodeScalarView()
-        scalars.reserveCapacity(bytes.count)
-        var i = 0
-        while i < bytes.count {
-            let single = UInt32(1 << 24) | UInt32(bytes[i])
-            var value = table.decoded[single]
-            if value != nil {
-                i += 1
-            }
-            else if i + 1 < bytes.count {
-                let double = UInt32(2 << 24) | UInt32(bytes[i]) << 8 | UInt32(bytes[i + 1])
-                value = table.decoded[double]
-                i += 2
-            }
-            guard let value, let scalar = Unicode.Scalar(value) else {
-                throw NateError.message("CP\(page) 在字节 \(i) 处包含非法或截断序列。")
-            }
-            scalars.append(scalar)
+        return try data.withUnsafeBytes { bytes in
+            try table.decode(bytes.bindMemory(to: UInt8.self), page: page, offset: 0, last: true).text
         }
-        return String(scalars)
+    }
+
+    /// 业务作用：为流式解码固定同一份严格映射，不能在后继块切换系统转换器。
+    /// 参数说明:
+    /// - page: 已确认的实际代码页。
+    /// 返回：随包代码页表；资源未提供该页时为空。
+    func table(for page: UInt32) -> LegacyCodePage? {
+        tables[page]
     }
 
     /// 业务作用：只输出能无损往返的代码页字符，拒绝近似转换。

@@ -12,13 +12,19 @@ public struct DiskBaseline: Sendable, Codable, Equatable {
 
 public struct LoadedFile: Sendable {
     public let url: URL
-    public let text: String
     public let tree: PieceTree
     public let encoding: TextEncoding
     public let baseline: DiskBaseline
     public let originalBytes: Data
     public let inferred: Bool
     public let lineEnding: LineEnding
+
+    /// 业务作用：需要完整字符串的调用方可读取原正文，正常文件打开直接使用分块正文树。
+    /// 参数说明: 无。
+    /// 返回：保留全部原 Unicode 标量的正文。
+    public var text: String {
+        tree.text()
+    }
 }
 
 public struct FileDecodingFailure: Error, LocalizedError, Sendable {
@@ -74,22 +80,35 @@ public enum FileStorage {
     )
         throws -> LoadedFile
     {
-        let bytes = try readData(url, maximumBytes: maximumBytes, permit: permit)
+        var stream = FileTextDecoding(
+            pathExtension: url.pathExtension,
+            explicit: encoding,
+            catalog: catalog,
+            readsEncodingDeclarations: readsEncodingDeclarations
+        )
+        let bytes = try readEvidence(
+            url,
+            collectBytes: true,
+            maximumBytes: maximumBytes,
+            consume: { stream.consume($0) },
+            permit: permit
+        )
         let data = bytes.data
         let baseline = bytes.baseline
-        let decoded: (String, TextEncoding, Bool)
+        let decoded: (tree: PieceTree, encoding: TextEncoding, inferred: Bool)
+        // 只有整次原字节读取经复验且请求仍有效时，才可完成解码并准备发布。
         guard permit() else {
             throw CancellationError()
         }
         do {
-            decoded = try TextEncoding.detectFile(
-                data,
-                pathExtension: url.pathExtension,
-                explicit: encoding,
-                catalog: catalog,
-                readsEncodingDeclarations: readsEncodingDeclarations,
-                fallbackEncoding: fallbackEncoding
+            decoded = try stream.finish(
+                original: data,
+                fallbackEncoding: fallbackEncoding,
+                permit: permit
             )
+        }
+        catch is CancellationError {
+            throw CancellationError()
         }
         catch {
             // 只有未知编码可以探测。BOM、声明或显式选择失败时，仍说明对应证据与障碍。
@@ -116,20 +135,14 @@ public enum FileStorage {
         guard permit() else {
             throw CancellationError()
         }
-        let tree = PieceTree(decoded.0)
-        let ending = LineEnding.detect(decoded.0)
-        guard permit() else {
-            throw CancellationError()
-        }
         return LoadedFile(
             url: url.standardizedFileURL,
-            text: decoded.0,
-            tree: tree,
-            encoding: decoded.1,
+            tree: decoded.tree,
+            encoding: decoded.encoding,
             baseline: baseline,
             originalBytes: data,
-            inferred: decoded.2,
-            lineEnding: ending
+            inferred: decoded.inferred,
+            lineEnding: LineEnding.detect(decoded.tree)
         )
     }
 

@@ -124,7 +124,6 @@ extension ApplicationController {
             }
             let document = WorkspaceDocument(
                 name: url.lastPathComponent,
-                text: loaded.text,
                 textTree: loaded.tree,
                 encoding: loaded.encoding,
                 lineEnding: loaded.lineEnding
