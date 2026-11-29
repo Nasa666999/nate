@@ -61,6 +61,7 @@ struct NativeOrderedWordRules: Sendable {
     let identity: Data
     let styles: [String: LanguageTokenStyle]
     private let groups: [WordGroup]
+    private let baanGroups: [BaanWordGroup]?
     private let comparisonBytes: Int
 
     /// 业务作用：把原生词表优先级和完整样式固定到同一分析，配置变化后拒绝复用旧状态。
@@ -138,6 +139,7 @@ struct NativeOrderedWordRules: Sendable {
         groups = words.map {
             WordGroup($0, comparisonBytes: comparisonBytes)
         }
+        baanGroups = identifier == "baanc" ? words.map(BaanWordGroup.init) : nil
         guard !Task.isCancelled, ContinuousClock.now < deadline else {
             return nil
         }
@@ -175,5 +177,31 @@ struct NativeOrderedWordRules: Sendable {
     ) throws -> Bool {
         let word = Array(bytes.prefix(comparisonBytes).prefix(while: { $0 != 0 }))
         return try groups[position].contains(word, acceptsPrefixes: acceptsPrefixes, budget: &budget)
+    }
+
+    /// 业务作用：将 BaanC 词元交给有序词表，冒号和缩写只在确实声明相应规则的组内生效。
+    /// 参数说明:
+    /// - word: 已从完整词元取得的有界小写 ASCII 原字节。
+    /// - position: 正在查询的实际词表组。
+    /// - followedByColon: 源词元的下一个原字节是冒号时为真。
+    /// - budget: 原文、词表和投影的共同工作额度。
+    /// 返回：当前组真实匹配时为真，普通前缀及缩写分别沿原生规则处理。
+    func containsBaan(
+        _ word: [UInt8],
+        in position: Int,
+        followedByColon: Bool,
+        budget: inout ANSILexingBudget
+    ) throws -> Bool {
+        guard let group = baanGroups?[position] else {
+            return false
+        }
+        var candidate = word
+        if group.hasSection, followedByColon, candidate.count < comparisonBytes {
+            candidate.append(58)
+        }
+        if group.hasAbridged {
+            return try group.matches(candidate, budget: &budget)
+        }
+        return try groups[position].contains(candidate, budget: &budget)
     }
 }

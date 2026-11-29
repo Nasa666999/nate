@@ -9,6 +9,14 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // BaanC 文档和字符串续行依赖固定原文与九组词表，不能向其它语言传播原状态。
+        guard state.baan.rules == nil || language.id == "baanc" else {
+            state.diagnostic = "词法语言已改变，不能继续 BaanC 的原状态。"
+            return []
+        }
+        if language.id == "baanc" {
+            return rowHighlight(text, base: base, rules: baanRules, cache: \.baan, state: &state)
+        }
         // 嵌套注释、原样字面和嵌入语法只有同一语言词表及固定正文才能继续使用旧状态。
         guard state.visualProlog.rules == nil || language.id == "visualprolog" else {
             state.diagnostic = "词法语言已改变，不能继续 Visual Prolog 的原状态。"

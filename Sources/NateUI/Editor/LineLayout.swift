@@ -267,7 +267,7 @@ final class LineLayout {
                         (
                             range: clipped,
                             color: color,
-                            fillsLineEnd: token.lexicalStyle == "props:2"
+                            fillsLineEnd: token.lexicalStyle == "props:2" || token.lexicalStyle == "baanc:9"
                         )
                     )
                 }

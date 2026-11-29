@@ -403,5 +403,16 @@
       "Neil Hodgson"
     ],
     "implementation": "Visual Prolog 字符分类、嵌入语法、字面和代码括号折叠的 Swift 适配"
+  },
+  "baanLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexBaan.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": [
+      "Vamsi Potluru",
+      "Praveen Ambekar"
+    ],
+    "implementation": "BaanC 分组词表、文档注释、物理续行和原生折叠的 Swift 适配"
   }
 }
