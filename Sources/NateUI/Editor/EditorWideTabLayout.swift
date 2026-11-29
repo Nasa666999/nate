@@ -131,6 +131,13 @@ extension EditorView {
                     font: actual,
                     ascii: grid
                 )
+                let mixedHangul = wideMixedHanWrappingMetrics(
+                    snapshot: snapshot,
+                    range: range,
+                    font: actual,
+                    ascii: grid,
+                    script: .hangul
+                )
                 let tabMetrics = NativeMonospaceGeometry.uniformAdvance(
                     actual,
                     appearance: effectiveAppearance
@@ -142,7 +149,7 @@ extension EditorView {
                     snapshot: snapshot,
                     key: key,
                     width: tabSettings.width,
-                    wrappingColumns: (grid.columns, hanColumns, tabMetrics, mixedHan)
+                    wrappingColumns: (grid.columns, hanColumns, tabMetrics, mixedHan, mixedHangul)
                 )
             }
             else {
@@ -182,7 +189,8 @@ extension EditorView {
         rightToLeft: Bool = false,
         rightToLeftWrapWidth: CGFloat? = nil,
         wrappingColumns: (
-            narrow: Int, fullWidth: Int?, tabMetrics: HanTabColumns.Metrics?, mixedHan: MixedHanWrapMetrics?
+            narrow: Int, fullWidth: Int?, tabMetrics: HanTabColumns.Metrics?, mixedHan: MixedHanWrapMetrics?,
+            mixedHangul: MixedHanWrapMetrics?
         )? = nil
     ) {
         wideTabLayout.task = Task { [weak self] in
@@ -289,7 +297,9 @@ extension EditorView {
                             wordWrap: punctuation
                         )
                     }
-                    if index == nil, wrappingColumns.fullWidth != nil || wrappingColumns.mixedHan != nil,
+                    if index == nil,
+                        wrappingColumns.fullWidth != nil || wrappingColumns.mixedHan != nil
+                            || wrappingColumns.mixedHangul != nil,
                         let han = try PlainHanLine(text: snapshot.text, range: key.range, deadline: deadline)
                     {
                         // 纯全角和混排行共享同一次原字节资格检查，给原生断行保留共同预算。
@@ -313,7 +323,10 @@ extension EditorView {
                                 wordWrap: full
                             )
                         }
-                        if let metrics = wrappingColumns.mixedHan,
+                        let mixed =
+                            han.containsHangulSyllables
+                            ? wrappingColumns.mixedHangul : wrappingColumns.mixedHan
+                        if let metrics = mixed,
                             let wrapped = try ASCIIWordWrapIndex.withMixedHan(
                                 text: snapshot.text,
                                 range: key.range,
@@ -687,18 +700,20 @@ extension EditorView {
     /// - range: 当前逻辑行的完整原字节范围。
     /// - font: 已应用主题与缩放的字体。
     /// - ascii: 同一容器中已确认的基础字形网格。
+    /// - script: 本次全角字形使用的实际文字类别。
     /// 返回：同一容器的两个实际字体度量；任何测量不完整时为空。
     private func wideMixedHanWrappingMetrics(
         snapshot: DocumentSnapshot,
         range: ByteRange,
         font: NSFont,
-        ascii: WrappedASCIIGeometry
+        ascii: WrappedASCIIGeometry,
+        script: NativeHanLineFont.Script = .han
     ) -> MixedHanWrapMetrics? {
         let width = nativeBodyLayoutWidth
         guard let positions = snapshot.text.nsRange(range), positions.length < range.count,
             positions.length * 3 > range.count,
             let advance = NativeMonospaceGeometry.uniformAdvance(font, appearance: effectiveAppearance),
-            let fullFont = NativeHanLineFont.resolve(from: font),
+            let fullFont = NativeHanLineFont.resolve(from: font, script: script),
             let full = WrappedASCIIWindow.referenceGeometry(
                 font: font,
                 width: width,
@@ -715,7 +730,8 @@ extension EditorView {
             asciiAdvance: advance,
             hanAdvance: fullFont.advance,
             asciiHeight: ascii.pitch,
-            hanHeight: full.pitch
+            hanHeight: full.pitch,
+            usesHangulFont: script == .hangul
         )
     }
 

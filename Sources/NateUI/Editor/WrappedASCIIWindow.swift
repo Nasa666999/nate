@@ -100,9 +100,11 @@ final class WrappedASCIIWindow: LongLineProjection {
         let mixed = wordIndex?.mixedHanMetrics
         let hebrew = wordIndex?.hebrewMetrics
         let han: NativeHanLineFont?
-        if mixed != nil {
+        if let mixed {
+            let script: NativeHanLineFont.Script = mixed.usesHangulFont ? .hangul : .han
             guard ideographs.map({ $0.range == range && $0.matches(snapshot.text) }) != false,
-                let resolved = NativeHanLineFont.resolve(from: actual)
+                !mixed.usesHangulFont || ideographs?.containsHangulSyllables == true,
+                let resolved = NativeHanLineFont.resolve(from: actual, script: script)
             else {
                 return nil
             }

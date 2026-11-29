@@ -6,6 +6,7 @@ public struct MixedHanWrapMetrics: Sendable, Equatable {
     public let hanAdvance: Double
     public let asciiHeight: Double
     public let hanHeight: Double
+    public let usesHangulFont: Bool
 
     /// 业务作用：固定同一容器中实际取得的两种字形步距及原生行高，后台只能按这些度量安排断行。
     /// 参数说明:
@@ -14,13 +15,15 @@ public struct MixedHanWrapMetrics: Sendable, Equatable {
     /// - hanAdvance: 已由级联字体确认的单个全角字形宽度。
     /// - asciiHeight: 只含 ASCII 的原生视觉行高度。
     /// - hanHeight: 含有全角字形的原生视觉行高度。
+    /// - usesHangulFont: 全角字形是否采用预组韩文的级联字体和断行规则。
     /// 返回：有限而可换算的完整度量，否则为空。
     public init?(
         width: Double,
         asciiAdvance: Double,
         hanAdvance: Double,
         asciiHeight: Double,
-        hanHeight: Double
+        hanHeight: Double,
+        usesHangulFont: Bool = false
     ) {
         guard width.isFinite, width > 0, width / asciiAdvance <= 8192,
             [asciiAdvance, hanAdvance, asciiHeight, hanHeight].allSatisfy({ (0.015625...4096).contains($0) }),
@@ -33,6 +36,7 @@ public struct MixedHanWrapMetrics: Sendable, Equatable {
         self.hanAdvance = hanAdvance
         self.asciiHeight = asciiHeight
         self.hanHeight = hanHeight
+        self.usesHangulFont = usesHangulFont
     }
 
     /// 业务作用：混排的真实行宽由两种实际字体步距分别累计。
