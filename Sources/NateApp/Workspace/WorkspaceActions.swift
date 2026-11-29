@@ -113,18 +113,28 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：统计用户当前全文及选区，不把字节与字符计数混为一项。
+    /// 业务作用：独立统计当前全文和真实选区，应用继续接受常规输入与保存。
     /// 参数说明: 无。
-    /// 返回：明确显示行、字形、标量、UTF-16 和字节数量。
+    /// 返回：以只读快照窗口显示独立指标，关闭旧窗口时撤销其潜在后台发布。
     func statistics() {
-        guard let active else {
+        // 打开工具窗口会移动焦点，候选或保护期间保持当前输入归属。
+        guard let (document, owner, editor) = quickFindContext(allowingStaleRectangle: true) else {
             return
         }
-        let text = active.buffer.text.text()
-        SystemIntegration.alert(
-            "文档统计",
-            "逻辑行：\(active.buffer.text.lineCount)\n字形簇：\(text.count)\nUnicode 标量：\(text.unicodeScalars.count)\nUTF-16 单元：\(text.utf16.count)\nUTF-8 字节：\(text.utf8.count)\n词数：\(text.split(whereSeparator: \.isWhitespace).count)"
+        let source = document.buffer.snapshot.text
+        let ranges = editor.viewSelections.map(\.range)
+        for existing in retainedWindows where existing is DocumentStatisticsWindow {
+            existing.close()
+        }
+        let controller = DocumentStatisticsWindow(
+            title: document.name, text: source, ranges: ranges
         )
+        controller.window?.appearance = owner.window?.effectiveAppearance
+        controller.onClose = { [weak self, weak controller] in
+            self?.retainedWindows.removeAll { $0 === controller }
+        }
+        retainedWindows.append(controller)
+        controller.showWindow(nil)
     }
 
     /// 业务作用：转换编码先完整验证可表示性，再一次发布保存参数。

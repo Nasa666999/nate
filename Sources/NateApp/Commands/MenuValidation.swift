@@ -140,7 +140,7 @@ extension ApplicationController {
         if id == "cancelTextTool" {
             return textTools.task != nil || digests.task != nil
         }
-        if id == "delimitedPreview" {
+        if id == "delimitedPreview" || id == "statistics" {
             return quickFindContext(allowingStaleRectangle: true) != nil
         }
         if id == "characterConverter" || id == "hexConversionSettings" {

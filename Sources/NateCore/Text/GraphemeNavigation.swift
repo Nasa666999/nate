@@ -1,7 +1,33 @@
 import Foundation
 
-private enum GraphemeClass: UInt8 {
+enum GraphemeClass: UInt8 {
     case other, cr, lf, control, extend, joiner, regional, prepend, spacing, l, v, t, lv, lvt
+
+    /// 业务作用：让随机位置导航和顺序计数使用相同的相邻标量规则。
+    /// 参数说明:
+    /// - right: 当前边界右侧的标量类别。
+    /// 返回：可由相邻标量直接判定时给出边界结论，需跨标量上下文时为空。
+    func fixedBoundary(before right: GraphemeClass) -> Bool? {
+        if self == .cr && right == .lf {
+            return false
+        }
+        if self == .cr || self == .lf || self == .control || right == .cr || right == .lf || right == .control {
+            return true
+        }
+        if self == .l && [.l, .v, .lv, .lvt].contains(right) {
+            return false
+        }
+        if [.lv, .v].contains(self) && [.v, .t].contains(right) {
+            return false
+        }
+        if [.lvt, .t].contains(self) && right == .t {
+            return false
+        }
+        if [.extend, .joiner, .spacing].contains(right) || self == .prepend {
+            return false
+        }
+        return nil
+    }
 }
 
 private struct GraphemeScalar {
@@ -16,9 +42,6 @@ private struct GraphemeScalar {
     }
     var pictographic: Bool {
         flags & 0x40 != 0
-    }
-    var control: Bool {
-        kind == .cr || kind == .lf || kind == .control
     }
 }
 
@@ -140,23 +163,8 @@ public struct GraphemeNavigation {
     private mutating func breaks(at position: Int) throws -> Bool {
         let left = try ending(at: position)
         let right = try starting(at: position)
-        if left.kind == .cr && right.kind == .lf {
-            return false
-        }
-        if left.control || right.control {
-            return true
-        }
-        if left.kind == .l && [.l, .v, .lv, .lvt].contains(right.kind) {
-            return false
-        }
-        if [.lv, .v].contains(left.kind) && [.v, .t].contains(right.kind) {
-            return false
-        }
-        if [.lvt, .t].contains(left.kind) && right.kind == .t {
-            return false
-        }
-        if [.extend, .joiner, .spacing].contains(right.kind) || left.kind == .prepend {
-            return false
+        if let answer = left.kind.fixedBoundary(before: right.kind) {
+            return answer
         }
         if right.conjunct == 1 {
             var cursor = left
