@@ -9,7 +9,7 @@ struct WrappedASCIIGeometry {
 }
 
 @MainActor
-final class WrappedASCIIWindow: LongLineProjection {
+final class WrappedASCIIWindow: VisualLineProjection {
     private let snapshot: DocumentSnapshot
     private let range: ByteRange
     private let lineOriginUTF16: Int

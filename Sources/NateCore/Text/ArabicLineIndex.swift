@@ -43,9 +43,9 @@ public struct ArabicLineIndex: Sendable {
         public let distance: Double
     }
 
-    private struct Boundary {
-        let character: Int
-        let byte: Int
+    public struct Boundary: Sendable {
+        public let character: Int
+        public let byte: Int
     }
 
     private struct MeasurementKey: Hashable {
@@ -77,10 +77,7 @@ public struct ArabicLineIndex: Sendable {
         deadline: ContinuousClock.Instant,
         measure: (String, Int?) -> Measurement?
     ) throws {
-        guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
-            range.count <= ASCIITabColumns.maximumBytes,
-            source.isBoundary(range.lower), source.isBoundary(range.upper),
-            let boundaries = try Self.boundaries(in: source, range: range, deadline: deadline)
+        guard let boundaries = try Self.sourceBoundaries(in: source, range: range, deadline: deadline)
         else {
             return nil
         }
@@ -255,11 +252,17 @@ public struct ArabicLineIndex: Sendable {
     /// - range: 要检查的完整物理行正文。
     /// - deadline: 当前长行定位共用的截止。
     /// 返回：按原字节排序的完整切分端点；方向、字形或词长度超出证据时为空。
-    private static func boundaries(
+    public static func sourceBoundaries(
         in source: PieceTree,
         range: ByteRange,
         deadline: ContinuousClock.Instant
     ) throws -> [Boundary]? {
+        guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
+            range.count <= ASCIITabColumns.maximumBytes,
+            source.isBoundary(range.lower), source.isBoundary(range.upper)
+        else {
+            return nil
+        }
         let text = try source.slicing(range)
         var result = [Boundary(character: 0, byte: range.lower)]
         var characters = 0

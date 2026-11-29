@@ -57,3 +57,35 @@ protocol LongLineProjection: AnyObject {
     /// 返回：对应原始选择的屏幕前景，无正文副作用。
     func drawForeground(at origin: NSPoint, color: NSColor, in context: CGContext)
 }
+
+@MainActor
+protocol VisualLineProjection: LongLineProjection {
+    var rowCount: Int { get }
+
+    /// 业务作用：导航按完整逻辑行的原生纵坐标确定当前视觉行。
+    /// 参数说明:
+    /// - y: 相对逻辑行的实际纵坐标。
+    /// 返回：该点所在的原生视觉行索引。
+    func row(at y: CGFloat) -> Int
+
+    /// 业务作用：从原字节投影对应的 UTF-16 停靠确定目标视觉行。
+    /// 参数说明:
+    /// - offset: 完整逻辑行的相对 UTF-16 位置。
+    /// - downstream: 共享断点取实际后继视觉行为真。
+    /// 返回：已确认的视觉行索引，位置无效时为空。
+    func visualRow(containing offset: Int, downstream: Bool) -> Int?
+
+    /// 业务作用：视觉 Home 和 End 使用有界段落的真实端点。
+    /// 参数说明:
+    /// - row: 当前完整逻辑行的视觉行索引。
+    /// - atStart: 沿正文顺序取视觉行首为真。
+    /// 返回：同一来源中的实际 UTF-16 位置，无证据时为空。
+    func visualBoundary(in row: Int, atStart: Bool) -> Int?
+
+    /// 业务作用：上下移动使用目标视觉行的真实原生命中。
+    /// 参数说明:
+    /// - row: 目标实际视觉行。
+    /// - x: 完整逻辑行坐标中的像素横点。
+    /// 返回：原文的插入点及上下游身份，无有效窗口时为空。
+    func visualCaret(in row: Int, x: CGFloat) -> LineVisualCaret?
+}

@@ -2,15 +2,21 @@ import AppKit
 import NateCore
 
 @MainActor
-final class ArabicLineWindow: LongLineProjection {
+final class ArabicLineWindow: VisualLineProjection {
+    enum Source {
+        case unwrapped(ArabicLineIndex)
+        case wrapped(ArabicSoftWrapIndex)
+    }
+
     private struct Window {
         let native: LineLayout
         let sections: ClosedRange<Int>
-        let offset: CGFloat
+        let offset: CGPoint
     }
 
     private let snapshot: DocumentSnapshot
-    private let index: ArabicLineIndex
+    private let source: Source
+    private let containerWidth: CGFloat
     private let font: NSFont
     private let appearance: NSAppearance
     private let theme: EditorThemeDefinition?
@@ -19,6 +25,7 @@ final class ArabicLineWindow: LongLineProjection {
     private let originUTF16: Int
     private let empty: LineLayout
     private let leftEdge: CGFloat
+    private let sectionCount: Int
     private var window: Window?
     private(set) var unavailableReason: String?
     private(set) var height: CGFloat = 20
@@ -32,49 +39,70 @@ final class ArabicLineWindow: LongLineProjection {
     var renderedRange: ByteRange {
         window?.native.range ?? empty.range
     }
-    var characterCount: Int {
-        index.characterCount
+    let characterCount: Int
+    var rowCount: Int {
+        switch source {
+        case .unwrapped: 1
+        case .wrapped(let index): index.rows.count
+        }
     }
 
-    /// 业务作用：以完整阿拉伯文物理行的原生字形距离建立按需视口，保留默认连写和附标。
+    /// 业务作用：以完整阿拉伯文物理行的距离或断点建立按需视口，保留默认连写和附标。
     /// 参数说明:
     /// - snapshot: 当前编辑器中的完整不可变正文。
     /// - range: 不含原行结束符的完整范围。
-    /// - index: 使用同一方向、字体及原文得到的后台度量。
+    /// - source: 使用同一方向、字体及原文得到的真实字宽或断点。
     /// - font: 原主题尚未应用的基础字体。
     /// - appearance: 实际视图使用的外观。
     /// - theme: 当前语言和文档关联的主题。
     /// - language: 当前语言的身份。
     /// - fontZoomAdjustment: 当前视图的实际点数增量。
     /// - rightEdge: 当前编辑器正文的真实右边缘。
-    /// 返回：首个 TextKit 片段也能确认后台度量时提供完整逻辑行的投影。
+    /// - containerWidth: 原生软换行采用的当前正文宽度。
+    /// 返回：首个 TextKit 片段也能确认当前度量时提供完整逻辑行的投影。
     init?(
         snapshot: DocumentSnapshot,
         range: ByteRange,
-        index: ArabicLineIndex,
+        source: Source,
         font: NSFont,
         appearance: NSAppearance,
         theme: EditorThemeDefinition?,
         language: String?,
         fontZoomAdjustment: CGFloat,
-        rightEdge: CGFloat
+        rightEdge: CGFloat,
+        containerWidth: CGFloat
     ) {
-        guard range == index.range, index.matches(snapshot.text),
-            let origin = snapshot.text.utf16Offset(byte: range.lower),
-            let end = index.anchors.last
-        else {
+        guard let origin = snapshot.text.utf16Offset(byte: range.lower) else {
             return nil
         }
+        switch source {
+        case .unwrapped(let index):
+            guard range == index.range, index.matches(snapshot.text), let end = index.anchors.last else {
+                return nil
+            }
+            width = max(rightEdge, CGFloat(end.distance))
+            leftEdge = width - CGFloat(end.distance)
+            characterCount = index.characterCount
+            sectionCount = index.anchors.count - 1
+        case .wrapped(let index):
+            guard range == index.range, index.matches(snapshot.text) else {
+                return nil
+            }
+            width = index.width
+            leftEdge = 0
+            height = index.height
+            characterCount = index.characterCount
+            sectionCount = index.rows.count
+        }
         self.snapshot = snapshot
-        self.index = index
+        self.source = source
+        self.containerWidth = containerWidth
         self.font = font
         self.appearance = appearance
         self.theme = theme
         self.language = language
         self.fontZoomAdjustment = fontZoomAdjustment
         originUTF16 = origin
-        width = max(rightEdge, CGFloat(end.distance))
-        leftEdge = width - CGFloat(end.distance)
         empty = LineLayout(
             snapshot: snapshot,
             range: ByteRange(range.lower, range.lower),
@@ -87,25 +115,33 @@ final class ArabicLineWindow: LongLineProjection {
             theme: theme,
             language: language
         )
-        // 实际 TextKit 片段先确认后台距离及行高，随后才允许完整行进入像素导航。
+        // 实际 TextKit 片段先确认距离或断点，随后才允许完整行进入像素导航。
         guard let first = makeWindow(for: 0...0) else {
             return nil
         }
-        height = first.native.height
+        if case .unwrapped = source {
+            height = first.native.height
+        }
         window = first
     }
 
-    /// 业务作用：以完整行的右侧坐标选择实际可见的原文段。
+    /// 业务作用：以完整行的横向距离或原生视觉行选择实际可见的原文段。
     /// 参数说明:
     /// - viewport: 完整物理行坐标中的可见区域。
     /// 返回：当前原生片段替换为覆盖有效视口的有界片段。
     func updateViewport(_ viewport: NSRect) {
-        guard viewport.minX.isFinite, viewport.maxX.isFinite else {
+        guard viewport.minX.isFinite, viewport.maxX.isFinite, viewport.minY.isFinite, viewport.maxY.isFinite
+        else {
             return
         }
-        let first = index.section(atDistance: Double(width - viewport.maxX))
-        let last = index.section(atDistance: Double(width - viewport.minX))
-        project(first...last)
+        switch source {
+        case .unwrapped(let index):
+            let first = index.section(atDistance: Double(width - viewport.maxX))
+            let last = index.section(atDistance: Double(width - viewport.minX))
+            project(first...last)
+        case .wrapped(let index):
+            project(index.row(at: viewport.minY)...index.row(at: viewport.maxY))
+        }
     }
 
     /// 业务作用：从完整行像素找到真正接收鼠标的原生字形和原文位置。
@@ -116,18 +152,26 @@ final class ArabicLineWindow: LongLineProjection {
         guard point.x.isFinite, point.y.isFinite else {
             return 0
         }
-        if point.x <= leftEdge {
-            return characterCount
+        let section: Int
+        switch source {
+        case .unwrapped(let index):
+            if point.x <= leftEdge {
+                return characterCount
+            }
+            if point.x >= width {
+                return 0
+            }
+            section = index.section(atDistance: Double(width - point.x))
+        case .wrapped(let index):
+            section = index.row(at: point.y)
         }
-        if point.x >= width {
-            return 0
-        }
-        let section = index.section(atDistance: Double(width - point.x))
         project(section...section)
         guard let window else {
             return 0
         }
-        let local = window.native.character(at: NSPoint(x: point.x - window.offset, y: point.y))
+        let local = window.native.character(
+            at: NSPoint(x: point.x - window.offset.x, y: point.y - window.offset.y)
+        )
         return window.native.originUTF16 - originUTF16 + local
     }
 
@@ -138,13 +182,98 @@ final class ArabicLineWindow: LongLineProjection {
     /// 返回：原生光标矩形；未能复验当前窗口时为空矩形。
     func caret(at local: Int, downstream: Bool) -> NSRect {
         let position = min(characterCount, max(0, local))
-        let section = index.section(containing: position)
+        let section: Int
+        switch source {
+        case .unwrapped(let index):
+            section = index.section(containing: position)
+        case .wrapped(let index):
+            section = index.row(containing: position, downstream: downstream)
+        }
         project(section...section)
         guard let window else {
             return .zero
         }
         let relative = position - (window.native.originUTF16 - originUTF16)
-        return window.native.caret(at: relative, downstream: downstream).offsetBy(dx: window.offset, dy: 0)
+        // 正文末端只有一个真实停靠位置，即便调用方请求后继亲和性也须沿实际末行定位。
+        return window.native.caret(at: relative, downstream: downstream && position < characterCount)
+            .offsetBy(
+                dx: window.offset.x,
+                dy: window.offset.y
+            )
+    }
+
+    /// 业务作用：分页和页边确认鼠标所在的真实视觉行。
+    /// 参数说明:
+    /// - y: 相对完整逻辑行的实际纵坐标。
+    /// 返回：已索引的视觉行；关闭软换行时使用同一单行。
+    func row(at y: CGFloat) -> Int {
+        switch source {
+        case .unwrapped: 0
+        case .wrapped(let index): index.row(at: y)
+        }
+    }
+
+    /// 业务作用：按显示亲和性确定当前光标属于哪一侧的实际软换行。
+    /// 参数说明:
+    /// - offset: 当前完整逻辑行中的 UTF-16 位置。
+    /// - downstream: 共享原文端点采用后继视觉行时为真。
+    /// 返回：当前可用的原生视觉行，范围外为空。
+    func visualRow(containing offset: Int, downstream: Bool) -> Int? {
+        guard (0...characterCount).contains(offset) else {
+            return nil
+        }
+        switch source {
+        case .unwrapped: return 0
+        case .wrapped(let index): return index.row(containing: offset, downstream: downstream)
+        }
+    }
+
+    /// 业务作用：在相同原生视口内确认视觉行的逻辑首尾。
+    /// 参数说明:
+    /// - row: 正文中的实际视觉行位置。
+    /// - atStart: 返回逻辑起点为真，返回逻辑结束点为假。
+    /// 返回：经当前原生片段确认的 UTF-16 停靠位置。
+    func visualBoundary(in row: Int, atStart: Bool) -> Int? {
+        guard (0..<rowCount).contains(row) else {
+            return nil
+        }
+        switch source {
+        case .unwrapped:
+            return atStart ? 0 : characterCount
+        case .wrapped(let index):
+            project(row...row)
+            guard window != nil else {
+                return nil
+            }
+            let positions = index.units(for: row...row)
+            return atStart ? positions.lowerBound : positions.upperBound
+        }
+    }
+
+    /// 业务作用：上下方向键沿目标实际视觉行定位，并保留阿拉伯文的原始逻辑插入点。
+    /// 参数说明:
+    /// - row: 目标视觉行的位置。
+    /// - x: 编辑器实际横向停靠位置。
+    /// 返回：有效的原文端点及共享视觉边界的前沿身份。
+    func visualCaret(in row: Int, x: CGFloat) -> LineVisualCaret? {
+        guard (0..<rowCount).contains(row), x.isFinite else {
+            return nil
+        }
+        switch source {
+        case .unwrapped:
+            let unit = character(at: NSPoint(x: x, y: height / 2))
+            return unavailableReason == nil ? LineVisualCaret(offset: unit, atLeadingEdge: unit == 0) : nil
+        case .wrapped:
+            project(row...row)
+            guard let window else {
+                return nil
+            }
+            let local = window.native.nativeLines[row - window.sections.lowerBound]
+            let hit = local.character(at: NSPoint(x: x, y: local.bounds.midY))
+            let limited = min(local.upper, max(local.lower, hit))
+            let unit = window.native.originUTF16 - originUTF16 + limited
+            return LineVisualCaret(offset: unit, atLeadingEdge: limited == local.lower)
+        }
     }
 
     /// 业务作用：完整选择仅针对现有屏幕片段向 TextKit 请求形状。
@@ -161,7 +290,7 @@ final class ArabicLineWindow: LongLineProjection {
             return []
         }
         return window.native.selectionRects(ByteRange(start, end)).map {
-            $0.offsetBy(dx: window.offset, dy: 0)
+            $0.offsetBy(dx: window.offset.x, dy: window.offset.y)
         }
     }
 
@@ -170,30 +299,24 @@ final class ArabicLineWindow: LongLineProjection {
     /// - viewport: 对应当前原生片段的正文视口。
     /// 返回：按原文排序的可见字节范围，无有效视口时为空。
     func visibleByteRanges(in viewport: NSRect) -> [ByteRange] {
-        guard let window, let row = window.native.nativeLines.first,
-            viewport.maxX > leftEdge, viewport.minX < width,
-            viewport.maxY > row.bounds.minY, viewport.minY < row.bounds.maxY
-        else {
+        guard let window else {
             return []
         }
-        let local = viewport.offsetBy(dx: -window.offset, dy: 0)
-        guard local.intersects(row.bounds) else {
-            return []
-        }
-        let visible = row.visibleOrderedCharacters(in: local)
-        guard visible.length > 0 else {
-            return []
-        }
+        let local = viewport.offsetBy(dx: -window.offset.x, dy: -window.offset.y)
         let text = window.native.content.rendered.string as NSString
-        let composed = text.rangeOfComposedCharacterSequences(for: visible)
-        guard
-            let range = snapshot.text.byteRange(
+        return window.native.nativeLines.compactMap { row in
+            guard local.intersects(row.bounds) else {
+                return nil
+            }
+            let visible = row.visibleOrderedCharacters(in: local)
+            guard visible.length > 0 else {
+                return nil
+            }
+            let composed = text.rangeOfComposedCharacterSequences(for: visible)
+            return snapshot.text.byteRange(
                 NSRange(location: window.native.originUTF16 + composed.location, length: composed.length)
             )
-        else {
-            return []
         }
-        return [range]
     }
 
     /// 业务作用：在完整行坐标中绘制实际原生整形的正文。
@@ -205,7 +328,10 @@ final class ArabicLineWindow: LongLineProjection {
         guard let window else {
             return
         }
-        window.native.draw(at: NSPoint(x: origin.x + window.offset, y: origin.y), in: context)
+        window.native.draw(
+            at: NSPoint(x: origin.x + window.offset.x, y: origin.y + window.offset.y),
+            in: context
+        )
     }
 
     /// 业务作用：选区绘制复用与普通正文相同的连写、附标和视口平移。
@@ -219,7 +345,7 @@ final class ArabicLineWindow: LongLineProjection {
             return
         }
         window.native.drawForeground(
-            at: NSPoint(x: origin.x + window.offset, y: origin.y),
+            at: NSPoint(x: origin.x + window.offset.x, y: origin.y + window.offset.y),
             color: color,
             in: context
         )
@@ -230,13 +356,24 @@ final class ArabicLineWindow: LongLineProjection {
     /// - sections: 新屏幕或光标请求的全部连续整形段。
     /// 返回：确认成功时原子替换内容和原生坐标，证据不足时清空过期窗口。
     private func project(_ sections: ClosedRange<Int>) {
-        let first = max(0, sections.lowerBound - 1)
-        let last = min(index.anchors.count - 2, sections.upperBound + 1)
+        let padding: Int
+        let singleLine: Bool
+        switch source {
+        case .unwrapped:
+            padding = 1
+            singleLine = true
+        case .wrapped:
+            padding = 4
+            singleLine = false
+        }
+        let first = max(0, sections.lowerBound - padding)
+        let last = min(sectionCount - 1, sections.upperBound + padding)
         if let window, window.sections.contains(first), window.sections.contains(last) {
             return
         }
         // 字形或视口超过预算时撤回旧内容，避免文本服务将过期位置用于当前输入。
-        guard let candidate = makeWindow(for: first...last), abs(candidate.native.height - height) < 0.03
+        guard let candidate = makeWindow(for: first...last),
+            !singleLine || abs(candidate.native.height - height) < 0.03
         else {
             window = nil
             unavailableReason = "当前阿拉伯文视口缺少有界原生整形证据，完整原文仍可保存。"
@@ -246,11 +383,25 @@ final class ArabicLineWindow: LongLineProjection {
         unavailableReason = nil
     }
 
-    /// 业务作用：在真实物理空格处分隔原文，并比较每个接缝的 TextKit 与后台距离。
+    /// 业务作用：使用真实空格或已确认的视觉断点恢复当前 TextKit 原文。
     /// 参数说明:
     /// - sections: 请求的连续阿拉伯文字形段。
     /// 返回：原文的有界原生投影及其实际平移；违反预算或任何接缝不符时为空。
     private func makeWindow(for sections: ClosedRange<Int>) -> Window? {
+        switch source {
+        case .unwrapped(let index):
+            return makeUnwrappedWindow(for: sections, index: index)
+        case .wrapped(let index):
+            return makeWrappedWindow(for: sections, index: index)
+        }
+    }
+
+    /// 业务作用：在真实空格处分隔连续原文，复验整条单行的原生字宽。
+    /// 参数说明:
+    /// - sections: 当前可见的连续原整形段。
+    /// - index: 完整物理行的真实横向距离。
+    /// 返回：通过所有接缝校验的有界原生正文；当前行高或字宽不符时为空。
+    private func makeUnwrappedWindow(for sections: ClosedRange<Int>, index: ArabicLineIndex) -> Window? {
         let anchors = index.anchors
         let first = sections.lowerBound
         let last = sections.upperBound
@@ -264,17 +415,10 @@ final class ArabicLineWindow: LongLineProjection {
         else {
             return nil
         }
-        let native = LineLayout(
-            snapshot: snapshot,
-            range: bytes,
-            font: font,
-            fontZoomAdjustment: fontZoomAdjustment,
+        let native = nativeLayout(
+            bytes,
             width: max(1_000_000, 2 * CGFloat(end.distance - start.distance)),
-            tokens: [],
-            rtl: true,
-            appearance: appearance,
-            theme: theme,
-            language: language
+            wraps: false
         )
         guard native.isSingleVisualLine, let row = native.nativeLines.first, row.lower == 0,
             row.upper == count
@@ -291,6 +435,88 @@ final class ArabicLineWindow: LongLineProjection {
                 return nil
             }
         }
-        return Window(native: native, sections: first...last, offset: width - CGFloat(start.distance) - right)
+        return Window(
+            native: native,
+            sections: sections,
+            offset: CGPoint(x: width - CGFloat(start.distance) - right, y: 0)
+        )
+    }
+
+    /// 业务作用：以实际软换行断点排版视口，保留每个视觉行的原文及上下游位置。
+    /// 参数说明:
+    /// - requested: 当前视口和相邻上下文所需的原视觉行。
+    /// - index: 同一容器下的完整原生断点索引。
+    /// 返回：断点、行高和真实横向端点一致时交付局部 TextKit 正文。
+    private func makeWrappedWindow(for requested: ClosedRange<Int>, index: ArabicSoftWrapIndex) -> Window? {
+        var lowerRow = requested.lowerBound
+        var upperRow = requested.upperBound
+        // 真实视觉行可以从连写词内部开始。把窗口两端推至原空格，保留窄容器中相邻视觉行的字形语境。
+        while lowerRow > 0,
+            !ArabicSoftWrapIndex.followsSpace(
+                in: snapshot.text,
+                at: originUTF16 + index.rows[lowerRow - 1].upper
+            )
+        {
+            lowerRow -= 1
+        }
+        while upperRow < index.rows.count - 1,
+            !ArabicSoftWrapIndex.followsSpace(in: snapshot.text, at: originUTF16 + index.rows[upperRow].upper)
+        {
+            upperRow += 1
+        }
+        let rows = lowerRow...upperRow
+        let units = index.units(for: rows)
+        guard units.count <= EditorNativeLayoutPolicy.maximumWindowCharacters,
+            let lower = snapshot.text.byteOffset(utf16: originUTF16 + units.lowerBound),
+            let upper = snapshot.text.byteOffset(utf16: originUTF16 + units.upperBound),
+            upper - lower <= EditorNativeLayoutPolicy.maximumParagraphBytes
+        else {
+            return nil
+        }
+        let native = nativeLayout(ByteRange(lower, upper), width: containerWidth, wraps: true)
+        guard native.unavailableReason == nil, native.nativeLines.count == rows.count,
+            let first = native.nativeLines.first
+        else {
+            return nil
+        }
+        let dy = index.y(of: rows.lowerBound) - first.bounds.minY
+        var expectedLower = units.lowerBound
+        for (number, local) in zip(rows, native.nativeLines) {
+            let expected = index.rows[number]
+            // 裁剪后原生引擎必须复现整行的源断点和左右边缘，旧视口不能替代未经验证的行。
+            guard local.lower + units.lowerBound == expectedLower,
+                local.upper + units.lowerBound == expected.upper,
+                abs(local.bounds.minY + dy - index.y(of: number)) < 0.03,
+                abs(local.bounds.height - index.rowHeight) < 0.03,
+                abs(local.caret(at: local.lower).minX - expected.right) < 0.03,
+                abs(local.caret(at: local.upper).minX - expected.left) < 0.03
+            else {
+                return nil
+            }
+            expectedLower = expected.upper
+        }
+        return Window(native: native, sections: rows, offset: CGPoint(x: 0, y: dy))
+    }
+
+    /// 业务作用：使用同一实际字体和默认整形参数创建有界阿拉伯文段落。
+    /// 参数说明:
+    /// - bytes: 已验证的原文窗口。
+    /// - width: 当前段落采用的真实原生容器宽度。
+    /// - wraps: 是否使用实际软换行。
+    /// 返回：局部 TextKit 布局，候选视口尚须通过原文验证。
+    private func nativeLayout(_ bytes: ByteRange, width: CGFloat, wraps: Bool) -> LineLayout {
+        LineLayout(
+            snapshot: snapshot,
+            range: bytes,
+            font: font,
+            fontZoomAdjustment: fontZoomAdjustment,
+            width: width,
+            tokens: [],
+            rtl: true,
+            appearance: appearance,
+            softWrapping: wraps,
+            theme: theme,
+            language: language
+        )
     }
 }

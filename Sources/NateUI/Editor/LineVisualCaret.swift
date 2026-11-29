@@ -10,7 +10,7 @@ extension LineLayout {
     /// 参数说明: 无。
     /// 返回：完整逻辑行在当前视图中的视觉行数。
     var visualRowCount: Int {
-        if let window = wideLine as? WrappedASCIIWindow {
+        if let window = wideLine as? any VisualLineProjection {
             return window.rowCount
         }
         return max(1, nativeLines.count)
@@ -24,7 +24,7 @@ extension LineLayout {
         guard y.isFinite, unavailableReason == nil else {
             return nil
         }
-        if let window = wideLine as? WrappedASCIIWindow {
+        if let window = wideLine as? any VisualLineProjection {
             return window.row(at: y)
         }
         if wideLine != nil || characterCount == 0 {
@@ -56,7 +56,7 @@ extension LineLayout {
         guard unavailableReason == nil, (0...characterCount).contains(local) else {
             return nil
         }
-        if let window = wideLine as? WrappedASCIIWindow {
+        if let window = wideLine as? any VisualLineProjection {
             return window.visualRow(containing: local, downstream: downstream)
         }
         if wideLine != nil {
@@ -77,7 +77,7 @@ extension LineLayout {
         guard unavailableReason == nil, (0..<visualRowCount).contains(row) else {
             return nil
         }
-        if let window = wideLine as? WrappedASCIIWindow {
+        if let window = wideLine as? any VisualLineProjection {
             let result = window.visualBoundary(in: row, atStart: atStart)
             synchronizeWideProjection()
             return result
@@ -100,7 +100,7 @@ extension LineLayout {
         guard (0..<visualRowCount).contains(row), x.isFinite, unavailableReason == nil else {
             return nil
         }
-        if let window = wideLine as? WrappedASCIIWindow {
+        if let window = wideLine as? any VisualLineProjection {
             let result = window.visualCaret(in: row, x: x)
             synchronizeWideProjection()
             return result

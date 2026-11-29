@@ -23,6 +23,7 @@ final class EditorWideTabLayout {
         var mixedHebrew: MixedHebrewLine? = nil
         var hebrewTabs: HanTabColumns? = nil
         var arabic: ArabicLineIndex? = nil
+        var arabicWrap: ArabicSoftWrapIndex? = nil
         var singleVisualLine = false
 
         /// 业务作用：编辑与当前实际显示共用已经确认的长行原始字节证据。
@@ -645,7 +646,18 @@ extension EditorView {
                     onCancel: { worker.cancel() }
                 )
                 try Task.checkCancellation()
+                if rightToLeft, let rightToLeftWrapWidth, measured.hebrew == nil, measured.mixedHebrew == nil,
+                    let self, self.wideTabKey(key.range) == key
+                {
+                    measured.arabicWrap = try await self.measureArabicWrapping(
+                        snapshot: snapshot,
+                        key: key,
+                        width: rightToLeftWrapWidth,
+                        deadline: deadline
+                    )
+                }
                 if rightToLeft,
+                    measured.arabicWrap == nil,
                     rightToLeftWrapWidth != nil || measured.mixedHebrew?.containsTab == true
                         || measured.hebrew == nil && measured.mixedHebrew == nil && measured.arabic == nil,
                     let self, self.wideTabKey(key.range) == key
@@ -824,13 +836,65 @@ extension EditorView {
             if entry.columns != nil || entry.han != nil || entry.hanTabs != nil || entry.wordWrap != nil
                 || entry.narrow != nil || entry.combining != nil || entry.hebrew != nil
                 || entry.hebrewTabs != nil || entry.mixedHebrew != nil || entry.arabic != nil
-                || entry.singleVisualLine,
+                || entry.arabicWrap != nil || entry.singleVisualLine,
                 self.selectionGeneration == request.selection, self.focusGeneration == request.focus,
                 self.visibleRect.origin == request.viewport,
                 self.layoutLine(snapshot.text.lineNumber(at: key.range.lower)).unavailableReason == nil
             {
                 self.revealSelection()
             }
+        }
+    }
+
+    /// 业务作用：先在后台确认完整原文，再在主线程以有界 TextKit 段取得真实阿拉伯文折返点。
+    /// 参数说明:
+    /// - snapshot: 开始软换行请求时的不可变正文。
+    /// - key: 当前修订、字体、方向和容器对应的视图来源。
+    /// - width: 当前 TextKit 容器的实际宽度。
+    /// - deadline: 此原文与排版任务的共同截止。
+    /// 返回：仍由当前视图请求且相邻原生段一致时提供断点；取消、失效或证据不足时不发布。
+    private func measureArabicWrapping(
+        snapshot: DocumentSnapshot,
+        key: EditorWideTabLayout.Key,
+        width: CGFloat,
+        deadline: ContinuousClock.Instant
+    ) async throws -> ArabicSoftWrapIndex? {
+        let eligibility = Task.detached(priority: .userInitiated) {
+            try ArabicLineIndex.sourceBoundaries(in: snapshot.text, range: key.range, deadline: deadline)
+        }
+        let boundaries = try await withTaskCancellationHandler(
+            operation: { try await eligibility.value },
+            onCancel: { eligibility.cancel() }
+        )
+        try Task.checkCancellation()
+        // 原文扫描期间字体或视图可能已变化，旧来源不应在主线程创建任何后续窗口。
+        guard let boundaries, self.wideTabKey(key.range) == key else {
+            return nil
+        }
+        let originalFont = font
+        let zoom = fontZoomAdjustment
+        let appearance = effectiveAppearance
+        let theme = editorTheme?.definition
+        let language = self.language?.id
+        return try await ArabicSoftWrapIndex.measure(
+            snapshot: snapshot,
+            range: key.range,
+            boundaries: boundaries,
+            deadline: deadline
+        ) { range in
+            LineLayout(
+                snapshot: snapshot,
+                range: range,
+                font: originalFont,
+                fontZoomAdjustment: zoom,
+                width: width,
+                tokens: [],
+                rtl: true,
+                appearance: appearance,
+                softWrapping: true,
+                theme: theme,
+                language: language
+            )
         }
     }
 
