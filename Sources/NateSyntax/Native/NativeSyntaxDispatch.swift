@@ -9,6 +9,11 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 声明作用域和物理指示列必须与固定 COBOL 源一致，不能跨语言续接。
+        guard state.cobol.rules == nil || language.id == "cobol" else {
+            state.diagnostic = "词法语言已改变，不能继续 COBOL 的原状态。"
+            return []
+        }
         // OScript 的文档指令、真实字面和续接行首只有同一冻结原文及词表才可恢复。
         guard state.oscript.rules == nil || language.id == "oscript" else {
             state.diagnostic = "词法语言已改变，不能继续 OScript 的原状态。"
@@ -18,6 +23,9 @@ extension SyntaxScanner {
         guard state.baan.rules == nil || language.id == "baanc" else {
             state.diagnostic = "词法语言已改变，不能继续 BaanC 的原状态。"
             return []
+        }
+        if language.id == "cobol" {
+            return rowHighlight(text, base: base, rules: cobolRules, cache: \.cobol, state: &state)
         }
         if language.id == "baanc" {
             return rowHighlight(text, base: base, rules: baanRules, cache: \.baan, state: &state)

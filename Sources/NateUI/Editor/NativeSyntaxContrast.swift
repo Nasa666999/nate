@@ -20,6 +20,7 @@ enum NativeSyntaxContrast {
         "visualprolog",
         "baanc",
         "oscript",
+        "cobol",
     ]
 
     /// 业务作用：内置浅色样式的默认白底在深色外观中继承编辑器底色，默认文字与语法色保持可读。

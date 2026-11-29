@@ -424,5 +424,18 @@
       "Ferdinand Prantl"
     ],
     "implementation": "OScript 分组词表、对象成员、文档注释及关键字折叠的 Swift 适配"
+  },
+  "cobolLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexCOBOL.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": [
+      "Laurent le Tynevez",
+      "Simon Steele",
+      "Mathias Rauen",
+      "Rod Falck"
+    ],
+    "implementation": "COBOL 指示列、有序词表、真实物理行和声明层级的 Swift 适配"
   }
 }
