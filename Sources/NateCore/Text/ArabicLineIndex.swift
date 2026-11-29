@@ -60,28 +60,45 @@ public struct ArabicLineIndex: Sendable {
     public let range: ByteRange
     public let characterCount: Int
     public let anchors: [Anchor]
+    public let hasMixedDirection: Bool
     private let identity: UUID
     private static let targetCharacters = 2048
     private static let contextWords = 3
+    private static let maximumMixedSectionCharacters = 8192
 
     /// 业务作用：用原文空格分隔相邻的阿拉伯文整形范围，沿实际字距建立右到左距离索引。
     /// 参数说明:
     /// - source: 以不可变正文保留真实 Unicode 标量的完整文档。
     /// - range: 排除实际物理换行的完整原字节范围。
     /// - deadline: 资格验证与全部整形衡量共同使用的截止。
+    /// - permitsLatinAndDigits: 允许横向窗口保留连续的 ASCII 文字与数字方向片段。
     /// - measure: 原生字形工具，第二参数为复验接缝所在的逻辑 UTF-16 位置。
     /// 返回：所有分段与相邻位置均能复现时提供完整索引，未知方向、组合或字体时为空。
     public init?(
         text source: PieceTree,
         range: ByteRange,
         deadline: ContinuousClock.Instant,
+        permitsLatinAndDigits: Bool = false,
         measure: (String, Int?) -> Measurement?
     ) throws {
-        guard let boundaries = try Self.sourceBoundaries(in: source, range: range, deadline: deadline)
+        guard
+            let evidence = try Self.scan(
+                in: source,
+                range: range,
+                deadline: deadline,
+                permitsLatinAndDigits: permitsLatinAndDigits
+            )
         else {
             return nil
         }
-        var anchors = [Anchor(character: 0, byte: range.lower, distance: 0)]
+        let boundaries = evidence.boundaries
+        var anchors = [
+            Anchor(
+                character: 0,
+                byte: range.lower,
+                distance: 0
+            )
+        ]
         anchors.reserveCapacity(boundaries.count)
         var previous: (edge: String, vertical: VerticalMetrics)?
         var cache: [MeasurementKey: Measurement] = [:]
@@ -115,7 +132,10 @@ public struct ArabicLineIndex: Sendable {
                     return nil
                 }
             }
-            previous = (Self.context(in: text, beforeSeam: true), shape.vertical)
+            previous = (
+                Self.context(in: text, beforeSeam: true, needsArabic: evidence.mixed),
+                shape.vertical
+            )
             let nextDistance = distance + shape.width
             guard nextDistance.isFinite, nextDistance > distance else {
                 return nil
@@ -127,6 +147,7 @@ public struct ArabicLineIndex: Sendable {
         self.range = range
         characterCount = boundaries[boundaries.count - 1].character
         self.anchors = anchors
+        hasMixedDirection = evidence.mixed
         identity = source.sourceIdentity
     }
 
@@ -134,17 +155,19 @@ public struct ArabicLineIndex: Sendable {
     /// 参数说明:
     /// - text: 已确认可以在空格处分隔的原段。
     /// - beforeSeam: 片段位于接缝之前时从尾端读取，否则从头端读取。
+    /// - needsArabic: 混排接缝前需要实际阿拉伯字母提供数字方向依据。
     /// 返回：包含原接缝空格及相邻完整词的 UTF-8 原文。
-    private static func context(in text: String, beforeSeam: Bool) -> String {
+    private static func context(in text: String, beforeSeam: Bool, needsArabic: Bool = false) -> String {
         let bytes = text.utf8
         var words = 0
         var inWord = false
         if beforeSeam {
+            var includesArabic = false
             for position in bytes.indices.reversed() {
                 if bytes[position] == 32 {
                     if inWord {
                         words += 1
-                        if words == contextWords {
+                        if words >= contextWords, includesArabic || !needsArabic {
                             return String(text[bytes.index(after: position)...])
                         }
                     }
@@ -152,6 +175,7 @@ public struct ArabicLineIndex: Sendable {
                 }
                 else {
                     inWord = true
+                    includesArabic = includesArabic || bytes[position] == 216 || bytes[position] == 217
                 }
             }
         }
@@ -257,6 +281,22 @@ public struct ArabicLineIndex: Sendable {
         range: ByteRange,
         deadline: ContinuousClock.Instant
     ) throws -> [Boundary]? {
+        try scan(in: source, range: range, deadline: deadline, permitsLatinAndDigits: false)?.boundaries
+    }
+
+    /// 业务作用：以真实空格与强阿拉伯方向找到长行可以独立整形的字节锚点。
+    /// 参数说明:
+    /// - source: 拥有完整当前物理行的固定正文。
+    /// - range: 需要验证的完整原物理行。
+    /// - deadline: 字节扫描和字体测量共用的实际截止。
+    /// - permitsLatinAndDigits: 是否允许有界的右到左及 ASCII 字母数字混排。
+    /// 返回：真实段落边界及混排状态，方向控制、未知标量或方向作用域超出证据时为空。
+    private static func scan(
+        in source: PieceTree,
+        range: ByteRange,
+        deadline: ContinuousClock.Instant,
+        permitsLatinAndDigits: Bool
+    ) throws -> (boundaries: [Boundary], mixed: Bool)? {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             range.count <= ASCIITabColumns.maximumBytes,
             source.isBoundary(range.lower), source.isBoundary(range.upper)
@@ -265,20 +305,26 @@ public struct ArabicLineIndex: Sendable {
         }
         let text = try source.slicing(range)
         var result = [Boundary(character: 0, byte: range.lower)]
+        var mixedBoundaries = result
         var characters = 0
         var sectionStart = 0
+        var mixedStart = 0
         var word = 0
+        var acceptsMark = false
         var chunkStart = range.lower
         var hasArabic = false
+        var hasMixed = false
         do {
             try text.forEachChunk(maximumBytes: 65_536) { chunk in
                 try requireTime(until: deadline)
                 let bytes = chunk.bytes()
                 var offset = 0
                 while offset < bytes.count {
+                    let first = bytes[offset]
                     characters += 1
-                    if bytes[offset] == 32 {
+                    if first == 32 {
                         word = 0
+                        acceptsMark = false
                         offset += 1
                         if characters - sectionStart >= targetCharacters {
                             sectionStart = characters
@@ -286,17 +332,43 @@ public struct ArabicLineIndex: Sendable {
                         }
                         continue
                     }
-                    guard offset + 1 < bytes.count, (216...217).contains(bytes[offset]) else {
+                    guard word < targetCharacters else {
                         throw Refusal.unsupported
                     }
-                    let scalar = UInt16(bytes[offset] & 31) << 6 | UInt16(bytes[offset + 1] & 63)
+                    if permitsLatinAndDigits,
+                        (48...57).contains(first) || (65...90).contains(first)
+                            || (97...122).contains(first)
+                    {
+                        hasMixed = true
+                        acceptsMark = false
+                        word += 1
+                        offset += 1
+                        continue
+                    }
+                    guard offset + 1 < bytes.count, (216...217).contains(first) else {
+                        throw Refusal.unsupported
+                    }
+                    let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
                     let letter = (0x0620...0x063F).contains(scalar) || (0x0640...0x064A).contains(scalar)
                     let mark = (0x064B...0x065F).contains(scalar) || scalar == 0x0670
                     // 额外方向字符及孤立附标需要更长原生上下文；过大的整形词也不能在窗口边缘截断。
-                    guard (letter || mark && word > 0), word < targetCharacters else {
+                    guard letter || mark && acceptsMark else {
                         throw Refusal.unsupported
                     }
+                    if permitsLatinAndDigits, letter, word == 0,
+                        characters - 1 - mixedStart >= targetCharacters
+                    {
+                        // 后继片段从强阿拉伯字母开始，前段的数字方向和原空格留在原作用域中。
+                        mixedStart = characters - 1
+                        mixedBoundaries.append(
+                            Boundary(
+                                character: mixedStart,
+                                byte: chunkStart + offset
+                            )
+                        )
+                    }
                     hasArabic = true
+                    acceptsMark = true
                     word += 1
                     offset += 2
                 }
@@ -309,10 +381,22 @@ public struct ArabicLineIndex: Sendable {
         guard hasArabic else {
             return nil
         }
+        if hasMixed {
+            mixedBoundaries.append(Boundary(character: characters, byte: range.upper))
+            // 双向作用域无法在规定窗口内走到强阿拉伯字母时，拒绝使用部分方向证据。
+            guard
+                zip(mixedBoundaries, mixedBoundaries.dropFirst()).allSatisfy({
+                    $1.character - $0.character <= maximumMixedSectionCharacters
+                })
+            else {
+                return nil
+            }
+            return (mixedBoundaries, true)
+        }
         if result.last?.byte != range.upper {
             result.append(Boundary(character: characters, byte: range.upper))
         }
-        return result
+        return (result, false)
     }
 
     /// 业务作用：资格扫描和原生字形测量共享一次实际任务预算。

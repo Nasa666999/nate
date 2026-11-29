@@ -12,6 +12,7 @@ final class ArabicLineWindow: VisualLineProjection {
         let native: LineLayout
         let sections: ClosedRange<Int>
         let offset: CGPoint
+        var directionBands: [NativeArabicDirectionBand]? = nil
     }
 
     private let snapshot: DocumentSnapshot
@@ -155,11 +156,13 @@ final class ArabicLineWindow: VisualLineProjection {
         let section: Int
         switch source {
         case .unwrapped(let index):
-            if point.x <= leftEdge {
-                return characterCount
-            }
-            if point.x >= width {
-                return 0
+            if !index.hasMixedDirection {
+                if point.x <= leftEdge {
+                    return characterCount
+                }
+                if point.x >= width {
+                    return 0
+                }
             }
             section = index.section(atDistance: Double(width - point.x))
         case .wrapped(let index):
@@ -304,6 +307,29 @@ final class ArabicLineWindow: VisualLineProjection {
         }
         let local = viewport.offsetBy(dx: -window.offset.x, dy: -window.offset.y)
         let text = window.native.content.rendered.string as NSString
+        if let bands = window.directionBands, let row = window.native.nativeLines.first {
+            guard local.intersects(row.bounds) else {
+                return []
+            }
+            let visible = bands.filter { $0.left < local.maxX && local.minX < $0.right }
+                .map(\.units).sorted { $0.location < $1.location }
+            let original = visible.compactMap { units in
+                let composed = text.rangeOfComposedCharacterSequences(for: units)
+                return snapshot.text.byteRange(
+                    NSRange(location: window.native.originUTF16 + composed.location, length: composed.length)
+                )
+            }
+            var ranges: [ByteRange] = []
+            for piece in original {
+                if let last = ranges.last, last.upper >= piece.lower {
+                    ranges[ranges.count - 1] = ByteRange(last.lower, max(last.upper, piece.upper))
+                }
+                else {
+                    ranges.append(piece)
+                }
+            }
+            return ranges
+        }
         return window.native.nativeLines.compactMap { row in
             guard local.intersects(row.bounds) else {
                 return nil
@@ -425,20 +451,38 @@ final class ArabicLineWindow: VisualLineProjection {
         else {
             return nil
         }
-        let right = native.caret(at: 0).minX
+        let right = index.hasMixedDirection ? row.bounds.maxX : native.caret(at: 0).minX
         guard right.isFinite else {
             return nil
         }
         for anchor in anchors[(first + 1)...(last + 1)] {
-            let position = native.caret(at: anchor.character - start.character).minX
+            let position: CGFloat
+            if index.hasMixedDirection, anchor.character == end.character {
+                position = row.bounds.minX
+            }
+            else {
+                position = native.caret(at: anchor.character - start.character).minX
+            }
             guard abs(right - position - CGFloat(anchor.distance - start.distance)) < 0.03 else {
                 return nil
             }
         }
+        let bands: [NativeArabicDirectionBand]?
+        if index.hasMixedDirection {
+            // 拉丁字与数字的视觉顺序不能靠完整行两端推断；先核对实际方向字串的命中再开放视口。
+            guard let measured = NativeArabicDirectionBand.measure(in: native, row: row) else {
+                return nil
+            }
+            bands = measured
+        }
+        else {
+            bands = nil
+        }
         return Window(
             native: native,
             sections: sections,
-            offset: CGPoint(x: width - CGFloat(start.distance) - right, y: 0)
+            offset: CGPoint(x: width - CGFloat(start.distance) - right, y: 0),
+            directionBands: bands
         )
     }
 

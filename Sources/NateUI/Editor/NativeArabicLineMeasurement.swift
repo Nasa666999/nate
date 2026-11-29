@@ -41,17 +41,28 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
         var descent: CGFloat = 0
         var leading: CGFloat = 0
         let width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+        let trailing = CTLineGetTrailingWhitespaceWidth(line)
+        let physicalRight = width - trailing
         let start = CTLineGetOffsetForStringIndex(line, 0, nil)
         let end = CTLineGetOffsetForStringIndex(line, attributed.length, nil)
-        // 整形方向未覆盖真实段落两端时，不能把这份自然宽度当成可拼接的正文坐标。
+        // Core Text 的右到左尾随空格向零点左侧延伸，拉丁段首也可能在右边缘内侧。沿真实物理范围检查停靠点。
         guard width.isFinite, width > 0, start.isFinite, end.isFinite,
             ascent.isFinite, descent.isFinite, leading.isFinite,
-            abs(Double(start - end) - width) < 0.01
+            trailing.isFinite, trailing >= 0, physicalRight >= 0,
+            Double(start) >= -trailing - 0.01, Double(end) >= -trailing - 0.01,
+            Double(start) <= physicalRight + 0.01, Double(end) <= physicalRight + 0.01
         else {
             return nil
         }
-        let offset = boundary.map {
-            Double(start - CTLineGetOffsetForStringIndex(line, $0, nil))
+        var offset: Double?
+        if let boundary {
+            var secondary: CGFloat = 0
+            let primary = CTLineGetOffsetForStringIndex(line, boundary, &secondary)
+            // 双向交界可以存在两个不同插入点，只有原文空格和强阿拉伯字母形成同一个停靠点才能拆分。
+            guard primary.isFinite, secondary.isFinite, abs(primary - secondary) < 0.01 else {
+                return nil
+            }
+            offset = physicalRight - Double(primary)
         }
         return ArabicLineIndex.Measurement(
             width: width,

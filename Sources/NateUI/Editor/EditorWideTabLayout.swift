@@ -242,11 +242,12 @@ extension EditorView {
                     }
                     let arabic: ArabicLineIndex?
                     if hebrew == nil, mixed == nil, let arabicMeasurement {
-                        // 使用任务开始时的实际字体，纯阿拉伯文只有通过原文空格的整形证据后才提供长行坐标。
+                        // 使用任务开始时的实际字体，连写与双向字串通过原文接缝复验后才能提供长行坐标。
                         arabic = try ArabicLineIndex(
                             text: snapshot.text,
                             range: key.range,
                             deadline: deadline,
+                            permitsLatinAndDigits: true,
                             measure: arabicMeasurement.measure
                         )
                     }
