@@ -13,6 +13,7 @@ struct MonospaceLineBreaks: Sendable {
     /// - range: 已由调用者确认字符组成的同一物理行。
     /// - allowsNarrowLetters: 正文已完整确认可含独立的两字节窄字母时为真。
     /// - allowsFullwidth: 同一正文已确认可含基本统一汉字和指定的全角标点时为真。
+    /// - usesHangulFont: 已确认的全角字形属于预组韩文音节时为真，用实际音节边界选择分词页。
     /// - deadline: 本次完整断行工作共享的截止。
     /// 返回：所有页边均已确认时提供索引，缺少可靠页边时不发布部分证据。
     init?(
@@ -20,6 +21,7 @@ struct MonospaceLineBreaks: Sendable {
         range: ByteRange,
         allowsNarrowLetters: Bool,
         allowsFullwidth: Bool = false,
+        usesHangulFont: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         var ends: [Int] = []
@@ -40,7 +42,8 @@ struct MonospaceLineBreaks: Sendable {
                 let relative = Self.stableBoundary(
                     in: sample,
                     allowsNarrowLetters: allowsNarrowLetters,
-                    allowsFullwidth: allowsFullwidth
+                    allowsFullwidth: allowsFullwidth,
+                    usesHangulFont: usesHangulFont
                 )
             else {
                 return nil
@@ -57,19 +60,26 @@ struct MonospaceLineBreaks: Sendable {
     /// - sample: 当前页后段与少量后继的原始字节。
     /// - allowsNarrowLetters: 范围已由同一原文确认两字节窄字母时为真。
     /// - allowsFullwidth: 原文已确认基本统一汉字可以和受支持的窄字形共同确定页边时为真。
+    /// - usesHangulFont: 全角字形使用已确认的预组韩文音节身份。
     /// 返回：从样本起点计的真实分页端点；缺少完整周边证据时为空。
     private static func stableBoundary(
         in sample: [UInt8],
         allowsNarrowLetters: Bool,
-        allowsFullwidth: Bool
+        allowsFullwidth: Bool,
+        usesHangulFont: Bool
     ) -> Int? {
         for current in stride(from: sample.count - 1, through: 2, by: -1) {
             if allowsFullwidth {
-                let previousIsHan =
-                    current >= 3 && isUnifiedIdeograph(sample[current - 3], second: sample[current - 2])
-                let followingIsHan =
-                    current + 1 < sample.count
-                    && isUnifiedIdeograph(sample[current], second: sample[current + 1])
+                let previousIsHan = isFullwidthLetter(
+                    in: sample,
+                    at: current - 3,
+                    usesHangulFont: usesHangulFont
+                )
+                let followingIsHan = isFullwidthLetter(
+                    in: sample,
+                    at: current,
+                    usesHangulFont: usesHangulFont
+                )
                 if previousIsHan
                     && (followingIsHan
                         || isWordStart(sample[current], allowsNarrowLetters: allowsNarrowLetters))
@@ -107,13 +117,26 @@ struct MonospaceLineBreaks: Sendable {
         return nil
     }
 
-    /// 业务作用：用已验证 UTF-8 的前两个字节区分基本统一汉字与全角标点，页边不会落在标量内部。
+    /// 业务作用：以完整原标量确认汉字或预组韩文允许分页的位置，字形内部及不明邻接保持上下文。
     /// 参数说明:
-    /// - first: 候选标量的首字节。
-    /// - second: 候选标量的后继字节。
-    /// 返回：完整三字节标量属于 U+4E00 至 U+9FFF 时为真。
-    private static func isUnifiedIdeograph(_ first: UInt8, second: UInt8) -> Bool {
-        PieceNode.ideographContent(first: first, second: second) != nil
+    /// - bytes: 带实际后继的已验证 UTF-8 样本。
+    /// - offset: 当前可能属于字形首字节的索引。
+    /// - usesHangulFont: 原始全角字形已绑定预组韩文步距时为真。
+    /// 返回：可作为原生分页依据的已确认全角字母为真。
+    private static func isFullwidthLetter(in bytes: [UInt8], at offset: Int, usesHangulFont: Bool) -> Bool {
+        guard offset >= 0, offset + 1 < bytes.count else {
+            return false
+        }
+        let first = bytes[offset]
+        let second = bytes[offset + 1]
+        if !usesHangulFont {
+            return PieceNode.ideographContent(first: first, second: second) != nil
+        }
+        guard (234...237).contains(first), offset + 2 < bytes.count else {
+            return false
+        }
+        let unit = (UInt16(first & 15) << 12) | (UInt16(second & 63) << 6) | UInt16(bytes[offset + 2] & 63)
+        return PlainHanLine.isHangulSyllable(unit)
     }
 
     /// 业务作用：分页仅在普通字母数字通道重启，避免上下文字符跨越页边改变断行。

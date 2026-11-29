@@ -674,6 +674,12 @@ extension ASCIIWordWrapIndex {
             if first == 32 || PieceNode.isASCIIAlphanumeric(first) {
                 return (false, first == 32)
             }
+            if (33...126).contains(first) {
+                guard punctuation != nil else {
+                    throw Refusal.punctuation
+                }
+                return (false, false)
+            }
             let usesHangulFont: Bool
             switch script {
             case .mixedHan(let metrics), .mixedHanTabs(let metrics, _, _, _):
@@ -682,7 +688,7 @@ extension ASCIIWordWrapIndex {
                 usesHangulFont = false
             }
             if usesHangulFont {
-                // 预组音节之间及与 ASCII 单词交界可以断开。其它字形尚无相同的原生断点证据。
+                // 预组音节使用独立宽度，已进入分词器的窄标点仍采用原生断点证据。
                 guard (234...237).contains(first), PlainHanLine.isHangulSyllable(hanScalar(at: offset)) else {
                     throw Refusal.character
                 }
@@ -690,12 +696,6 @@ extension ASCIIWordWrapIndex {
             }
             if (194...223).contains(first), case .mixedHanTabs = script {
                 // 制表索引已确认这类字母由两个原字节组成，先保持一个窄字形，再按完整原标量推进。
-                return (false, false)
-            }
-            if (33...126).contains(first) {
-                guard punctuation != nil else {
-                    throw Refusal.punctuation
-                }
                 return (false, false)
             }
             guard first >= 227 else {

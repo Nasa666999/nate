@@ -752,6 +752,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                     range: range,
                     allowsNarrowLetters: narrow != nil || narrowTabs != nil || combining != nil,
                     allowsFullwidth: mixedHan != nil,
+                    usesHangulFont: mixedHan?.usesHangulFont == true,
                     deadline: deadline
                 )
             else {
