@@ -80,12 +80,26 @@ extension PieceTree {
     /// - range: 排除真实结束符的完整物理行范围。
     /// 返回：仅包含基本汉字与全角假名且两者均出现时为真。只需重新确认切片的边界叶片。
     public func containsHanAndKana(in range: ByteRange) -> Bool {
+        kanaCompanion(in: range) == .han
+    }
+
+    /// 业务作用：从共享正文验证全角假名混排的文字组合，无需读取完整超长行。
+    /// 参数说明:
+    /// - range: 排除原物理结束符的完整正文范围。
+    /// 返回：与全角假名共同出现的唯一文字；范围不完整或包含其它字形时为空。
+    public func kanaCompanion(in range: ByteRange) -> PlainHanLine.KanaCompanion? {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= byteCount,
             let slice = try? slicing(range)
         else {
-            return false
+            return nil
         }
-        return slice.root.eastAsianLineContent == [.han, .kana]
+        if slice.root.eastAsianLineContent == [.han, .kana] {
+            return .han
+        }
+        if slice.root.eastAsianLineContent == [.hangul, .kana] {
+            return .hangul
+        }
+        return nil
     }
 
     /// 业务作用：验证查询只访问真实标量之间的原字节范围。

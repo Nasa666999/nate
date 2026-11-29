@@ -261,13 +261,14 @@ public struct HanKanaWrapMetrics: Sendable, Equatable {
 
     /// 业务作用：将当前混排级联与 TextKit 已确认的实际容器容量绑定。
     /// 参数说明:
-    /// - glyphs: 按完整原文物理段首确认的汉字和假名字形。
+    /// - glyphs: 按完整原文物理段首确认的混排行字形。
     /// - width: 当前原生编辑器容器的真实横向宽度。
     /// - columns: 最窄合法字形在当前容器中的最大实际个数。
     /// - fittingWidth: 当前原生拟合容差下的真实断行上界。
     /// 返回：完整有界的断行条件，字形或容量证据不足时为空。
     public init?(glyphs: EastAsianGlyphMetrics, width: Double, columns: Int, fittingWidth: Double) {
-        guard !glyphs.isUniform || glyphs.hasKanaContext,
+        guard glyphs.kanaCompanion != nil,
+            !glyphs.isUniform || glyphs.hasKanaContext,
             width.isFinite, width > 0, (1...8192).contains(columns),
             width / glyphs.narrowestGlyph.advance <= 8192,
             fittingWidth.isFinite, (width...width + 0.01).contains(fittingWidth)

@@ -103,7 +103,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         let mixed = wordIndex?.mixedHanMetrics
         let hebrew = wordIndex?.hebrewMetrics
         let variableKana = wordIndex?.fullwidthKanaWrapMetrics
-        let variableHanKana = wordIndex?.hanKanaWrapMetrics
+        let variableMixedKana = wordIndex?.mixedKanaWrapMetrics
         let mixedScripts = mixed?.hangulAdvance != nil
         let han: NativeHanLineFont?
         if let mixed, mixedScripts {
@@ -144,14 +144,17 @@ final class WrappedASCIIWindow: LongLineProjection {
             }
             han = kana
         }
-        else if let ideographs, let first = ideographs.firstHanKanaScalar {
+        else if let ideographs, let first = ideographs.firstMixedKanaScalar,
+            let companion = ideographs.kanaCompanion
+        {
             // 原始段首及连续假名级联必须与后台记录一致，视口切片首字不能更换原断点。
-            guard wordIndex?.usesHanAndKanaFont == true, ideographs.range == range,
+            guard wordIndex?.kanaCompanion == companion, ideographs.range == range,
                 ideographs.matches(snapshot.text),
-                let measured = NativeHanLineFont.hanAndKana(from: actual, first: first),
+                let measured = NativeHanLineFont.mixedKana(from: actual, first: first, companion: companion),
                 let metrics = measured.hanKanaMetrics,
-                variableHanKana.map({ $0.glyphs == metrics }) ?? (metrics.isUniform && !metrics.hasKanaContext),
-                ideographs.hanKanaMetrics == nil
+                variableMixedKana.map({ $0.glyphs == metrics })
+                    ?? (metrics.isUniform && !metrics.hasKanaContext),
+                ideographs.mixedKanaMetrics == nil
             else {
                 return nil
             }
@@ -296,11 +299,15 @@ final class WrappedASCIIWindow: LongLineProjection {
                 }
                 grid = measured.geometry
             }
-            else if let variableHanKana, let han {
+            else if let variableMixedKana, let han {
                 // 宽度或真实级联变化后，旧坐标不能用于当前混排容器。
-                guard let measured = Self.measuredHanKana(
-                    font: actual, width: containerWidth, appearance: appearance, hanKana: han
-                ), measured.metrics == variableHanKana
+                guard
+                    let measured = Self.measuredHanKana(
+                        font: actual,
+                        width: containerWidth,
+                        appearance: appearance,
+                        hanKana: han
+                    ), measured.metrics == variableMixedKana
                 else {
                     return nil
                 }
@@ -493,7 +500,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         return (metrics, proof.geometry)
     }
 
-    /// 业务作用：用最窄真实字形校准汉字假名混排软换行的原生容量与行高。
+    /// 业务作用：用最窄真实字形校准全角假名混排软换行的原生容量与行高。
     /// 参数说明:
     /// - font: 当前窗口真实的基础字体。
     /// - width: TextKit 正文容器的实际宽度。

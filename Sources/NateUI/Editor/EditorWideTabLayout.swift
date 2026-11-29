@@ -124,8 +124,10 @@ extension EditorView {
                 else {
                     return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
                 }
-                let (hanColumns, variableKana, variableHanKana) = wideHanWrappingCapacity(
-                    snapshot: snapshot, range: range, font: actual
+                let (hanColumns, variableKana, variableMixedKana) = wideHanWrappingCapacity(
+                    snapshot: snapshot,
+                    range: range,
+                    font: actual
                 )
                 let mixedHan = wideMixedHanWrappingMetrics(
                     snapshot: snapshot,
@@ -151,8 +153,10 @@ extension EditorView {
                     snapshot: snapshot,
                     key: key,
                     width: tabSettings.width,
-                    wrappingColumns: (grid.columns, hanColumns, tabMetrics, mixedHan, mixedHangul,
-                                      variableKana, variableHanKana)
+                    wrappingColumns: (
+                        grid.columns, hanColumns, tabMetrics, mixedHan, mixedHangul,
+                        variableKana, variableMixedKana
+                    )
                 )
             }
             else {
@@ -194,7 +198,7 @@ extension EditorView {
         wrappingColumns: (
             narrow: Int, fullWidth: Int?, tabMetrics: HanTabColumns.Metrics?, mixedHan: MixedHanWrapMetrics?,
             mixedHangul: MixedHanWrapMetrics?, variableKana: FullwidthKanaWrapMetrics?,
-            variableHanKana: HanKanaWrapMetrics?
+            variableMixedKana: HanKanaWrapMetrics?
         )? = nil
     ) {
         wideTabLayout.task = Task { [weak self] in
@@ -304,19 +308,20 @@ extension EditorView {
                     if index == nil,
                         wrappingColumns.fullWidth != nil || wrappingColumns.mixedHan != nil
                             || wrappingColumns.mixedHangul != nil || wrappingColumns.variableKana != nil
-                            || wrappingColumns.variableHanKana != nil,
+                            || wrappingColumns.variableMixedKana != nil,
                         let han = try PlainHanLine(
                             text: snapshot.text,
                             range: key.range,
                             deadline: deadline,
                             allowsHalfwidthKana: true,
                             allowsFullwidthKana: true,
-                            allowsHanAndKana: true
+                            allowsHanAndKana: true,
+                            allowsHangulAndKana: true
                         )
                     {
                         // 纯全角和混排行共享同一次原字节资格检查，给原生断行保留共同预算。
                         if let fullWidth = wrappingColumns.variableKana?.columns
-                            ?? wrappingColumns.variableHanKana?.columns ?? wrappingColumns.fullWidth,
+                            ?? wrappingColumns.variableMixedKana?.columns ?? wrappingColumns.fullWidth,
                             han.characterCount * 3 == key.range.count
                         {
                             if han.containsOnlyHalfwidthKana {
@@ -361,18 +366,24 @@ extension EditorView {
                                     wordWrap: wrapped
                                 )
                             }
-                            if han.containsHanAndKana {
+                            if han.kanaCompanion != nil {
                                 let wrapped: ASCIIWordWrapIndex?
-                                if let metrics = wrappingColumns.variableHanKana {
-                                    wrapped = try ASCIIWordWrapIndex.withMeasuredHanAndKana(
-                                        text: snapshot.text, range: key.range, source: han,
-                                        metrics: metrics, deadline: deadline
+                                if let metrics = wrappingColumns.variableMixedKana {
+                                    wrapped = try ASCIIWordWrapIndex.withMeasuredMixedKana(
+                                        text: snapshot.text,
+                                        range: key.range,
+                                        source: han,
+                                        metrics: metrics,
+                                        deadline: deadline
                                     )
                                 }
                                 else {
-                                    wrapped = try ASCIIWordWrapIndex.withHanAndKana(
-                                        text: snapshot.text, range: key.range, columns: fullWidth,
-                                        source: han, deadline: deadline
+                                    wrapped = try ASCIIWordWrapIndex.withMixedKana(
+                                        text: snapshot.text,
+                                        range: key.range,
+                                        columns: fullWidth,
+                                        source: han,
+                                        deadline: deadline
                                     )
                                 }
                                 return EditorWideTabLayout.Entry(
@@ -1097,10 +1108,10 @@ extension EditorView {
             )?.columns
             return (fixed, nil, nil)
         }
-        else if snapshot.text.containsHanAndKana(in: range) {
+        else if let companion = snapshot.text.kanaCompanion(in: range) {
             let lead = snapshot.text.text(in: ByteRange(range.lower, range.lower + 3))
             guard let first = lead.utf16.first,
-                let mix = NativeHanLineFont.hanAndKana(from: font, first: first),
+                let mix = NativeHanLineFont.mixedKana(from: font, first: first, companion: companion),
                 let metrics = mix.hanKanaMetrics
             else {
                 return (nil, nil, nil)

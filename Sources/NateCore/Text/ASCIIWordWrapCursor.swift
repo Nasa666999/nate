@@ -52,15 +52,18 @@ extension ASCIIWordWrapIndex {
             if script == .han {
                 return try nextHanRow(after: start, columns: columns)
             }
-            if script == .halfwidthKana || script == .fullwidthKana || script == .hanAndKana {
+            switch script {
+            case .halfwidthKana, .fullwidthKana, .mixedKana:
                 return nextKanaRow(after: start, capacity: min(range.upper, start + columns * 3))
+            default:
+                break
             }
             if case .variableFullwidthKana(let metrics) = script {
                 return nextVariableKanaRow(
                     after: start, columns: metrics.columns, glyphs: metrics.glyphs.glyphs, fittingWidth: metrics.fittingWidth
                 )
             }
-            if case .variableHanKana(let metrics) = script {
+            if case .variableMixedKana(let metrics) = script {
                 return nextVariableKanaRow(
                     after: start, columns: metrics.columns, glyphs: metrics.glyphs, fittingWidth: metrics.fittingWidth
                 )

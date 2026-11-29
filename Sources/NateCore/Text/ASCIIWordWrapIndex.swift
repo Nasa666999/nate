@@ -38,8 +38,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         case halfwidthKana
         case fullwidthKana
         case variableFullwidthKana(FullwidthKanaWrapMetrics)
-        case hanAndKana
-        case variableHanKana(HanKanaWrapMetrics)
+        case mixedKana(PlainHanLine.KanaCompanion)
+        case variableMixedKana(HanKanaWrapMetrics)
         case mixedHan(MixedHanWrapMetrics)
         case mixedHanTabs(
             MixedHanWrapMetrics,
@@ -75,14 +75,32 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 参数说明: 无。
     /// 返回：当前断点来自基本汉字与全角假名混排时为真。
     public var usesHanAndKanaFont: Bool {
-        script == .hanAndKana || hanKanaWrapMetrics != nil
+        kanaCompanion == .han
     }
 
     /// 业务作用：原生视口按实际物理段首与连续假名规则复验混排换行。
     /// 参数说明: 无。
     /// 返回：多步距混排及其容器的完整度量，其它脚本为空。
     public var hanKanaWrapMetrics: HanKanaWrapMetrics? {
-        if case .variableHanKana(let metrics) = script {
+        kanaCompanion == .han ? mixedKanaWrapMetrics : nil
+    }
+
+    /// 业务作用：让原生视口按该索引确认的文字组合复验完整物理段首级联。
+    /// 参数说明: 无。
+    /// 返回：与全角假名混排的实际文字；其它索引为空。
+    public var kanaCompanion: PlainHanLine.KanaCompanion? {
+        switch script {
+        case .mixedKana(let companion): companion
+        case .variableMixedKana(let metrics): metrics.glyphs.kanaCompanion
+        default: nil
+        }
+    }
+
+    /// 业务作用：同一原生视口复验真实混排容器和实际多步距。
+    /// 参数说明: 无。
+    /// 返回：多步距全角假名混排的实际断行度量；同宽或其它脚本为空。
+    public var mixedKanaWrapMetrics: HanKanaWrapMetrics? {
+        if case .variableMixedKana(let metrics) = script {
             return metrics
         }
         return nil
@@ -92,7 +110,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 参数说明: 无。
     /// 返回：需逐字形复验的假名字宽，等步距或其它脚本为空。
     public var indexedKanaGlyphs: EastAsianGlyphMetrics? {
-        hanKanaWrapMetrics?.glyphs ?? fullwidthKanaWrapMetrics?.glyphs.glyphs
+        mixedKanaWrapMetrics?.glyphs ?? fullwidthKanaWrapMetrics?.glyphs.glyphs
     }
 
     /// 业务作用：从完整原文的有界锚点恢复任意裁剪起点的连续假名状态。
@@ -100,7 +118,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// - byte: 当前逻辑行的真实 UTF-8 插入端点。
     /// 返回：该端点开始时的字体级联。无需上下文的行或无效端点使用原始级联。
     public func kanaContext(before byte: Int) -> EastAsianGlyphMetrics.KanaContext {
-        guard let glyphs = hanKanaWrapMetrics?.glyphs, glyphs.hasKanaContext,
+        guard let glyphs = mixedKanaWrapMetrics?.glyphs, glyphs.hasKanaContext,
             range.lower <= byte, byte <= range.upper, (byte - range.lower).isMultiple(of: 3)
         else {
             return .ordinary
@@ -572,10 +590,44 @@ public struct ASCIIWordWrapIndex: Sendable {
         source: PlainHanLine,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard source.containsHanAndKana, source.hanKanaMetrics == nil else {
+        guard source.containsHanAndKana else {
             return nil
         }
-        return try Self(text: text, range: range, columns: columns, narrow: nil, han: source, deadline: deadline)
+        return try withMixedKana(
+            text: text,
+            range: range,
+            columns: columns,
+            source: source,
+            deadline: deadline
+        )
+    }
+
+    /// 业务作用：为实际同宽的全角假名混排行保存原生容量和合法行首。
+    /// 参数说明:
+    /// - text: 当前完整原文的不可变快照。
+    /// - range: 排除原结束符的完整物理行。
+    /// - columns: 当前容器实测的完整字形容量。
+    /// - source: 同一原文的合格全角假名混排证据。
+    /// - deadline: 当前正文、容器与辅助索引共用的截止。
+    /// 返回：来源和字形都有效时生成完整断点；已知多步距时拒绝固定容量。
+    public static func withMixedKana(
+        text: PieceTree,
+        range: ByteRange,
+        columns: Int,
+        source: PlainHanLine,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard source.kanaCompanion != nil, source.mixedKanaMetrics == nil else {
+            return nil
+        }
+        return try Self(
+            text: text,
+            range: range,
+            columns: columns,
+            narrow: nil,
+            han: source,
+            deadline: deadline
+        )
     }
 
     /// 业务作用：为有不同原生步距或连续假名上下文的混排行记录真实断点和级联锚点。
@@ -593,8 +645,35 @@ public struct ASCIIWordWrapIndex: Sendable {
         metrics: HanKanaWrapMetrics,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard source.containsHanAndKana,
-            source.hanKanaMetrics == nil || source.hanKanaMetrics == metrics.glyphs
+        guard source.containsHanAndKana else {
+            return nil
+        }
+        return try withMeasuredMixedKana(
+            text: text,
+            range: range,
+            source: source,
+            metrics: metrics,
+            deadline: deadline
+        )
+    }
+
+    /// 业务作用：为全角假名混排行记录使用当前实际步距与容器计算的完整断点。
+    /// 参数说明:
+    /// - text: 当前完整原文的不可变快照。
+    /// - range: 排除原结束符的完整物理行。
+    /// - source: 同一原文的完整混排行资格。
+    /// - metrics: 已按该混排行原物理段首和容器确认的步距。
+    /// - deadline: 当前行布局与索引共用的截止。
+    /// 返回：复验原字节、文字组合及实际配置后的完整断点，证据不一致时为空。
+    public static func withMeasuredMixedKana(
+        text: PieceTree,
+        range: ByteRange,
+        source: PlainHanLine,
+        metrics: HanKanaWrapMetrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard source.kanaCompanion == metrics.glyphs.kanaCompanion,
+            source.mixedKanaMetrics == nil || source.mixedKanaMetrics == metrics.glyphs
         else {
             return nil
         }
@@ -604,7 +683,7 @@ public struct ASCIIWordWrapIndex: Sendable {
             columns: metrics.columns,
             narrow: nil,
             han: source,
-            variableHanKana: metrics,
+            variableMixedKana: metrics,
             deadline: deadline
         )
     }
@@ -875,7 +954,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         narrow: PlainNarrowUnicodeLine?,
         han: PlainHanLine?,
         variableKana: FullwidthKanaWrapMetrics? = nil,
-        variableHanKana: HanKanaWrapMetrics? = nil,
+        variableMixedKana: HanKanaWrapMetrics? = nil,
         mixedHan: MixedHanWrapMetrics? = nil,
         tabs: ASCIITabColumns? = nil,
         narrowTabs: HanTabColumns? = nil,
@@ -957,8 +1036,8 @@ public struct ASCIIWordWrapIndex: Sendable {
                 else if han.containsOnlyFullwidthKana {
                     script = variableKana.map(Script.variableFullwidthKana) ?? .fullwidthKana
                 }
-                else if han.containsHanAndKana {
-                    script = variableHanKana.map(Script.variableHanKana) ?? .hanAndKana
+                else if let companion = han.kanaCompanion {
+                    script = variableMixedKana.map(Script.variableMixedKana) ?? .mixedKana(companion)
                 }
                 else {
                     script = .han
