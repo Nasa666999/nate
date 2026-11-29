@@ -7,6 +7,14 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
     public var bom: Bool
     public var name: String
     public static let utf8 = TextEncoding(codePage: 65001, bom: false, name: "UTF-8")
+    static let ascii = TextEncoding(codePage: 20127, name: "US-ASCII")
+    static let utf16LittleEndian = TextEncoding(codePage: 1200, name: "UTF-16 LE")
+    static let utf16BigEndian = TextEncoding(codePage: 1201, name: "UTF-16 BE")
+    private static let marks: [(encoding: TextEncoding, bytes: [UInt8])] = [
+        (.init(codePage: 65001, bom: true, name: "UTF-8 BOM"), [0xEF, 0xBB, 0xBF]),
+        (.init(codePage: 1200, bom: true, name: "UTF-16 LE BOM"), [0xFF, 0xFE]),
+        (.init(codePage: 1201, bom: true, name: "UTF-16 BE BOM"), [0xFE, 0xFF]),
+    ]
 
     /// 业务作用：编码身份由字节规则决定，显示别名不制造虚假的保存差异。
     /// 参数说明:
@@ -63,12 +71,17 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         }
         values.append(TextEncoding(codePage: 20866, name: "KOI8-R"))
         values.append(TextEncoding(codePage: 21866, name: "KOI8-U"))
+        // 现有宏及快捷键使用菜单索引，新选项追加以保留既有编码动作。
+        values.append(contentsOf: [.ascii, .utf16LittleEndian, .utf16BigEndian])
         return values
     }()
 
     var cfEncoding: CFStringEncoding {
         if codePage == 65001 {
             return CFStringBuiltInEncodings.UTF8.rawValue
+        }
+        if codePage == 20127 {
+            return CFStringBuiltInEncodings.ASCII.rawValue
         }
         if codePage == 1200 {
             return CFStringBuiltInEncodings.UTF16LE.rawValue
@@ -94,7 +107,10 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         if let mapped = try catalog?.decode(data, page: codePage) {
             return mapped
         }
-        if codePage == 65001 {
+        if codePage == 65001 || codePage == 20127 {
+            guard codePage != 20127 || data.allSatisfy({ $0 < 128 }) else {
+                throw NateError.message("源字节包含 US-ASCII 之外的字符。")
+            }
             guard let text = UTF8Text.decode(data) else {
                 throw NateError.invalidText
             }
@@ -156,6 +172,12 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         if let mapped = try catalog?.encode(text, page: codePage) {
             return mapped
         }
+        if codePage == 20127 {
+            guard text.utf8.allSatisfy({ $0 < 128 }) else {
+                throw NateError.message("正文包含 US-ASCII 无法表示的字符，请转换为 UTF-8。")
+            }
+            return Data(text.utf8)
+        }
         guard cfEncoding != kCFStringEncodingInvalidId else {
             throw NateError.message("缺少 \(name) 的严格编码资源。")
         }
@@ -190,16 +212,8 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
             throw NateError.message("编码过程未能完整输出正文。")
         }
         var result = Data()
-        if bom {
-            if codePage == 65001 {
-                result.append(contentsOf: [0xEF, 0xBB, 0xBF])
-            }
-            if codePage == 1200 {
-                result.append(contentsOf: [0xFF, 0xFE])
-            }
-            if codePage == 1201 {
-                result.append(contentsOf: [0xFE, 0xFF])
-            }
+        if bom, let mark = Self.marks.first(where: { $0.encoding.codePage == codePage }) {
+            result.append(contentsOf: mark.bytes)
         }
         result.append(contentsOf: output)
         return result
@@ -218,19 +232,31 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
     {
         var encoding = explicit ?? .utf8
         var skip = 0
-        if data.starts(with: [0xEF, 0xBB, 0xBF]) && (explicit == nil || explicit?.codePage == 65001) {
-            encoding = .init(codePage: 65001, bom: true, name: "UTF-8 BOM")
-            skip = 3
-        }
-        else if data.starts(with: [0xFF, 0xFE]) && (explicit == nil || explicit?.codePage == 1200) {
-            encoding = .init(codePage: 1200, bom: true, name: "UTF-16 LE BOM")
-            skip = 2
-        }
-        else if data.starts(with: [0xFE, 0xFF]) && (explicit == nil || explicit?.codePage == 1201) {
-            encoding = .init(codePage: 1201, bom: true, name: "UTF-16 BE BOM")
-            skip = 2
+        if let mark = marks.first(where: { data.starts(with: $0.bytes) }),
+            explicit == nil || explicit?.codePage == mark.encoding.codePage
+        {
+            encoding = mark.encoding
+            skip = mark.bytes.count
         }
         let content = Data(data.dropFirst(skip))
         return (try encoding.decode(content, catalog: catalog), encoding, explicit == nil && skip == 0)
+    }
+
+    /// 业务作用：文件打开先采纳用户解释及原 BOM，再使用 XML 声明，最后严格尝试 UTF-8。
+    /// 参数说明:
+    /// - data: 同一磁盘快照的完整原字节。
+    /// - explicit: 用户重新解释或恢复已知文件时固定的编码。
+    /// - catalog: 随包代码页资源。
+    /// 返回：经过完整严格解码的正文及编码，声明来源保留可重新解释的推断标记。
+    static func detectFile(_ data: Data, explicit: TextEncoding?, catalog: LegacyCodecCatalog?) throws
+        -> (String, TextEncoding, Bool)
+    {
+        // 手动解释与真实 BOM 优先，不允许正文中的声明覆盖这个来源证据。
+        if explicit == nil, !marks.contains(where: { data.starts(with: $0.bytes) }),
+            let declared = try XMLFileEncoding.declared(in: data)
+        {
+            return (try declared.decode(data, catalog: catalog), declared, true)
+        }
+        return try detect(data, explicit: explicit, catalog: catalog)
     }
 }
