@@ -361,16 +361,16 @@ private struct OutlineScanner {
         return matches
     }
 
-    /// 业务作用：检查名称长度并准备展示文本，导航继续使用未经改写的原始范围。
+    /// 业务作用：保留规则提取的名称及其前后空白，让结构名称和导航范围对应同一段原文。
     /// 参数说明:
     /// - range: 最终名称范围。
-    /// 返回：可读名称；超长或空白名称明确失败。
+    /// 返回：规则提取的完整名称。超长或纯空白名称明确失败。
     func title(_ range: ByteRange) throws -> String {
         guard range.count <= 16_384 else {
             throw NateError.message("函数名称超过 16 KB。")
         }
-        let name = snapshot.text.text(in: range).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
+        let name = snapshot.text.text(in: range)
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw NateError.message("函数规则只提取了空白名称。")
         }
         return name
