@@ -28,6 +28,14 @@ struct SASIndentationPlan {
     }
 
     private struct Statement {
+        static let empty = Statement(
+            start: 0,
+            prefix: ByteRange(0, 0),
+            head: .other,
+            previous: .other,
+            count: 0
+        )
+
         let start: Int
         let prefix: ByteRange
         let head: Kind
@@ -85,7 +93,7 @@ struct SASIndentationPlan {
     private var alignment = NativeIndentationAlignment()
     private var delimiters = NativeIndentationDelimiters()
     private var blocks: [Block] = []
-    private var statement: Statement?
+    private var statement = Statement.empty
     private var rawDataTerminator: RawDataTerminator?
     private var inProcedure = false
 
@@ -265,7 +273,7 @@ struct SASIndentationPlan {
             break
         }
 
-        if statement == nil {
+        if statement.count == 0 {
             statement = Statement(
                 start: token.span.lower,
                 prefix: prefix,
@@ -274,12 +282,14 @@ struct SASIndentationPlan {
             )
         }
         else {
-            statement?.append(token.kind, topLevel: delimiters.isEmpty)
+            statement.append(token.kind, topLevel: delimiters.isEmpty)
         }
-        if delimiters.isEmpty, let statement,
-            statement.head == .word("if") && token.kind == .word("then") && !inProcedure
-                || statement.head == .word("%if") && token.kind == .word("%then")
-        {
+        guard delimiters.isEmpty else {
+            return boundary
+        }
+        let dataBranch = statement.head == .word("if") && token.kind == .word("then") && !inProcedure
+        let macroBranch = statement.head == .word("%if") && token.kind == .word("%then")
+        if dataBranch || macroBranch {
             return Boundary(prefix: statement.prefix, increases: true)
         }
         return boundary
@@ -289,10 +299,11 @@ struct SASIndentationPlan {
     /// 参数说明: 无。
     /// 返回：已确认的结构变化；未知语句或不匹配的闭合端没有缩进权威。
     private mutating func endStatement() throws -> Boundary? {
-        guard let completed = statement else {
+        guard statement.count > 0 else {
             return nil
         }
-        statement = nil
+        let completed = statement
+        statement = .empty
         let origin = completed.prefix
         if let scope = completed.branch, scope == .macroGroup || !inProcedure {
             return try open(scope, at: origin)
