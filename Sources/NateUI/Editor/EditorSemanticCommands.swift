@@ -53,6 +53,11 @@ extension EditorView {
                 forward: command == .subwordRight || command == .extendSubwordRight,
                 extend: command == .extendSubwordLeft || command == .extendSubwordRight
             )
+        case .pageUp, .pageDown, .extendPageUp, .extendPageDown:
+            succeeded = movePage(
+                direction: command == .pageUp || command == .extendPageUp ? -1 : 1,
+                extend: command == .extendPageUp || command == .extendPageDown
+            )
         case .documentStart, .documentEnd, .extendDocumentStart, .extendDocumentEnd:
             let end = command == .documentEnd || command == .extendDocumentEnd
             let extend = command == .extendDocumentStart || command == .extendDocumentEnd
@@ -128,6 +133,10 @@ extension EditorView {
         case "moveWordRightAndModifySelection:", "moveWordForwardAndModifySelection:": return .extendWordRight
         case "moveParagraphBackwardAndModifySelection:": return .extendParagraphPrevious
         case "moveParagraphForwardAndModifySelection:": return .extendParagraphNext
+        case "pageUp:", "scrollPageUp:": return .pageUp
+        case "pageDown:", "scrollPageDown:": return .pageDown
+        case "pageUpAndModifySelection:": return .extendPageUp
+        case "pageDownAndModifySelection:": return .extendPageDown
         case "selectAll:": return .selectAll
         case "cancelOperation:": return .collapseSelection
         default: return nil

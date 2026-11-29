@@ -28,6 +28,9 @@ extension LineLayout {
         if let window = wideLine as? WrappedASCIIWindow {
             return window.visualRow(containing: local, downstream: downstream)
         }
+        if wideLine != nil {
+            return 0
+        }
         if local == characterCount {
             return visualRowCount - 1
         }
@@ -50,6 +53,13 @@ extension LineLayout {
         }
         if characterCount == 0 {
             return LineVisualCaret(offset: 0, atLeadingEdge: true)
+        }
+        if wideLine != nil, row == 0 {
+            let offset = character(at: NSPoint(x: x, y: height / 2))
+            guard unavailableReason == nil else {
+                return nil
+            }
+            return LineVisualCaret(offset: offset, atLeadingEdge: offset == 0)
         }
         guard nativeLines.indices.contains(row) else {
             return nil

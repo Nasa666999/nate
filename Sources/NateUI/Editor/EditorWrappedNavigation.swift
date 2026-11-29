@@ -28,7 +28,7 @@ extension EditorView {
     /// 参数说明: 无。
     /// 返回：当前真实视图可继续使用的纵向导航来源。
     private var currentWrappedCaretRun: EditorWrappedCaretRun? {
-        guard wrapLines, composition == nil, let wrappedCaretRun, wrappedCaretRun.documentID == document.id,
+        guard composition == nil, let wrappedCaretRun, wrappedCaretRun.documentID == document.id,
             wrappedCaretRun.revision == document.revision, wrappedCaretRun.selection == selectionGeneration,
             wrappedCaretRun.layout == wideTabLayout.geometryGeneration
         else {
@@ -37,15 +37,48 @@ extension EditorView {
         return wrappedCaretRun
     }
 
-    /// 业务作用：上下键先移动到相邻真实视觉行，再跨越当前折叠投影中的逻辑行。
+    /// 业务作用：分页从当前实际视口求步长，软换行及折叠使用当前相同视觉投影。
+    /// 参数说明:
+    /// - direction: 上一页为负，下一页为正。
+    /// - extend: 为真时保留各原选择的固定端。
+    /// 返回：页面和全部选择成功移动时为真，缺少真实窗口或字形证据时原位停止。
+    func movePage(direction: Int, extend: Bool) -> Bool {
+        guard let viewport = enclosingScrollView?.contentView.bounds.height,
+            viewport.isFinite, viewport > 0, lineHeight.isFinite, lineHeight > 0
+        else {
+            onStatus?("当前编辑视口还没有可用于分页的高度。")
+            return false
+        }
+        let steps = Int(min(4096, max(1, (viewport / lineHeight).rounded(.down) - 1)))
+        return moveWrappedVertical(
+            direction: direction,
+            extend: extend,
+            steps: steps,
+            pageDistance: CGFloat(steps) * lineHeight
+        )
+    }
+
+    /// 业务作用：纵向导航先移动实际视觉行，再跨越当前折叠投影中的逻辑行。
     /// 参数说明:
     /// - direction: 上移为负，下移为正。
     /// - extend: 键盘选择扩展时保留所有原固定端。
+    /// - steps: 本次请求的可见视觉行数。
+    /// - pageDistance: 需要随正文视口滚动时提供已测页距。
     /// 返回：完整选择和亲和性一起发布；任一目标缺少排版或选择资格时保留所有原位置。
-    func moveWrappedVertical(direction: Int, extend: Bool) -> Bool {
-        guard direction == -1 || direction == 1, let state = viewSelectionState,
+    func moveWrappedVertical(
+        direction: Int,
+        extend: Bool,
+        steps: Int = 1,
+        pageDistance: CGFloat? = nil
+    ) -> Bool {
+        guard direction == -1 || direction == 1, (1...4096).contains(steps), let state = viewSelectionState,
             selectionStateRevision == document.revision
         else {
+            return false
+        }
+        // 分页必须预留整组光标的视觉行证据，不能在途中耗尽预算并只发表部分选择。
+        guard pageDistance == nil || state.entries.count <= 65_536 / steps else {
+            onStatus?("分页的共同视觉行预算不足，原选择和视口保持不变。")
             return false
         }
         do {
@@ -59,6 +92,7 @@ extension EditorView {
                 let target = try wrappedCaretTarget(
                     from: original.head,
                     direction: direction,
+                    steps: steps,
                     preferred: preceding?.columns[entry.id],
                     text: snapshot.text
                 )
@@ -82,6 +116,15 @@ extension EditorView {
                 downstreamHeads: downstream
             )
             needsDisplay = true
+            if let pageDistance, let scroll = enclosingScrollView {
+                let clip = scroll.contentView
+                let next = min(
+                    max(0, frame.height - clip.bounds.height),
+                    max(0, clip.bounds.minY + CGFloat(direction) * pageDistance)
+                )
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: next))
+                scroll.reflectScrolledClipView(clip)
+            }
             revealSelection()
             onSelection?()
             return true
@@ -95,13 +138,15 @@ extension EditorView {
     /// 业务作用：让短视觉行上的临时收束保留目标横坐标，后继较宽视觉行恢复真实列。
     /// 参数说明:
     /// - head: 当前选择活动端的原 UTF-8 字节。
-    /// - direction: 已确认的单步纵向方向。
+    /// - direction: 已确认的纵向方向。
+    /// - steps: 当前视图确认的视觉行步长。
     /// - preferred: 前一次同来源移动的实际横坐标与亲和性。
     /// - text: 本轮全部光标共用的已提交正文。
     /// 返回：当前实际目标原字节及视觉端点；未确认时抛错并禁止发布部分选择。
     private func wrappedCaretTarget(
         from head: Int,
         direction: Int,
+        steps: Int,
         preferred: WrappedCaretColumn?,
         text: PieceTree
     ) throws -> (head: Int, column: WrappedCaretColumn) {
@@ -119,19 +164,30 @@ extension EditorView {
         if let reason = current.unavailableReason {
             throw NateError.message(reason)
         }
-        let next = visual + direction
-        let layout: LineLayout
-        let row: Int
-        if (0..<current.visualRowCount).contains(next) {
-            layout = current
-            row = next
-        }
-        else {
-            let adjacent = projection.adjacentLine(to: physical, direction: direction)
-            if adjacent == physical {
-                return (head, WrappedCaretColumn(x: x, downstream: downstream))
+        var targetLine = physical
+        var layout = current
+        var row = visual
+        var remaining = steps
+        while remaining > 0 {
+            if let reason = layout.unavailableReason {
+                throw NateError.message(reason)
             }
-            layout = layoutLine(adjacent)
+            let available = direction < 0 ? row : layout.visualRowCount - 1 - row
+            if remaining <= available {
+                row += direction * remaining
+                break
+            }
+            let adjacent = projection.adjacentLine(to: targetLine, direction: direction)
+            if adjacent == targetLine {
+                if targetLine == physical, available == 0 {
+                    return (head, WrappedCaretColumn(x: x, downstream: downstream))
+                }
+                row += direction * available
+                break
+            }
+            remaining -= available + 1
+            targetLine = adjacent
+            layout = layoutLine(targetLine)
             row = direction < 0 ? layout.visualRowCount - 1 : 0
         }
         guard let target = layout.visualCaret(in: row, x: x) else {
