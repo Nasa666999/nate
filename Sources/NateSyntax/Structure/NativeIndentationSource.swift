@@ -107,9 +107,16 @@ struct NativeIndentationDelimiters {
         stack.isEmpty
     }
 
+    /// 业务作用：识别闭合内层后仍存活的实际外层前缀。
+    /// 参数说明: 无。
+    /// 返回：当前最内层未闭合开端的原空白，没有开端时为空。
+    var lastOrigin: ByteRange? {
+        stack.last?.origin
+    }
+
     /// 业务作用：从真实开端保存相匹配的闭合字节及原始行前缀。
     /// 参数说明:
-    /// - opening: 已由语言词法确认的圆括号、方括号或花括号开端。
+    /// - opening: 已由语言词法确认的圆、方、花括号开端或 PostScript 字典双标记的首字节。
     /// - origin: 此开端实际物理行的水平空白。
     /// - languageName: 超过深度时报告的当前语言。
     /// 返回：加入有界结构层级；深度超过 4096 时抛错。
