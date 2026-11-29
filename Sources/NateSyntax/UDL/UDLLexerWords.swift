@@ -72,7 +72,7 @@ extension UDLLexer {
     /// - replay: 首段已识别的前向动作，须在短语之后完成其消费和上下文变化。
     /// - definition: 本次固定规则。
     /// - tokens: 待一次发布的样式。
-    /// 返回：推进当前范围；跨片段时记录来源身份及唯一的后续范围。
+    /// 返回：推进当前范围，记录已确认的折叠行尾或由同一正文证明的跨片段后续范围。
     static func consumeQuoted(
         _ match: UDLQuotedMatch,
         bytes: [UInt8],
@@ -88,6 +88,14 @@ extension UDLLexer {
         let end = base + start + match.length
         let insideComment = state.contexts.last?.style.contains("COMMENT") == true
         position = min(bytes.count, start + match.length)
+        if state.repeatsFoldBoundary == false, replay == nil, state.contexts.isEmpty,
+            state.foldCommentCoverage?.hasComment != true, position == bytes.count - 1,
+            bytes[position] == 10 || bytes[position] == 13,
+            bytes[start..<position].contains(where: { (9...13).contains($0) || $0 == 32 })
+        {
+            // 同行整词短语向前取证后恰好停在独立行尾，首次结算和随后正常消费产生两个折叠边界。
+            state.repeatsFoldBoundary = true
+        }
         emit(
             &tokens,
             start: base + start,

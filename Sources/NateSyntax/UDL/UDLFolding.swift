@@ -8,7 +8,7 @@ enum UDLFolding {
         var empty: Bool
     }
 
-    /// 业务作用：在同一完整正文和 UDL 词法上下文上建立行层级，折叠标记、注释分组与空白规则共用来源证据。
+    /// 业务作用：按同一份 UDL 词法证据推进折叠槽位，保留同一物理行可能连续发生的结算和注释分组。
     /// 参数说明:
     /// - snapshot: 本次固定文档及修订。
     /// - definition: 当前完整 UDL 规则代次。
@@ -23,6 +23,7 @@ enum UDLFolding {
             throw NateError.message("UDL 折叠超过 64 MiB 或一百万物理行。")
         }
         var state = UDLState()
+        state.repeatsFoldBoundary = false
         if definition.allowFoldOfComments {
             state.foldCommentCoverage = UDLFoldCommentCoverage()
         }
@@ -63,15 +64,16 @@ enum UDLFolding {
                         minimum = min(minimum, next)
                         next += 1
                     case .middle:
-                        next = max(0, next - 1)
+                        next -= 1
                         minimum = min(minimum, next)
                         next += 1
                     case .close:
-                        next = max(0, next - 1)
+                        // 编辑中的孤立结束标记仍改变原生相对层级，后续开端要在该层恢复。
+                        next -= 1
                     case .continuation:
                         break
                     }
-                    guard next <= 65_536 else {
+                    guard (-65_536...65_536).contains(next) else {
                         throw NateError.message("UDL 折叠层级超过 65536。")
                     }
                 }
@@ -87,11 +89,11 @@ enum UDLFolding {
                 && level == next && commentEligible
             if definition.allowFoldOfComments {
                 if commentBlock, !comment, previousComment {
-                    next = max(0, next - 1)
+                    next -= 1
                     if let previous = rows.indices.last {
                         rows[previous].next = next
                     }
-                    minimum = max(0, minimum - 1)
+                    minimum -= 1
                     commentBlock = false
                 }
                 if !commentBlock, comment, previousComment, let previous = rows.indices.last {
@@ -111,8 +113,27 @@ enum UDLFolding {
                     empty: state.foldWhite && !emptyLineContinuation
                 )
             )
-            previousComment = comment
+            if state.repeatsFoldBoundary == true {
+                // 同一行尾再次结算时已离开注释。需要先收束刚形成的注释组，再推进空白槽位。
+                if commentBlock, comment {
+                    next -= 1
+                    rows[rows.count - 1].next = next
+                    commentBlock = false
+                }
+                rows.append(
+                    Line(
+                        level: next,
+                        next: next,
+                        empty: true
+                    )
+                )
+            }
+            previousComment = comment && state.repeatsFoldBoundary != true
             level = next
+        }
+        if rows.count > snapshot.text.lineCount {
+            // 重复结算可推进原生折叠槽位，实际正文以外的槽位没有可隐藏的物理行。
+            rows.removeSubrange(snapshot.text.lineCount...)
         }
         return try convert(rows, snapshot: snapshot, compact: definition.foldCompact, deadline: deadline)
     }

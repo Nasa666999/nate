@@ -30,6 +30,7 @@ public struct UDLState: Sendable, Equatable {
     var hasVisible = false
     var foldWhite = true
     var foldCommentCoverage: UDLFoldCommentCoverage?
+    var repeatsFoldBoundary: Bool?
     var wordContinuation: UDLWordContinuation?
     public fileprivate(set) var diagnostic: String?
 
@@ -127,7 +128,7 @@ public enum UDLLexer {
     /// - state: 仅本次扫描使用的候选状态。
     /// - source: 已确认原字节和身份的固定正文。
     /// - budget: 规则索引、匹配及输出共用的预算。
-    /// 返回：全部范围和上下文完整时返回样式，否则抛错并由入口保留旧状态。
+    /// 返回：完整样式和后继上下文。折叠扫描同时保留已确认的重复行尾，失败时继续使用旧状态。
     private static func scan(
         _ text: String,
         base: Int,
@@ -140,6 +141,9 @@ public enum UDLLexer {
         state.foldWhite = true
         if state.foldCommentCoverage != nil {
             state.foldCommentCoverage = UDLFoldCommentCoverage()
+        }
+        if state.repeatsFoldBoundary != nil {
+            state.repeatsFoldBoundary = false
         }
         try budget.consume(bytes.count)
         let commentRules = try UDLForwardRules(
@@ -269,6 +273,12 @@ public enum UDLLexer {
                     definition: definition
                 )
                 state.contexts.removeLast()
+                if state.repeatsFoldBoundary == false, context.style == "COMMENTS", state.contexts.isEmpty,
+                    i == bytes.count - 1, bytes[i] == 10 || bytes[i] == 13
+                {
+                    // 块注释直接落在独立行尾时先结算注释覆盖，再消费同一个没有注释归属的行尾。
+                    state.repeatsFoldBoundary = true
+                }
                 forwardBoundary = true
                 compactForward = context.style != "LINE COMMENTS"
                 continue
