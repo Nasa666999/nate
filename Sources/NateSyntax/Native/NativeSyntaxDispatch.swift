@@ -9,6 +9,14 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 嵌套注释与 SML 字面间隔只能随同一语言规则及固定原文续接。
+        guard state.caml.rules == nil || language.id == "caml" else {
+            state.diagnostic = "词法语言已改变，不能继续 Caml 的原状态。"
+            return []
+        }
+        if language.id == "caml" {
+            return rowHighlight(text, base: base, rules: camlRules, cache: \.caml, state: &state)
+        }
         // 引号原子与文档注释需要固定的 Erlang 词表，切换语言会收回原连续范围。
         guard state.erlang.rules == nil || language.id == "erlang" else {
             state.diagnostic = "词法语言已改变，不能继续 Erlang 的原状态。"

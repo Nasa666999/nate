@@ -335,5 +335,14 @@
     "copyright": "Copyright 1998-2001 by Neil Hodgson <neilh@scintilla.org>",
     "authors": ["Peter-Henry Mander", "Étienne Girondel", "José Fonseca"],
     "implementation": "Erlang 的名称、字面、文档注释及结构折叠的 Swift 适配"
+  },
+  "camlLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexCaml.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "copyright": "Copyright 2005-2009 by Robert Roessler <robertr@rftp.com>",
+    "authors": ["Robert Roessler"],
+    "implementation": "Caml 与 SML 的词表、嵌套注释和字面的 Swift 适配"
   }
 }
