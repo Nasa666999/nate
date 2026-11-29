@@ -201,6 +201,10 @@ private struct OutlineScanner {
         var seen: Set<ByteRange> = []
         for hit in try matches(rule.expression, within: scope) {
             try checkpoint()
+            // 随包解析的目标终点属于范围边界，主规则到达该端点时结束本轮条目发布。
+            if definition.usesBundledPresentation, hit.upper == scope.upper {
+                break
+            }
             guard !hit.isEmpty, !inComment(hit.lower),
                 let name = try nameRange(rule.nameExpressions, within: hit), !inComment(name.lower),
                 seen.insert(name).inserted
