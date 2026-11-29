@@ -4,13 +4,14 @@ import NateCore
 public struct PreparedStructurePattern: Sendable {
     let options: SearchOptions
     let compiled: CompiledRegex
+    let requiredStart: RegexRequiredStart?
 
     /// 业务作用：函数列表发布前编译完整规则，默认使用跨行点号和用户定义的结构语法。
     /// 参数说明:
     /// - expression: XML 解码后的真实规则表达式。
     /// - allowsBundledLookbehind: 已安装的原始随包规则可以继续使用随包的固定长度后行断言。
     /// - permit: 整份资源仍有权使用计算预算的检查。
-    /// 返回：适用于同一结构规则的不可变执行树，语法错误、取消或超限时拒绝。
+    /// 返回：适用于同一结构规则的不可变执行树和可证明的起点。语法错误、取消或超限时拒绝。
     public init(
         _ expression: String,
         allowsBundledLookbehind: Bool = false,
@@ -28,6 +29,11 @@ public struct PreparedStructurePattern: Sendable {
             allowsLookbehind: allowsBundledLookbehind,
             permit: permit
         )
+        // 组合单元和软全文末端沿用原起点表，避免改变带这两种条件的分支顺序。
+        requiredStart =
+            compiled.usesCombining || compiled.usesSoftBufferEnd
+            ? nil
+            : RegexRequiredStart.proven(in: compiled.root, sensitive: options.caseSensitive)
         self.options = options
     }
 }

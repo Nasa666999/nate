@@ -48,6 +48,17 @@ struct CancellableMatcher {
         }
     }
 
+    /// 业务作用：让结构规则的候选筛选与实际正则匹配共享行起点语义。
+    /// 参数说明:
+    /// - position: 原文的 UTF-16 候选位置。
+    /// - before: 候选左侧的真实单元，全文起点为空。
+    /// - after: 候选右侧的真实单元，目标上下文结束时为空。
+    /// - multiline: 当前表达式是否启用多行锚点。
+    /// 返回：全文起点或允许的行起点为真。CRLF 两个单元之间不形成行起点。
+    static func isLineStart(_ position: Int, before: UInt16?, after: UInt16?, multiline: Bool) -> Bool {
+        position == 0 || multiline && before.map(isLineSeparator) == true && !(before == 13 && after == 10)
+    }
+
     /// 业务作用：在每个执行步骤限制计算、内存和取消延迟。
     /// 参数说明: 无。
     /// 返回：超过预算或取消立即终止整次搜索，不伪装成无结果。
@@ -226,10 +237,7 @@ struct CancellableMatcher {
             let accepted: Bool
             switch anchor {
             case "^":
-                accepted =
-                    p == 0
-                    || state.multiline
-                        && before.map(Self.isLineSeparator) == true && !(before == 13 && after == 10)
+                accepted = Self.isLineStart(p, before: before, after: after, multiline: state.multiline)
             case "$":
                 accepted =
                     p == inputEnd

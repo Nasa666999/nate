@@ -123,8 +123,14 @@ public enum SearchEngine {
         var searchStart = position
         var previousEmpty: Bool? = allowEmptyAtStart ? nil : true
         let policy = allowEmpty ? enumeration : .nonEmpty
+        let requiredStart = structurePattern?.requiredStart
         while position <= end {
             try matcher.checkpoint()
+            // 已证明不能进入任何分支时才跳过该位置；仍计入共享预算，原搜索起点不前移。
+            if let requiredStart, !matcher.admits(requiredStart, at: position) {
+                position += 1
+                continue
+            }
             matcher.scanStart = searchStart
             matcher.restart = .next
             let initial = MatchState(
