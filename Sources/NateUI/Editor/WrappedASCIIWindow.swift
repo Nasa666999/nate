@@ -127,6 +127,17 @@ final class WrappedASCIIWindow: LongLineProjection {
             }
             han = resolved
         }
+        else if let ideographs, let first = ideographs.firstFullwidthKanaScalar {
+            // 每个裁剪窗口沿完整物理段首的已确认级联绘制，软换行首字不能替换它。
+            guard wordIndex?.usesFullwidthKanaFont == true,
+                ideographs.range == range, ideographs.matches(snapshot.text),
+                let kana = NativeHanLineFont.fullwidthKana(from: actual, first: first),
+                kana.kanaMetrics?.isUniform == true
+            else {
+                return nil
+            }
+            han = kana
+        }
         else if let ideographs {
             let script: NativeHanLineFont.Script
             if ideographs.containsOnlyHalfwidthKana {
@@ -134,12 +145,6 @@ final class WrappedASCIIWindow: LongLineProjection {
                     return nil
                 }
                 script = .halfwidthKana
-            }
-            else if ideographs.containsOnlyFullwidthKana {
-                guard wordIndex?.usesFullwidthKanaFont == true else {
-                    return nil
-                }
-                script = .fullwidthKana
             }
             else {
                 guard (wordIndex == nil && ideographs.hasFixedByteStride)

@@ -217,6 +217,17 @@ public struct PlainHanLine: Sendable {
         kanaDistances?.metrics
     }
 
+    /// 业务作用：保留物理行首对原生级联的决定权，裁剪视口不能以自己的首字代替。
+    /// 参数说明: 无。
+    /// 返回：已确认的纯全角假名物理行的首个原标量，其它行为空。
+    public var firstFullwidthKanaScalar: UInt16? {
+        guard containsOnlyFullwidthKana else {
+            return nil
+        }
+        let first = text.bytes(in: ByteRange(0, 3))
+        return PieceNode.fullwidthKanaScalar(second: first[1], third: first[2])
+    }
+
     /// 业务作用：原字节索引和原生属性使用同一全角字符集合，窗口不能采用索引未覆盖的字体度量。
     /// 参数说明:
     /// - scalar: 已验证的单个 UTF-16 单元。

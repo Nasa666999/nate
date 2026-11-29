@@ -643,7 +643,7 @@ extension EditorView {
                     }
                 }
                 if !rightToLeft, wrappingColumns == nil,
-                    let plain = measured.han, plain.containsOnlyFullwidthKana,
+                    let plain = measured.han, let first = plain.firstFullwidthKanaScalar,
                     let self, self.wideTabKey(key.range) == key
                 {
                     let actual = EditorThemePresentation.baseFont(
@@ -653,7 +653,9 @@ extension EditorView {
                         adjustment: self.fontZoomAdjustment
                     )
                     // 只有当前原生级联实际拥有两种宽度时才需要扫描全文，等步距保留共享正文捷径。
-                    if let metrics = NativeHanLineFont.fullwidthKanaMetrics(from: actual), !metrics.isUniform {
+                    if let metrics = NativeHanLineFont.fullwidthKana(from: actual, first: first)?.kanaMetrics,
+                        !metrics.isUniform
+                    {
                         let index = Task.detached(priority: .userInitiated) {
                             try plain.measuringFullwidthKana(with: metrics, deadline: deadline)
                         }
@@ -1003,7 +1005,19 @@ extension EditorView {
             script = .halfwidthKana
         }
         else if snapshot.text.containsOnlyFullwidthKana(in: range) {
-            script = .fullwidthKana
+            let prefix = snapshot.text.text(in: ByteRange(range.lower, range.lower + 3))
+            guard let first = prefix.utf16.first,
+                let kana = NativeHanLineFont.fullwidthKana(from: font, first: first),
+                kana.kanaMetrics?.isUniform == true
+            else {
+                return nil
+            }
+            return WrappedASCIIWindow.referenceGeometry(
+                font: font,
+                width: nativeBodyLayoutWidth,
+                appearance: effectiveAppearance,
+                hanFont: kana
+            )?.columns
         }
         else {
             script = snapshot.text.containsOnlyHangulSyllables(in: range) ? .hangul : .han

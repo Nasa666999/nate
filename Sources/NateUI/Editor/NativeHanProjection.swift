@@ -136,21 +136,21 @@ struct NativeHanProjection {
             }
             source = .tabbed(tabbed)
         }
-        else if let plain, let metrics = plain.fullwidthKanaMetrics {
-            // 原文字宽索引绑定完整字体证据。当前级联变更后必须重新测量才可使用远端坐标。
-            guard NativeHanLineFont.fullwidthKanaMetrics(from: base) == metrics else {
+        else if let plain, let first = plain.firstFullwidthKanaScalar {
+            // 原文字宽索引绑定实际段首和字体证据，局部视口不能从自己的首字符推断级联。
+            guard let kana = NativeHanLineFont.fullwidthKana(from: base, first: first),
+                let metrics = kana.kanaMetrics,
+                plain.fullwidthKanaMetrics == (metrics.isUniform ? nil : metrics)
+            else {
                 return nil
             }
-            source = .plain(plain, metrics.primaryAdvance)
-            font = nil
+            source = .plain(plain, kana.advance)
+            font = kana
         }
         else if let plain {
             let script: NativeHanLineFont.Script
             if plain.containsOnlyHalfwidthKana {
                 script = .halfwidthKana
-            }
-            else if plain.containsOnlyFullwidthKana {
-                script = .fullwidthKana
             }
             else {
                 script = plain.containsHangulSyllables ? .hangul : .han
