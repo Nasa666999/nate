@@ -6,6 +6,14 @@ enum UDLFolding {
         var level: Int
         var next: Int
         var empty: Bool
+        var header: Bool? = nil
+
+        /// 业务作用：统一读取当前行的折叠标题资格，保留注释成组时写回的独立标记。
+        /// 参数说明: 无。
+        /// 返回：注释写回的标题值，或普通行由前后层级确定的标题值。
+        var isHeader: Bool {
+            header ?? (level < next)
+        }
     }
 
     /// 业务作用：按同一份 UDL 词法证据推进折叠槽位，保留同一物理行可能连续发生的结算和注释分组。
@@ -113,16 +121,16 @@ enum UDLFolding {
                 if commentBlock, !comment, previousComment {
                     next -= 1
                     if let previous = rows.indices.last {
-                        rows[previous].next = next
+                        // 注释组收尾按本次最小层级写回前一行，不保留旧槽位的层级、空白或标题身份。
+                        rows[previous] = Line(level: minimum, next: next, empty: false, header: false)
                     }
                     minimum -= 1
                     commentBlock = false
                 }
                 if !commentBlock, comment, previousComment, let previous = rows.indices.last {
                     next += 1
-                    rows[previous].next = next
-                    // 前一行取得新注释组的标题资格，紧凑折叠必须在这个独立边界结束上一结构。
-                    rows[previous].empty = false
+                    // 原生注释组把本行最小层级和显式标题写回前一行，紧凑折叠以独立标题为边界。
+                    rows[previous] = Line(level: minimum, next: next, empty: false, header: true)
                     minimum = next
                     commentBlock = true
                 }
@@ -207,7 +215,7 @@ enum UDLFolding {
             stack.append(line)
         }
         var output: [FoldRegion] = []
-        for line in rows.indices where rows[line].level < rows[line].next {
+        for line in rows.indices where rows[line].isHeader {
             try check(deadline)
             let end = boundaries[line] - 1
             guard end > line else {
