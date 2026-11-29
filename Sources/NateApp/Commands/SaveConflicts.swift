@@ -121,10 +121,16 @@ extension ApplicationController {
             let backup = try saveBackupRequest(request)
             let result = try await fileIO.run {
                 try self.fileOperations.perform(request) {
-                    try self.fileOperations.write(
+                    let content = try FileWriteContent(
+                        text: snapshot.text,
+                        encoding: encoding,
+                        catalog: catalog,
+                        permit: { !request.permission.isCancelled }
+                    )
+                    return try self.fileOperations.write(
                         using: self.fileAccess,
                         request: request,
-                        encoding.encode(snapshot.text.text(), catalog: catalog),
+                        content,
                         to: url,
                         expected: expected,
                         backup: backup

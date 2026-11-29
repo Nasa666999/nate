@@ -169,6 +169,36 @@ public enum FileStorage {
             _ in
         }
     ) throws -> DiskBaseline {
+        try save(
+            FileWriteContent(bytes: data),
+            to: url,
+            expected: expected,
+            resolvingDirectoryLinks: resolvingDirectoryLinks,
+            permit: permit,
+            authority: authority,
+            observe: observe
+        )
+    }
+
+    /// 业务作用：将固定内容逐块写入同目录临时文件，完成证据核验才可一次发布。
+    /// 参数说明:
+    /// - content: 原始固定字节或已经完整编码预检的文档。
+    /// - url: 用户确认的目标。
+    /// - expected: 已有文件的完整基线，为空时仅允许新建。
+    /// - resolvingDirectoryLinks: 是否允许沿已确认的目录别名。
+    /// - permit: 发布前等待、编码及写入的继续权限。
+    /// - authority: 防止取消与替换无法判定先后的单次发布权。
+    /// - observe: 记录实际持久化阶段的入口。
+    /// 返回：同步并复验同一文件的保存点，发布前失败保留原目标。
+    public static func save(
+        _ content: FileWriteContent,
+        to url: URL,
+        expected: DiskBaseline?,
+        resolvingDirectoryLinks: Bool = true,
+        permit: @Sendable () -> Bool = { true },
+        authority: (any FilePublicationAuthority)? = nil,
+        observe: FileSaveObservation = { _ in }
+    ) throws -> DiskBaseline {
         guard permit() else {
             throw CancellationError()
         }
@@ -187,7 +217,6 @@ public enum FileStorage {
         }
         // 新目标尚不存在时不能依赖整条路径解析；先固定已有父目录，避免别名在发布前后产生不同路径证据。
         let publishedPath = target.path
-        let expectedDigest = digest(data)
         // 符号链接仅写确认过的目标；删除或换目标都必须先重新授权。
         if let expected {
             guard try baseline(url, permit: permit) == expected else {
@@ -265,26 +294,8 @@ public enum FileStorage {
             }
             Darwin.close(fd)
         }
-        try data.withUnsafeBytes {
-            raw in
-            var written = 0
-            while written < raw.count {
-                guard permit() else {
-                    throw CancellationError()
-                }
-                guard let base = raw.baseAddress else {
-                    break
-                }
-                let amount = Darwin.write(fd, base.advanced(by: written), min(262_144, raw.count - written))
-                if amount < 0 && errno == EINTR {
-                    continue
-                }
-                guard amount > 0 else {
-                    throw posix("文件输出未完成")
-                }
-                written += amount
-            }
-        }
+        // 只有源快照在临时输出中重现预检摘要，才能继续复制元数据和取得发布权。
+        let expectedDigest = try writeContents(content, to: fd, permit: permit)
         if let expected {
             observe(.preservingMetadata)
             let source = Darwin.openat(

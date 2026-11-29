@@ -261,12 +261,42 @@ final class FileOperationLedger: Sendable {
         },
         authority: CancellationToken? = nil
     ) throws -> DiskBaseline {
+        try save(
+            using: access,
+            FileWriteContent(bytes: data),
+            to: url,
+            expected: expected,
+            replacing: replacing,
+            permit: permit,
+            authority: authority
+        )
+    }
+
+    /// 业务作用：无既有文档请求的写入也记录同一固定内容、协调范围与发布权。
+    /// 参数说明:
+    /// - access: 当前平台协调入口。
+    /// - content: 已固定的原字节或经过完整预检的正文。
+    /// - url: 用户确认的目标。
+    /// - expected: 必须匹配的磁盘基线。
+    /// - replacing: 是否以另一个文档替换目标。
+    /// - permit: 外层动作仍有效的权限。
+    /// - authority: 外层已派生的单次发布令牌。
+    /// 返回：写入后复验的保存点和实际任务状态。
+    func save(
+        using access: CoordinatedFileAccess,
+        _ content: FileWriteContent,
+        to url: URL,
+        expected: DiskBaseline?,
+        replacing: Bool = false,
+        permit: @escaping @Sendable () -> Bool = { true },
+        authority: CancellationToken? = nil
+    ) throws -> DiskBaseline {
         let request = begin(title: "文件写入", target: url, permission: authority)
         return try perform(request) {
             try write(
                 using: access,
                 request: request,
-                data,
+                content,
                 to: url,
                 expected: expected,
                 replacing: replacing,
@@ -279,7 +309,7 @@ final class FileOperationLedger: Sendable {
     /// 参数说明:
     /// - access: 平台协调文件入口。
     /// - request: 包含编码阶段的已有请求。
-    /// - data: 固定字节。
+    /// - content: 原始固定字节或已经完整预检的正文。
     /// - url: 原目标。
     /// - expected: 磁盘基线。
     /// - replacing: 是否为另存替换。
@@ -289,7 +319,7 @@ final class FileOperationLedger: Sendable {
     func write(
         using access: CoordinatedFileAccess,
         request: FileOperationRequest,
-        _ data: Data,
+        _ content: FileWriteContent,
         to url: URL,
         expected: DiskBaseline?,
         replacing: Bool = false,
@@ -299,7 +329,7 @@ final class FileOperationLedger: Sendable {
         }
     ) throws -> DiskBaseline {
         try access.save(
-            data,
+            content,
             to: url,
             expected: expected,
             replacing: replacing,

@@ -156,7 +156,7 @@ extension ApplicationController {
         let snapshot = document.buffer.snapshot
         do {
             _ = try await fileIO.run {
-                try encoding.encode(snapshot.text.text(), catalog: catalog)
+                try FileWriteContent(text: snapshot.text, encoding: encoding, catalog: catalog)
             }
             // 编码验证可能晚于保护状态或修订变化，只有原文档当前修订可收到保存参数。
             guard !closing, !document.closing, !document.bindingChange, !document.buffer.isReadOnly,

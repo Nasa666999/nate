@@ -74,7 +74,7 @@ extension ApplicationController {
                         try operations.write(
                             using: access,
                             request: request,
-                            prepared.data,
+                            FileWriteContent(bytes: prepared.data),
                             to: url,
                             expected: target.0,
                             replacing: true

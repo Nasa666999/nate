@@ -129,11 +129,11 @@ struct FileTextDecoding {
             // 回退复用已经复验的原字节，禁止按当前路径再次读取并拼进先前的磁盘基线。
             decoder = nil
             try original.withUnsafeBytes { bytes in
-                for start in stride(from: 0, to: bytes.count, by: FileStorage.readBlockBytes) {
+                for start in stride(from: 0, to: bytes.count, by: FileStorage.ioBlockBytes) {
                     guard permit() else {
                         throw CancellationError()
                     }
-                    let end = start + min(FileStorage.readBlockBytes, bytes.count - start)
+                    let end = start + min(FileStorage.ioBlockBytes, bytes.count - start)
                     try fallback.consume(UnsafeRawBufferPointer(rebasing: bytes[start..<end]))
                 }
             }

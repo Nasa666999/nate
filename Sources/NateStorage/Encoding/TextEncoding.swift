@@ -20,6 +20,16 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         (.init(codePage: 1201, bom: true, name: "UTF-16 BE BOM"), [0xFE, 0xFF]),
     ]
 
+    /// 业务作用：为已固定的文件编码生成单次传输前缀。
+    /// 参数说明: 无。
+    /// 返回：选定的 Unicode BOM；未启用或无对应标记时为空。
+    var byteOrderMark: [UInt8] {
+        guard bom else {
+            return []
+        }
+        return Self.marks.first(where: { $0.encoding.codePage == codePage })?.bytes ?? []
+    }
+
     /// 业务作用：编码身份由字节规则决定，显示别名不制造虚假的保存差异。
     /// 参数说明:
     /// - lhs: 第一组编码参数。
@@ -223,10 +233,7 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         guard written == length else {
             throw NateError.message("编码过程未能完整输出正文。")
         }
-        var result = Data()
-        if bom, let mark = Self.marks.first(where: { $0.encoding.codePage == codePage }) {
-            result.append(contentsOf: mark.bytes)
-        }
+        var result = Data(byteOrderMark)
         result.append(contentsOf: output)
         return result
     }

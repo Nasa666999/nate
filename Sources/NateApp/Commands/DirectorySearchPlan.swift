@@ -110,7 +110,12 @@ struct DirectoryPlan: Sendable {
             tree = try tree.replacing(edit.range, with: edit.text)
         }
         try token.check()
-        let data = try loaded.encoding.encode(tree.text(), catalog: catalog)
+        let content = try FileWriteContent(
+            text: tree,
+            encoding: loaded.encoding,
+            catalog: catalog,
+            permit: { !token.isCancelled }
+        )
         try token.check()
         let backup = url.deletingLastPathComponent().appendingPathComponent(
             url.lastPathComponent + "." + UUID().uuidString + ".nate-backup"
@@ -133,7 +138,7 @@ struct DirectoryPlan: Sendable {
             request in
             _ = try operations.save(
                 using: access,
-                data,
+                content,
                 to: url,
                 expected: baseline,
                 permit: {

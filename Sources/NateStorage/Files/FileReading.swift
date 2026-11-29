@@ -20,7 +20,7 @@ struct FileReadEvidence {
 }
 
 extension FileStorage {
-    static let readBlockBytes = 262_144
+    static let ioBlockBytes = 262_144
 
     /// 业务作用：完整原始字节与磁盘基线由同一个文件描述符产生，资源解析不能冒用后续修订的基线。
     /// 参数说明:
@@ -129,7 +129,7 @@ extension FileStorage {
             data.reserveCapacity(min(Int(min(metadata.st_size, 16_777_216)), maximumCaptureBytes))
         }
         var remaining = metadata.st_size
-        var block = [UInt8](repeating: 0, count: Self.readBlockBytes)
+        var block = [UInt8](repeating: 0, count: Self.ioBlockBytes)
         while remaining > 0 {
             guard permit() else {
                 throw CancellationError()

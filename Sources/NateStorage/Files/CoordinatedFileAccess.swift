@@ -182,6 +182,39 @@ public struct CoordinatedFileAccess: Sendable {
             _ in
         }
     ) throws -> DiskBaseline {
+        try save(
+            FileWriteContent(bytes: data),
+            to: url,
+            expected: expected,
+            replacing: replacing,
+            backup: backup,
+            permit: permit,
+            authority: authority,
+            observe: observe
+        )
+    }
+
+    /// 业务作用：把已固定内容、原字节备份及持久化发布保留在同一次写协调中。
+    /// 参数说明:
+    /// - content: 原始输出或已经完整预检的正文。
+    /// - url: 用户确认的目标。
+    /// - expected: 发布前必须继续匹配的磁盘基线。
+    /// - replacing: 是否以另一个文档替换目标。
+    /// - backup: 必须先完成的原字节备份，为空时不额外保存。
+    /// - permit: 发布前的动作权限。
+    /// - authority: 单次发布权。
+    /// - observe: 实际等待和持久化阶段的观察入口。
+    /// 返回：完整写入、同步、发布并复验后的保存点。
+    public func save(
+        _ content: FileWriteContent,
+        to url: URL,
+        expected: DiskBaseline?,
+        replacing: Bool = false,
+        backup: SaveBackupRequest? = nil,
+        permit: @escaping @Sendable () -> Bool = { true },
+        authority: (any FilePublicationAuthority)? = nil,
+        observe: FileSaveObservation = { _ in }
+    ) throws -> DiskBaseline {
         observe(.waitingForAccess)
         return try coordinator.write(at: url, intent: replacing ? .replacing : .updating, permit: permit) {
             coordinated in
@@ -205,7 +238,7 @@ public struct CoordinatedFileAccess: Sendable {
                 }
             }
             return try FileStorage.save(
-                data,
+                content,
                 to: url,
                 expected: expected,
                 permit: permit,
