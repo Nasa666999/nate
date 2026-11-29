@@ -25,12 +25,23 @@ public struct FunctionListDefinition: Sendable {
     public let functionRule: FunctionRule?
     public let originalXML: Data
     public let notices: [String]
+    let usesBundledPresentation: Bool
 
     /// 业务作用：独立解析函数列表 XML，保留逐层名称规则、类边界及原定义。
     /// 参数说明:
     /// - data: 不含外部实体的完整规则 XML。
     /// 返回：不可变规则；缺少主表达式或存在半套类边界时拒绝。
     public init(data: Data) throws {
+        try self.init(data: data, usesBundledPresentation: false)
+    }
+
+    /// 业务作用：载入函数列表规则，同时固定随包展示约定与用户模板的各自来源。
+    /// 参数说明:
+    /// - data: 不含外部实体的完整规则 XML。
+    /// - usesBundledPresentation: 规则实际来自随包目录时为真，采用标准结构分组。
+    /// 返回：保留原 XML 的不可变规则，结构不完整时抛错。
+    init(data: Data, usesBundledPresentation: Bool) throws {
+        self.usesBundledPresentation = usesBundledPresentation
         let root = try ResourceXML.parse(data)
         guard root.name == "NotepadPlus",
             root.children.filter({ $0.name == "functionList" }).count == 1,

@@ -42,7 +42,7 @@ public struct FunctionListCatalog: Sendable {
                 guard definitions[key] == nil else {
                     throw NateError.message("函数列表规则文件名存在重复。")
                 }
-                definitions[key] = try FunctionListDefinition(data: data)
+                definitions[key] = try FunctionListDefinition(data: data, usesBundledPresentation: true)
             }
         }
         guard map?.ruleFilenames.keys.allSatisfy({ definitions[$0] != nil }) != false else {

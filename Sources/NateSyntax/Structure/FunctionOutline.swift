@@ -212,7 +212,9 @@ private struct OutlineScanner {
                 let parent = try nameRange(rule.classExpressions, within: hit)
             {
                 let label = try title(parent)
-                if let mode = rule.displayMode, mode.contains("$functionName") {
+                if !definition.usesBundledPresentation,
+                    let mode = rule.displayMode, mode.contains("$functionName")
+                {
                     result.append(
                         FunctionSymbol(
                             name: mode.replacingOccurrences(of: "$className", with: label)
@@ -298,7 +300,10 @@ private struct OutlineScanner {
         children.sort {
             $0.range.lower < $1.range.lower
         }
-        if let mode = definition.classRule?.displayMode, mode.contains("$functionName") {
+        // 随包规则按真实声明保留父子关系，用户显式定义的扁平模板仍按其资源展示。
+        if !definition.usesBundledPresentation,
+            let mode = definition.classRule?.displayMode, mode.contains("$functionName")
+        {
             return children.map {
                 FunctionSymbol(
                     name: mode.replacingOccurrences(of: "$className", with: container.name)
