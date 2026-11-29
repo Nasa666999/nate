@@ -29,7 +29,7 @@ public struct FoldIndex: Sendable {
         return [
             "python", "ini", "props", "diff", "registry", "ihex", "tex", "latex", "yaml", "lua", "mssql",
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
-            "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno",
+            "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis",
         ]
         .contains(
             language?.id ?? ""
@@ -61,7 +61,7 @@ public struct FoldIndex: Sendable {
                 "python", "ini", "props", "diff", "c", "cpp", "registry", "ihex", "tex", "latex", "lisp",
                 "scheme", "rust", "yaml", "powershell", "objc", "r", "lua", "mssql", "sql", "css", "toml",
                 "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html", "ruby",
-                "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno",
+                "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis",
             ].contains(
                 language?.id ?? ""
             ) || language?.usesSharedCLexer == true || basic != nil || udl != nil
@@ -102,6 +102,9 @@ public struct FoldIndex: Sendable {
                 deadline: deadline
             )
         }
+        else if let language, language.id == "nsis" {
+            candidates = try NSISFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
+        }
         else if let language, language.id == "inno" {
             candidates = try InnoFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
         }
@@ -109,7 +112,11 @@ public struct FoldIndex: Sendable {
             candidates = try MatlabFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
         }
         else if let language, language.id == "hollywood" {
-            candidates = try HollywoodFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
+            candidates = try HollywoodFolding.regions(
+                snapshot: snapshot,
+                language: language,
+                deadline: deadline
+            )
         }
         else if let language, language.id == "csound" {
             candidates = try CsoundFolding.regions(snapshot: snapshot, language: language, deadline: deadline)

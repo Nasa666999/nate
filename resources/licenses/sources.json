@@ -282,5 +282,13 @@
       "Copyright (c) 2004 John Maddock"
     ],
     "implementation": "UTF-16 字符单位、固定组合范围、原生匹配起点筛选、命名字符及经典地区字符排序集合的 Swift 适配"
+  },
+  "nsisLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexNsis.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "copyright": "Copyright 2003 - 2005 by Angelo Mandato <angelo [at] spaceblue [dot] com>",
+    "implementation": "NSIS 安装脚本的原生词法与折叠规则的 Swift 适配"
   }
 }
