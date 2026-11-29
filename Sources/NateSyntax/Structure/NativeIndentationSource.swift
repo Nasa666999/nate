@@ -157,24 +157,17 @@ enum NativeIndentationSource<Lexer: NativeRowLexer> {
         permit: @Sendable () -> Bool,
         visit: (NativeIndentationRow<Lexer>, inout ANSILexingBudget) throws -> Void
     ) throws {
-        var byLine: [Int: [ByteRange]] = [:]
-        for range in ranges {
-            try check(deadline: deadline, permit: permit)
-            byLine[tree.lineNumber(at: range.lower), default: []].append(range)
-        }
-        guard let last = byLine.keys.max(), last < 1_048_576,
-            tree.lineRange(last).upper <= 67_108_864,
-            let rules
-        else {
+        guard let rules else {
             throw NateError.message("原生结构缩进需要完整规则及前置 64 MiB 或 1048576 行范围内的原文。")
         }
-        var budget = ANSILexingBudget(deadline: deadline, maximumSteps: 134_217_728)
         var state = Lexer.initial
         var group: (range: ByteRange, bytes: [UInt8], styles: [Lexer.Style], ending: Lexer.Mode)?
-        for line in 0...last {
-            try check(deadline: deadline, permit: permit)
-            let physical = tree.lineRange(line)
-            let body = tree.lineRange(line, includeEnding: false)
+        try IndentationPhysicalRows.scan(
+            in: tree,
+            ranges: ranges,
+            deadline: deadline,
+            permit: permit
+        ) { physical, body, targets, budget in
             if !physical.isEmpty && physical.lower >= (group?.range.upper ?? -1) {
                 let prepared = try Lexer.preparedRow(
                     in: tree,
@@ -190,7 +183,6 @@ enum NativeIndentationSource<Lexer: NativeRowLexer> {
                 group = prepared
                 state = prepared.ending
             }
-            let targets = (byLine[line] ?? []).sorted { $0.lower < $1.lower }
             let ending = group?.range.upper == physical.upper ? group?.ending : nil
             if body.isEmpty {
                 try visit(
@@ -217,6 +209,39 @@ enum NativeIndentationSource<Lexer: NativeRowLexer> {
                     &budget
                 )
             }
+        }
+    }
+}
+
+enum IndentationPhysicalRows {
+    /// 业务作用：在同一次编辑中按真实物理行提供原始正文、行尾和输入目标，共享回车分析额度。
+    /// 参数说明:
+    /// - tree: 本次全部目标所属的固定正文。
+    /// - ranges: 已复验字节边界的真实换行目标。
+    /// - deadline: 扫描和动作交回共用的截止。
+    /// - permit: 此次编辑仍可继续准备的资格。
+    /// - visit: 接收完整物理行、去除行尾的范围、排序后的目标及共同额度。
+    /// 返回：所有相关物理行处理完成；来源、容量或资格不完整时整体抛错。
+    static func scan(
+        in tree: PieceTree,
+        ranges: [ByteRange],
+        deadline: ContinuousClock.Instant,
+        permit: @Sendable () -> Bool,
+        visit: (ByteRange, ByteRange, [ByteRange], inout ANSILexingBudget) throws -> Void
+    ) throws {
+        var byLine: [Int: [ByteRange]] = [:]
+        for range in ranges {
+            try check(deadline: deadline, permit: permit)
+            byLine[tree.lineNumber(at: range.lower), default: []].append(range)
+        }
+        guard let last = byLine.keys.max(), last < 1_048_576, tree.lineRange(last).upper <= 67_108_864 else {
+            throw NateError.message("结构缩进需要前置 64 MiB 或 1048576 行范围内的完整原文。")
+        }
+        var budget = ANSILexingBudget(deadline: deadline, maximumSteps: 134_217_728)
+        for line in 0...last {
+            try check(deadline: deadline, permit: permit)
+            let targets = (byLine[line] ?? []).sorted { $0.lower < $1.lower }
+            try visit(tree.lineRange(line), tree.lineRange(line, includeEnding: false), targets, &budget)
         }
         // 前置词法、全部目标和结构输出必须在仍拥有输入资格时同时完成。
         try check(deadline: deadline, permit: permit)

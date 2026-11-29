@@ -55,6 +55,7 @@ public struct StructuralIndentationPlan: Sendable {
             "bash": BashIndentationPlan.actions,
             "ruby": RubyIndentationPlan.actions,
             "makefile": MakefileIndentationPlan.actions,
+            "sas": SASIndentationPlan.actions,
         ][identifier]
         let curly: Set<String> = [
             "c", "cpp", "java", "cs", "objc", "php", "javascript", "javascript.js", "jsp", "css",
@@ -66,7 +67,8 @@ public struct StructuralIndentationPlan: Sendable {
                 || identifier == "cmake" || identifier == "autoit" || prepareLogicalLines != nil
                 || identifier == "yaml" || identifier == "toml" || identifier == "html" || identifier == "xml"
                 || identifier == "pascal" || identifier == "nim" || identifier == "vhdl"
-                || identifier == "tcl" || identifier == "verilog" || identifier == "erlang" || identifier == "caml"
+                || identifier == "tcl" || identifier == "verilog" || identifier == "erlang"
+                || identifier == "caml"
                 || identifier == "postscript"
                 || fortran || lisp
                 || curly.contains(identifier))
