@@ -158,6 +158,10 @@ private struct OutlineScanner {
         }
         if let rule = definition.classRule {
             for index in containers.indices {
+                // 终点处的随包区段仍占有自己的正文，内部声明不能泄漏到全局列表。
+                if definition.usesBundledPresentation, containers[index].body.upper == full.upper {
+                    continue
+                }
                 containers[index].children = try functions(rule.function, within: containers[index].body)
                     .filter {
                         owner(of: $0.range.lower, containers: containers, parents: parents) == index
