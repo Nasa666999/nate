@@ -164,21 +164,26 @@ public struct LanguageRegistry: Sendable {
         }) {
             return definition.id
         }
-        if let definition = languages.first(where: {
+        let defaultLanguage = languages.first {
             $0.id != "searchResult"
                 && $0.extensions.contains(
                     ext.isEmpty ? name.trimmingCharacters(in: CharacterSet(charactersIn: ".")) : ext
                 )
-        }) {
-            return definition.id
+        }?.id
+        if let defaultLanguage, defaultLanguage != "normal" {
+            return defaultLanguage
         }
         let special: [String: String] = [
             "makefile": "makefile", "gnumakefile": "makefile", "cmakelists.txt": "cmake",
             "sconstruct": "python", "sconscript": "python", "wscript": "python", "rakefile": "ruby",
-            "vagrantfile": "ruby", "crontab": "nncrontab", "pkgbuild": "bash", "apkbuild": "bash",
+            "vagrantfile": "ruby", "crontab": "bash", "pkgbuild": "bash", "apkbuild": "bash",
         ]
+        // 普通文本扩展名仍允许固定文件名细化语言，用户关联和其它内置语言已经取得优先权。
         if let id = special[name] {
             return id
+        }
+        if let defaultLanguage {
+            return defaultLanguage
         }
         if firstLine.hasPrefix("#!") {
             for (hint, id) in [
