@@ -26,9 +26,9 @@ final class WrappedASCIIWindow: LongLineProjection {
     private let fixedByteWidth: Int
     let rowCount: Int
     private var rows: Range<Int>
-    private var directionCoverage: DirectionCoverage?
+    private var publishedCoverage: WindowCoverage?
 
-    private struct DirectionCoverage {
+    private struct WindowCoverage {
         let rows: Range<Int>
         let bytes: ByteRange
     }
@@ -42,7 +42,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         native.manager
     }
     var renderedRange: ByteRange {
-        directionCoverage?.bytes ?? native.range
+        publishedCoverage?.bytes ?? native.range
     }
     var characterCount: Int {
         wordIndex?.characterCount ?? range.count / fixedByteWidth
@@ -268,8 +268,16 @@ final class WrappedASCIIWindow: LongLineProjection {
         }
         var sampleRange = sample
         var sampleRows = indexedRows
-        var coverage: DirectionCoverage?
-        if let wordIndex, wordIndex.mixedHebrewRequiresContext {
+        var coverage: WindowCoverage?
+        if let wordIndex, wordIndex.usesAdjacentHanAndHangul {
+            guard let context = Self.adjacentContext(in: wordIndex, around: 0..<1) else {
+                return nil
+            }
+            sampleRange = context.source
+            sampleRows = context.spans
+            coverage = context.coverage
+        }
+        else if let wordIndex, wordIndex.mixedHebrewRequiresContext {
             // 启动窗口和远处窗口采用同一原文方向边界，首行测量不能只保留数字字串的一部分。
             guard
                 let context = Self.hebrewContext(in: wordIndex, around: 0..<1)
@@ -285,7 +293,11 @@ final class WrappedASCIIWindow: LongLineProjection {
         for attempt in 0...1 {
             if attempt == 1 {
                 // 独立空白片段可能改变 TextKit 的方向和尾部断行，只用相邻真实行补足上下文。
-                guard let wordIndex, let context = Self.hebrewContext(in: wordIndex, around: 0..<1) else {
+                guard let wordIndex,
+                    let context = wordIndex.usesAdjacentHanAndHangul
+                        ? Self.adjacentContext(in: wordIndex, around: 0..<1, padding: 32)
+                        : Self.hebrewContext(in: wordIndex, around: 0..<1)
+                else {
                     break
                 }
                 sampleRange = context.source
@@ -310,6 +322,7 @@ final class WrappedASCIIWindow: LongLineProjection {
                 advance: advance,
                 wordIndex: wordIndex,
                 indexedRows: sampleRows,
+                confirmedRows: coverage?.rows,
                 expected: expected
             ) {
                 verified = (candidate, geometry)
@@ -339,7 +352,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         let completeSample = sampleRows != nil || sampleCharacters.isMultiple(of: metrics.columns)
         rows = completeSample ? 0..<(sampleRows?.count ?? sampleCharacters / metrics.columns) : 0..<0
         self.native = native
-        directionCoverage = coverage
+        publishedCoverage = coverage
         if !completeSample {
             project(covering: 0...0)
         }
@@ -623,7 +636,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         }
     }
 
-    /// 业务作用：原生正文及选择前景只绘制已核对方向的行，补充上下文只参与排版。
+    /// 业务作用：原生正文及选择前景只绘制已核对坐标的行，补充上下文只参与排版。
     /// 参数说明:
     /// - origin: 完整逻辑行在绘制坐标系中的起点。
     /// - context: 本次接收原生文字绘制的上下文。
@@ -631,7 +644,7 @@ final class WrappedASCIIWindow: LongLineProjection {
     /// 返回：只授权覆盖确认行的实际像素范围，原生行边界缺失时暂停绘制。
     private func drawConfirmed(at origin: NSPoint, in context: CGContext, drawing: (NSPoint) -> Void) {
         let translated = NSPoint(x: origin.x, y: origin.y + offsetY)
-        guard let covered = directionCoverage?.rows else {
+        guard let covered = publishedCoverage?.rows else {
             drawing(translated)
             return
         }
@@ -640,7 +653,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         guard native.nativeLines.indices.contains(first), native.nativeLines.indices.contains(last) else {
             return
         }
-        // 附带行可以保留不相关字串的片段，绘制前沿只开放实际复验过方向的行。
+        // 上下文内的额外原文只用于排版，绘制前沿严格限制在完成坐标复验的行。
         let top = native.nativeLines[first].bounds.minY
         let bottom = native.nativeLines[last].bounds.maxY
         let clip = context.boundingBoxOfClipPath
@@ -688,7 +701,7 @@ final class WrappedASCIIWindow: LongLineProjection {
     /// - requested: 本次需要完整覆盖的真实视觉行范围。
     /// 返回：取得相关有界窗口或明确暂停，不使用部分测量提供新坐标。
     private func project(covering requested: ClosedRange<Int>) {
-        let confirmed = directionCoverage?.rows ?? rows
+        let confirmed = publishedCoverage?.rows ?? rows
         if confirmed.contains(requested.lowerBound), confirmed.contains(requested.upperBound) {
             unavailableReason = nil
             return
@@ -705,7 +718,8 @@ final class WrappedASCIIWindow: LongLineProjection {
         var last = first + count
         var segment: ByteRange
         var indexedRows: [ByteRange]?
-        var coverage: DirectionCoverage?
+        var coverage: WindowCoverage?
+        let requestedRows = requested.lowerBound..<(requested.upperBound + 1)
         if let wordIndex {
             var planned = wordIndex.rows(startingAt: first, count: count)
             if let current = planned, let begin = current.first, let end = current.last,
@@ -731,13 +745,27 @@ final class WrappedASCIIWindow: LongLineProjection {
                 range.lower + min(characterCount, last * metrics.columns) * fixedByteWidth
             )
         }
-        if let wordIndex, wordIndex.mixedHebrewRequiresContext {
+        if let wordIndex, wordIndex.usesAdjacentHanAndHangul {
+            guard
+                let context = Self.adjacentContext(in: wordIndex, around: first..<last)
+                    ?? Self.adjacentContext(in: wordIndex, around: requestedRows)
+            else {
+                unavailableReason = "超长软换行的相邻文字没有可用的原文字体锚点。"
+                return
+            }
+            first = context.rows.lowerBound
+            last = context.rows.upperBound
+            segment = context.source
+            indexedRows = context.spans
+            coverage = context.coverage
+        }
+        else if let wordIndex, wordIndex.mixedHebrewRequiresContext {
             // 数字的光标位置可能依赖更早的强方向，即使局部断点已经相同也要补齐原文。
             guard
                 let context = Self.hebrewContext(in: wordIndex, around: first..<last)
                     ?? Self.hebrewContext(
                         in: wordIndex,
-                        around: requested.lowerBound..<(requested.upperBound + 1),
+                        around: requestedRows,
                         padding: 0
                     )
             else {
@@ -755,7 +783,10 @@ final class WrappedASCIIWindow: LongLineProjection {
         for attempt in 0...1 {
             if attempt == 1 {
                 // 只考虑已确认且连续的相邻原文，不能为确认断点改写正文或制表方向。
-                guard let wordIndex, let context = Self.hebrewContext(in: wordIndex, around: first..<last)
+                guard let wordIndex,
+                    let context = wordIndex.usesAdjacentHanAndHangul
+                        ? Self.adjacentContext(in: wordIndex, around: requestedRows, padding: 32)
+                        : Self.hebrewContext(in: wordIndex, around: first..<last)
                 else {
                     break
                 }
@@ -784,6 +815,9 @@ final class WrappedASCIIWindow: LongLineProjection {
                 advance: advance,
                 wordIndex: wordIndex,
                 indexedRows: indexedRows,
+                confirmedRows: coverage.map {
+                    ($0.rows.lowerBound - first)..<($0.rows.upperBound - first)
+                },
                 expected: metrics
             ) != nil {
                 verified = candidate
@@ -801,9 +835,45 @@ final class WrappedASCIIWindow: LongLineProjection {
         }
         native = candidate
         rows = first..<last
-        directionCoverage = coverage
+        publishedCoverage = coverage
         variableWindowOffset = variable.map { CGFloat($0) }
         unavailableReason = nil
+    }
+
+    /// 业务作用：相邻文字的原生布局保留实际分行前后的真实文字，只有请求范围通过复验后才可呈现。
+    /// 参数说明:
+    /// - index: 同一段落的实际字体、字节和断点索引。
+    /// - visibleRows: 使用真实视觉行号表示的待交付范围。
+    /// - padding: 每侧可以补充的原文视觉行预算。
+    /// 返回：原始排版范围和独立的可呈现范围；无法得到合适的真实锚点时为空。
+    private static func adjacentContext(
+        in index: ASCIIWordWrapIndex,
+        around visibleRows: Range<Int>,
+        padding: Int = 16
+    ) -> (
+        rows: Range<Int>, spans: [ByteRange], source: ByteRange, coverage: WindowCoverage?
+    )? {
+        guard
+            let context = index.adjacentContext(
+                around: visibleRows,
+                leadingRows: padding,
+                trailingRows: padding,
+                capacity: EditorNativeLayoutPolicy.maximumWindowCharacters
+            ), let begin = context.spans.first?.lower, let end = context.spans.last?.upper
+        else {
+            return nil
+        }
+        let first = visibleRows.lowerBound - context.rows.lowerBound
+        let last = visibleRows.upperBound - context.rows.lowerBound - 1
+        return (
+            context.rows,
+            context.spans,
+            ByteRange(begin, end),
+            WindowCoverage(
+                rows: visibleRows,
+                bytes: ByteRange(context.spans[first].lower, context.spans[last].upper)
+            )
+        )
     }
 
     /// 业务作用：为真实制表和混排数字保留相邻原文，方向字串需要时扩至整个连续范围。
@@ -817,7 +887,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         around visibleRows: Range<Int>,
         padding: Int = 16
     ) -> (
-        rows: Range<Int>, spans: [ByteRange], source: ByteRange, coverage: DirectionCoverage?
+        rows: Range<Int>, spans: [ByteRange], source: ByteRange, coverage: WindowCoverage?
     )? {
         guard index.hebrewMetrics != nil, index.tabWidth != nil || index.usesMixedHebrewWords else {
             return nil
@@ -841,11 +911,11 @@ final class WrappedASCIIWindow: LongLineProjection {
         else {
             return nil
         }
-        let coverage: DirectionCoverage?
+        let coverage: WindowCoverage?
         if index.mixedHebrewRequiresContext {
             let first = requested.lowerBound - expanded.lowerBound
             let last = requested.upperBound - expanded.lowerBound - 1
-            coverage = DirectionCoverage(
+            coverage = WindowCoverage(
                 rows: requested,
                 bytes: ByteRange(spans[first].lower, spans[last].upper)
             )
@@ -862,6 +932,7 @@ final class WrappedASCIIWindow: LongLineProjection {
     /// - advance: 实际字体使用的基准步距。
     /// - wordIndex: 完整原始文字的可选视觉行索引。
     /// - indexedRows: 本片段必须复现的完整原始视觉行。
+    /// - confirmedRows: 本片段中待确认的局部视觉行号，附加原文只参与排版。
     /// - expected: 首个已接受窗口的既有几何，为空时从当前真实布局取得。
     /// 返回：候选完全匹配时提供可发布的真实原生几何。
     private static func measured(
@@ -869,8 +940,20 @@ final class WrappedASCIIWindow: LongLineProjection {
         advance: CGFloat,
         wordIndex: ASCIIWordWrapIndex?,
         indexedRows: [ByteRange]?,
+        confirmedRows: Range<Int>? = nil,
         expected: WrappedASCIIGeometry?
     ) -> WrappedASCIIGeometry? {
+        if let wordIndex, wordIndex.usesAdjacentHanAndHangul {
+            guard let indexedRows, let confirmedRows, let expected else {
+                return nil
+            }
+            return candidate.adjacentHanWrapping(
+                using: wordIndex,
+                indexedRows: indexedRows,
+                confirmedRows: confirmedRows,
+                expected: expected
+            )
+        }
         if let hebrew = wordIndex?.hebrewMetrics, let indexedRows {
             return candidate.hebrewWrapping(
                 hebrew,

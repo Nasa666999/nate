@@ -115,6 +115,50 @@ extension LineLayout {
         )
     }
 
+    /// 业务作用：相邻文字的每一可访问端点必须复现完整段落的实际字体级联和制表位置。
+    /// 参数说明:
+    /// - index: 同一正文、容器和真实字形宽度的完整索引。
+    /// - indexedRows: 含原始上下文在内的真实视觉行范围。
+    /// - confirmedRows: 本次开放访问的原生段落局部视觉行号。
+    /// - expected: 同一容器中基础字体的原生列数与真实行距。
+    /// 返回：全部可见断点、行高和插入点一致时返回布局证据，任何不一致暂停当前投影。
+    func adjacentHanWrapping(
+        using index: ASCIIWordWrapIndex,
+        indexedRows: [ByteRange],
+        confirmedRows: Range<Int>,
+        expected: WrappedASCIIGeometry
+    ) -> WrappedASCIIGeometry? {
+        guard unavailableReason == nil, orderedPositions, orderedHeights, !confirmedRows.isEmpty,
+            confirmedRows.lowerBound >= 0,
+            confirmedRows.upperBound <= min(nativeLines.count, indexedRows.count)
+        else {
+            return nil
+        }
+        for number in confirmedRows {
+            let row = nativeLines[number]
+            let source = indexedRows[number]
+            let y = CGFloat(number) * expected.pitch
+            // 仅外侧原文可作为上下文存在；交付前，真实字节端点必须落在同一可见视觉行及纵向位置。
+            guard let start = content.snapshot.text.utf16Offset(byte: source.lower),
+                let end = content.snapshot.text.utf16Offset(byte: source.upper),
+                row.lower == start - originUTF16, row.upper == end - originUTF16,
+                abs(row.bounds.minY - (expected.firstTop + y)) < 0.04,
+                abs(row.bounds.maxY - (expected.firstBottom + y)) < 0.04,
+                let carets = index.adjacentCaretPositions(in: source),
+                carets.count == row.upper - row.lower + 1
+            else {
+                return nil
+            }
+            for (position, x) in carets.enumerated() {
+                // 行宽相等仍可能掩盖两种全角字宽互换，必须核对实际原字到光标的逐项关系。
+                guard abs(row.caret(at: row.lower + position).minX - x) < 0.04 else {
+                    return nil
+                }
+            }
+        }
+        return expected
+    }
+
     /// 业务作用：每个原生视口都确认同一软换行步距和完整顺序，只有证明一致才可沿纵向平移。
     /// 参数说明:
     /// - advance: 当前字体已确认的单字形横向间距。

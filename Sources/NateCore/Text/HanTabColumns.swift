@@ -812,6 +812,45 @@ public struct HanTabColumns: Sendable {
         return current.scriptAnchor ?? anchor
     }
 
+    /// 业务作用：把整段原生级联决定保存在原字节上，软换行后的真实 Tab 重新计距但继续使用段落字形。
+    /// 参数说明:
+    /// - deadline: 原文、断点和字体证据共用的截止。
+    /// 返回：按三字节字形起点分组的韩文字距标记，非相邻文字来源为空，超时或取消时不交付部分标记。
+    func wrappedKoreanWidths(deadline: ContinuousClock.Instant) throws -> [UInt64]? {
+        guard let adjacentScripts else {
+            return nil
+        }
+        // 只有三字节字形需要标记，两个完整字形的起点至少相差三字节，压缩后仍不会共享标记。
+        var words = [UInt64](repeating: 0, count: (text.byteCount + 191) / 192)
+        var cursor = Cursor()
+        try text.forEachChunk(maximumBytes: 65_536) { chunk in
+            try Self.requireTime(until: deadline)
+            if chunk.tree.isPrintableASCII(in: ByteRange(0, chunk.byteCount)) {
+                cursor.addASCII(chunk.byteCount)
+                return
+            }
+            let bytes = chunk.bytes()
+            let base = cursor.byte
+            while cursor.byte - base < bytes.count {
+                let offset = cursor.byte
+                let korean = cursor.hangul
+                cursor.advance(
+                    in: bytes,
+                    at: offset - base,
+                    using: metrics,
+                    hebrew: false,
+                    adjacent: adjacentScripts
+                )
+                if cursor.hangul > korean {
+                    let slot = offset / 3
+                    words[slot / 64] |= 1 << (slot % 64)
+                }
+            }
+        }
+        try Self.requireTime(until: deadline)
+        return words
+    }
+
     /// 业务作用：有界原生窗口需要把装饰和基字母一起取出，避免截取端点改变实际制表间距。
     /// 参数说明:
     /// - character: 完整逻辑行内的相对 UTF-16 端点。

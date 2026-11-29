@@ -613,7 +613,7 @@ extension EditorView {
                 }
                 if !rightToLeft, let wrappingColumns, measured.wordWrap == nil, measured.han == nil,
                     let self, self.wideTabKey(key.range) == key, self.wrapLines, self.composition == nil,
-                    let (tabs, rows) = try await self.measureSeparatedScriptWrap(
+                    let (tabs, rows) = try await self.measureMixedScriptWrap(
                         snapshot: snapshot,
                         key: key,
                         columns: wrappingColumns.narrow,
@@ -790,7 +790,7 @@ extension EditorView {
         )
     }
 
-    /// 业务作用：为无法采用单一全角字体的长行确认独立文字段、原生共同段落行距和真实断点。
+    /// 业务作用：为无法采用单一全角字体的长行确认原生段落行距、文字级联和真实断点。
     /// 参数说明:
     /// - snapshot: 来源视图的固定正文及修订。
     /// - key: 当前完整行、正文和布局代次。
@@ -798,7 +798,7 @@ extension EditorView {
     /// - tabWidth: 同一语言布局的真实制表列数。
     /// - deadline: 源扫描、制表与断点准备共用的截止。
     /// 返回：相互绑定的三种字距索引与视觉行范围；窗口或实际字体证据失效时为空。
-    private func measureSeparatedScriptWrap(
+    private func measureMixedScriptWrap(
         snapshot: DocumentSnapshot,
         key: EditorWideTabLayout.Key,
         columns: Int,
@@ -868,9 +868,52 @@ extension EditorView {
             }
             return (index, rows)
         }
-        return try await withTaskCancellationHandler(
+        let separated = try await withTaskCancellationHandler(
             operation: { try await worker.value },
             onCancel: { worker.cancel() }
+        )
+        if let separated {
+            return separated
+        }
+        try Task.checkCancellation()
+        // 未确认的独立段不能直接当成相邻级联；视图与实际字体仍须相符才重新扫描原文。
+        guard wideTabKey(key.range) == key, composition == nil, wrapLines, !rtl,
+            let adjacent = NativeAdjacentHanGrid.resolve(
+                base: font,
+                ascii: ascii,
+                width: tabWidth,
+                appearance: appearance
+            ), adjacent.metrics == actualGrid
+        else {
+            return nil
+        }
+        let coverage = adjacent.coverage
+        let adjacentWorker = Task.detached(priority: .userInitiated) {
+            () throws -> (HanTabColumns, ASCIIWordWrapIndex)? in
+            guard
+                let index = try HanTabColumns.adjacentHanAndHangul(
+                    text: snapshot.text,
+                    range: key.range,
+                    metrics: actualGrid,
+                    coverage: coverage,
+                    deadline: deadline
+                ),
+                let rows = try ASCIIWordWrapIndex.withMixedHanTabs(
+                    text: snapshot.text,
+                    range: key.range,
+                    columns: columns,
+                    source: index,
+                    metrics: metrics,
+                    deadline: deadline
+                )
+            else {
+                return nil
+            }
+            return (index, rows)
+        }
+        return try await withTaskCancellationHandler(
+            operation: { try await adjacentWorker.value },
+            onCancel: { adjacentWorker.cancel() }
         )
     }
 

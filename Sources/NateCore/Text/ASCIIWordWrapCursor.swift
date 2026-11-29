@@ -5,6 +5,7 @@ extension ASCIIWordWrapIndex {
         let text: PieceTree
         let range: ByteRange
         let script: Script
+        private let koreanWidths: [UInt64]?
         private var punctuation: MonospaceLineBreaks.Cursor?
         private var pageStart = 0
         private var page: [UInt8] = []
@@ -20,6 +21,12 @@ extension ASCIIWordWrapIndex {
             self.text = text
             self.range = range
             self.script = script
+            if case .mixedHanTabs(_, _, _, _, _, let widths) = script {
+                koreanWidths = widths
+            }
+            else {
+                koreanWidths = nil
+            }
             self.punctuation = punctuation.map { MonospaceLineBreaks.Cursor(source: $0, text: text) }
         }
 
@@ -39,7 +46,8 @@ extension ASCIIWordWrapIndex {
                 try requireMixedHanRowStart(at: start)
                 return try nextMixedHanRow(after: start, metrics: metrics)
             }
-            if case .mixedHanTabs(let metrics, let grid, let contentEnd, _, let containsCombining) = script {
+            if case .mixedHanTabs(let metrics, let grid, let contentEnd, _, let containsCombining, _) = script
+            {
                 try requireMixedHanRowStart(at: start)
                 return try nextMixedHanTabbedRow(
                     after: start,
@@ -684,7 +692,11 @@ extension ASCIIWordWrapIndex {
         ) {
             let offset = start + cursor.byte
             let leading = byte(at: offset)
-            if grid.hangulAdvance != nil, (234...237).contains(leading),
+            if let koreanWidths, (224...239).contains(leading) {
+                let slot = (offset - range.lower) / 3
+                cursor.addHan(measuredAsHangul: (koreanWidths[slot / 64] & (1 << (slot % 64))) != 0)
+            }
+            else if grid.hangulAdvance != nil, (234...237).contains(leading),
                 PlainHanLine.isHangulSyllable(hanScalar(at: offset))
             {
                 cursor.addHan(measuredAsHangul: true)
@@ -699,6 +711,21 @@ extension ASCIIWordWrapIndex {
                     cursor.addCombiningMark()
                 }
             }
+        }
+
+        /// 业务作用：限定可见行按完整段落实际分配的字体宽度生成各插入点，保留真实制表相位。
+        /// 参数说明:
+        /// - row: 左右端点都已确认的当前视觉行。
+        /// - grid: 与完整断点索引一致的原生制表及字形步距。
+        /// 返回：从零开始的原文端点坐标，直到当前视觉行末。
+        mutating func adjacentCaretPositions(in row: ByteRange, grid: HanTabColumns.Metrics) -> [Double] {
+            var cursor = HanTabColumns.Cursor()
+            var positions = [0.0]
+            while row.lower + cursor.byte < row.upper {
+                advanceMixedHanGlyph(after: row.lower, in: &cursor, grid: grid, containsCombining: false)
+                positions.append(cursor.distance(using: grid))
+            }
+            return positions
         }
 
         /// 业务作用：将可留在视觉行末的空白计入实际横向距离并保留原字节容量门禁。
@@ -745,7 +772,7 @@ extension ASCIIWordWrapIndex {
             }
             let metrics: MixedHanWrapMetrics?
             switch script {
-            case .mixedHan(let value), .mixedHanTabs(let value, _, _, _, _):
+            case .mixedHan(let value), .mixedHanTabs(let value, _, _, _, _, _):
                 metrics = value
             default:
                 metrics = nil

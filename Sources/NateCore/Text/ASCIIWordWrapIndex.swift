@@ -38,7 +38,8 @@ public struct ASCIIWordWrapIndex: Sendable {
             HanTabColumns.Metrics,
             contentEnd: Int,
             containsTab: Bool,
-            containsCombining: Bool
+            containsCombining: Bool,
+            koreanWidths: [UInt64]?
         )
         case tabbed(width: Int, contentEnd: Int, narrowLetters: Bool)
         case combining(width: Int?, contentEnd: Int)
@@ -55,6 +56,7 @@ public struct ASCIIWordWrapIndex: Sendable {
 
     private let text: PieceTree
     private let script: Script
+    private let adjacentSource: HanTabColumns?
     private let mixedHebrewSource: MixedHebrewLine?
     private let punctuation: MonospaceLineBreaks?
     private let anchors: [Anchor]
@@ -68,7 +70,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         if case .tabbed(let width, _, _) = script {
             return width
         }
-        if case .mixedHanTabs(_, let metrics, _, true, _) = script {
+        if case .mixedHanTabs(_, let metrics, _, true, _, _) = script {
             return metrics.tabWidth
         }
         if case .combining(let width, _) = script {
@@ -111,6 +113,78 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 返回：当前混排包含需要段落方向上下文的数字或实际 Tab 时为真。
     public var mixedHebrewRequiresContext: Bool {
         mixedHebrewUsesDigits || mixedHebrewSource?.containsTab == true
+    }
+
+    /// 业务作用：相邻文字的远处视觉行仅在原生布局保留段落字体级联时可以交付坐标。
+    /// 参数说明: 无。
+    /// 返回：当前断点索引依赖相邻汉字及韩文级联时为真。
+    public var usesAdjacentHanAndHangul: Bool {
+        adjacentSource != nil
+    }
+
+    /// 业务作用：用同一段落字距从视觉行原点重放所有插入位置，实际 Tab 不继承前一视觉行的像素。
+    /// 参数说明:
+    /// - row: 已纳入可见范围的完整视觉行原字节端点。
+    /// 返回：包含行首和行末的像素前缀，来源、端点或容量无效时为空。
+    public func adjacentCaretPositions(in row: ByteRange) -> [Double]? {
+        guard adjacentSource != nil, range.lower <= row.lower, row.lower < row.upper,
+            row.upper <= range.upper, row.count <= Self.maximumRowBytes,
+            text.isBoundary(row.lower), text.isBoundary(row.upper),
+            case .mixedHanTabs(_, let grid, _, _, _, _?) = script
+        else {
+            return nil
+        }
+        var cursor = Cursor(text: text, range: range, script: script, punctuation: nil)
+        return cursor.adjacentCaretPositions(in: row, grid: grid)
+    }
+
+    /// 业务作用：从真实视觉行首重建段落字体级联，目标视口之前保留可用的原文行。
+    /// 参数说明:
+    /// - visible: 这一视口必须交付的真实视觉行范围。
+    /// - leadingRows: 允许向前补齐的最多视觉行数。
+    /// - trailingRows: 允许向后预留的最多视觉行数。
+    /// - capacity: 本次原生排版允许复制的原字节数。
+    /// 返回：包含真实字体锚点与上下文的范围和原始断点，找不到有界锚点时为空。
+    public func adjacentContext(
+        around visible: Range<Int>,
+        leadingRows: Int,
+        trailingRows: Int,
+        capacity: Int
+    ) -> (rows: Range<Int>, spans: [ByteRange])? {
+        guard let adjacentSource, !visible.isEmpty, visible.lowerBound >= 0, visible.upperBound <= rowCount,
+            visible.count <= 4096, (1...4096).contains(leadingRows), (0...4096).contains(trailingRows),
+            (1...Self.maximumRowBytes).contains(capacity),
+            let origin = text.utf16Offset(byte: range.lower)
+        else {
+            return nil
+        }
+        let first = max(0, visible.lowerBound - leadingRows)
+        let last = visible.upperBound + min(trailingRows, rowCount - visible.upperBound)
+        guard let spans = rows(startingAt: first, count: last - first) else {
+            return nil
+        }
+        let minimumEnd = visible.upperBound - first - 1
+        // 片段第一行可能吞并段落尾部的真实 Tab，保留多条前行以维持原段落的分行状态。
+        let latestStart = max(0, visible.lowerBound - min(3, leadingRows)) - first
+        for index in (0...latestStart).reversed() {
+            let start = spans[index].lower
+            // 只有完整视觉行原点才能保留 Tab 网格，同类字体锚点刚好在行内时只能继续向前。
+            guard spans[minimumEnd].upper - start <= capacity,
+                let utf16 = text.utf16Offset(byte: start)
+            else {
+                break
+            }
+            let character = utf16 - origin
+            guard adjacentSource.projectionStart(at: character) == character else {
+                continue
+            }
+            var end = spans.count - 1
+            while end > minimumEnd, spans[end].upper - start > capacity {
+                end -= 1
+            }
+            return ((first + index)..<(first + end + 1), Array(spans[index...end]))
+        }
+        return nil
     }
 
     /// 业务作用：把真实制表混排的原字节选区转换为单一已确认视觉行上的有序字形槽位。
@@ -741,7 +815,8 @@ public struct ASCIIWordWrapIndex: Sendable {
                     grid,
                     contentEnd: end,
                     containsTab: narrowTabs.containsTab,
-                    containsCombining: narrowTabs.combiningLine != nil
+                    containsCombining: narrowTabs.combiningLine != nil,
+                    koreanWidths: try narrowTabs.wrappedKoreanWidths(deadline: deadline)
                 )
             }
             else {
@@ -827,6 +902,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         }
         self.text = text
         self.script = script
+        adjacentSource = narrowTabs?.adjacentScripts == nil ? nil : narrowTabs
         self.punctuation = punctuation
         self.range = range
         self.columns = columns
