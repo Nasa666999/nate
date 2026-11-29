@@ -20,27 +20,35 @@ public struct PlainCombiningLine: Sendable {
     }
 
     private static let interval = 2048
-    private static let pairs: Set<UInt32> = Set(
-        (UInt32(0xC0)...UInt32(0x17F)).compactMap { scalar in
-            guard let scalar = UnicodeScalar(scalar) else {
-                return nil
+    private static let pairs: Set<UInt32> = {
+        let ranges: [ClosedRange<UInt32>] = [0xC0...0x17F, 0x386...0x3CE, 0x400...0x481]
+        let latinMarks: Set<UInt16> = [0x300, 0x301, 0x302, 0x303, 0x308, 0x30A, 0x327]
+        return Set(
+            ranges.joined().compactMap { value in
+                guard let scalar = UnicodeScalar(value) else {
+                    return nil
+                }
+                let units = Array(String(scalar).decomposedStringWithCanonicalMapping.utf16)
+                guard units.count == 2 else {
+                    return nil
+                }
+                let base = units[0]
+                let mark = units[1]
+                let asciiLetter = (65...90).contains(base) || (97...122).contains(base)
+                let supported =
+                    asciiLetter
+                    ? latinMarks.contains(mark)
+                    : PlainNarrowUnicodeLine.contains(base) && (0x300...0x33F).contains(mark)
+                return supported ? UInt32(base) << 16 | UInt32(mark) : nil
             }
-            let units = Array(String(scalar).decomposedStringWithCanonicalMapping.utf16)
-            guard units.count == 2,
-                (65...90).contains(units[0]) || (97...122).contains(units[0]),
-                [0x300, 0x301, 0x302, 0x303, 0x308, 0x30A, 0x327].contains(units[1])
-            else {
-                return nil
-            }
-            return UInt32(units[0]) << 16 | UInt32(units[1])
-        }
-    )
+        )
+    }()
 
     private let text: PieceTree
     private let sourceIdentity: UUID
     private let checkpoints: [Position]
 
-    /// 业务作用：确认拉丁字母及单个可组合附标的原文，用稀疏边界索引保留完整字形、UTF-16 和原字节。
+    /// 业务作用：确认拉丁、希腊和西里尔字母及其单个规范附标，用稀疏索引保留完整字形、UTF-16 和原字节。
     /// 参数说明:
     /// - source: 当前视图的固定原文。
     /// - range: 不含物理结束符的完整逻辑行。
@@ -67,7 +75,7 @@ public struct PlainCombiningLine: Sendable {
         var checkpoints = [position]
         var independent: Set<UInt16> = []
         var combinations: Set<UInt32> = []
-        var precedingASCII: UInt8?
+        var precedingBase: UInt16?
         var glyphs = 0
         var containsTab = false
         var hasPunctuation = false
@@ -84,21 +92,23 @@ public struct PlainCombiningLine: Sendable {
                     if size == 2, (!(194...223).contains(leading) || offset + 1 >= bytes.count) {
                         throw Qualification.unsupported
                     }
+                    let scalar =
+                        size == 1
+                        ? UInt16(leading) : UInt16(leading & 31) << 6 | UInt16(bytes[offset + 1] & 63)
                     if leading == 204 {
-                        // 分块可以落在附标前。只有与上一原始 ASCII 字母组成已知字形时，附标才共享其编辑列。
-                        let mark = UInt16(leading & 31) << 6 | UInt16(bytes[offset + 1] & 63)
-                        guard let precedingASCII else {
+                        // 分块可以落在附标前。只有与上一原始字母组成已知字形时，附标才共享其编辑列。
+                        guard let base = precedingBase else {
                             throw Qualification.unsupported
                         }
-                        let pair = UInt32(precedingASCII) << 16 | UInt32(mark)
+                        let pair = UInt32(base) << 16 | UInt32(scalar)
                         guard Self.pairs.contains(pair) else {
                             throw Qualification.unsupported
                         }
                         combinations.insert(pair)
+                        precedingBase = nil
                     }
                     else {
                         if size == 2 {
-                            let scalar = UInt16(leading & 31) << 6 | UInt16(bytes[offset + 1] & 63)
                             guard PlainNarrowUnicodeLine.contains(scalar) else {
                                 throw Qualification.unsupported
                             }
@@ -117,8 +127,8 @@ public struct PlainCombiningLine: Sendable {
                             tabWidth: tabWidth
                         )
                         glyphs += 1
+                        precedingBase = scalar
                     }
-                    precedingASCII = ascii ? leading : nil
                     offset += size
                     position.byte += size
                     position.character += 1
@@ -260,10 +270,10 @@ public struct PlainCombiningLine: Sendable {
         let bytes = text.bytes(in: ByteRange(base, end))
         while position.byte < end {
             let local = position.byte - base
-            let ascii = bytes[local] < 128
-            let combining = ascii && local + 1 < bytes.count && bytes[local + 1] == 204
+            let width = bytes[local] < 128 ? 1 : 2
+            let combining = local + width < bytes.count && bytes[local + width] == 204
             let next = Position(
-                byte: position.byte + (combining ? 3 : ascii ? 1 : 2),
+                byte: position.byte + width + (combining ? 2 : 0),
                 character: position.character + (combining ? 2 : 1),
                 cell: position.cell
                     + ASCIITabColumns.advance(for: bytes[local], from: position.cell, tabWidth: tabWidth ?? 4)

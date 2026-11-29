@@ -52,7 +52,7 @@ final class LongLineWindow: LongLineProjection {
     /// - hanLine: 合格的汉字或预组韩文与 ASCII 混排所使用的不可变行索引。
     /// - hanTabLine: 含真实 Tab 且已绑定原文、字体及制表网格的证据。
     /// - narrowLine: 当前原文中使用同一基础字体的独立 Unicode 字母证据。
-    /// - combiningLine: 同一原文中经实际基础字体复验的拉丁组合字形坐标。
+    /// - combiningLine: 同一原文中以实际基础字体复验的拉丁、希腊与西里尔组合字形坐标。
     /// 返回：符合安全条件时保留有界原生窗口，否则不授予安全坐标资格。
     init?(
         snapshot: DocumentSnapshot,

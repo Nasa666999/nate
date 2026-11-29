@@ -410,10 +410,11 @@ extension ASCIIWordWrapIndex {
                         return lastBreak ?? (position, cells)
                     }
                     // 允许附标的原文已经证明 U+0300 段字节跟随合法字母，逻辑断点必须越过完整组合。
+                    let width = narrow ? 2 : 1
                     let attached =
-                        combinesMarks && !narrow && position + 1 < range.upper
-                        && byte(at: position + 1) == 204
-                    position += attached ? 3 : narrow ? 2 : 1
+                        combinesMarks && position + width < range.upper
+                        && byte(at: position + width) == 204
+                    position += width + (attached ? 2 : 0)
                     cells += 1
                     if punctuation != nil, try acceptsBreak(at: position) {
                         lastBreak = (position, cells)
