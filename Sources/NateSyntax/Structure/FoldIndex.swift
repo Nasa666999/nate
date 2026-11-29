@@ -30,7 +30,7 @@ public struct FoldIndex: Sendable {
             "python", "ini", "props", "diff", "registry", "ihex", "tex", "latex", "yaml", "lua", "mssql",
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
             "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis",
-            "nim", "vhdl", "tcl", "verilog", "erlang", "postscript", "haskell", "gdscript",
+            "nim", "vhdl", "tcl", "verilog", "erlang", "postscript", "haskell", "gdscript", "visualprolog",
         ]
         .contains(
             language?.id ?? ""
@@ -63,7 +63,7 @@ public struct FoldIndex: Sendable {
                 "scheme", "rust", "yaml", "powershell", "objc", "r", "lua", "mssql", "sql", "css", "toml",
                 "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html", "ruby",
                 "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim",
-                "vhdl", "tcl", "verilog", "erlang", "haskell", "gdscript",
+                "vhdl", "tcl", "verilog", "erlang", "haskell", "gdscript", "visualprolog",
             ].contains(
                 language?.id ?? ""
             ) || language?.usesSharedCLexer == true || basic != nil || udl != nil
@@ -122,6 +122,13 @@ public struct FoldIndex: Sendable {
         }
         else if let language, language.id == "haskell" {
             candidates = try HaskellFolding.regions(
+                snapshot: snapshot,
+                language: language,
+                deadline: deadline
+            )
+        }
+        else if let language, language.id == "visualprolog" {
+            candidates = try VisualPrologFolding.regions(
                 snapshot: snapshot,
                 language: language,
                 deadline: deadline

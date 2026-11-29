@@ -91165,7 +91165,216 @@
       "thiscall",
       "try",
       "withdomain"
-    ]
+    ],
+    "keywordGroups": {
+      "instre1": [
+        "goal",
+        "namespace",
+        "interface",
+        "class",
+        "implement",
+        "open",
+        "inherits",
+        "supports",
+        "resolve",
+        "delegate",
+        "monitor",
+        "constants",
+        "domains",
+        "predicates",
+        "constructors",
+        "properties",
+        "clauses",
+        "facts"
+      ],
+      "instre2": [
+        "guard",
+        "language",
+        "stdcall",
+        "apicall",
+        "c",
+        "thiscall",
+        "prolog",
+        "digits",
+        "if",
+        "then",
+        "elseif",
+        "else",
+        "foreach",
+        "do",
+        "try",
+        "catch",
+        "finally",
+        "erroneous",
+        "failure",
+        "procedure",
+        "determ",
+        "multi",
+        "nondeterm",
+        "anyflow",
+        "and",
+        "or",
+        "externally",
+        "from",
+        "div",
+        "mod",
+        "rem",
+        "quot",
+        "in",
+        "orelse",
+        "otherwise"
+      ],
+      "type1": [
+        "include",
+        "bininclude",
+        "requires",
+        "orrequires",
+        "if",
+        "then",
+        "else",
+        "elseif",
+        "endif",
+        "error",
+        "message",
+        "export",
+        "externally",
+        "options"
+      ],
+      "type2": [
+        "short",
+        "detail",
+        "end",
+        "exception",
+        "withdomain"
+      ]
+    },
+    "lexicalStyles": {
+      "0": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "1": {
+        "foreground": "#808000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "2": {
+        "foreground": "#333399",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "3": {
+        "foreground": "#800080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "4": {
+        "foreground": "#808080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "5": {
+        "foreground": "#808080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "6": {
+        "foreground": "#8050A0",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "7": {
+        "foreground": "#808080",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "8": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "9": {
+        "foreground": "#008000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "10": {
+        "foreground": "#A0A0C0",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "11": {
+        "foreground": "#0000C0",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "12": {
+        "foreground": "#A00000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "13": {
+        "foreground": "#800000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "14": {
+        "foreground": "#800000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "15": {
+        "foreground": "#800000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "16": {
+        "foreground": "#3898B2",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "17": {
+        "foreground": "#FF8040",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "18": {
+        "foreground": "#FF0000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "19": {
+        "foreground": "#FFFFFF",
+        "background": "#FF4040",
+        "fontStyle": 0
+      },
+      "20": {
+        "foreground": "#8064A2",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "21": {
+        "foreground": "#800040",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "22": {
+        "foreground": "#FFFFFF",
+        "background": "#FF8000",
+        "fontStyle": 0
+      },
+      "23": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      },
+      "24": {
+        "foreground": "#000000",
+        "background": "#FFFFFF",
+        "fontStyle": 0
+      }
+    }
   },
   {
     "id": "xml",

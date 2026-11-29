@@ -392,5 +392,16 @@
       "Neil Hodgson"
     ],
     "implementation": "GDScript Unicode XID、声明名称、节点路径和实际缩进折叠的 Swift 适配"
+  },
+  "visualPrologLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexVisualProlog.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": [
+      "Thomas Linder Puls",
+      "Neil Hodgson"
+    ],
+    "implementation": "Visual Prolog 字符分类、嵌入语法、字面和代码括号折叠的 Swift 适配"
   }
 }

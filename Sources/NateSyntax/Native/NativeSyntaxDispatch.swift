@@ -9,6 +9,20 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 嵌套注释、原样字面和嵌入语法只有同一语言词表及固定正文才能继续使用旧状态。
+        guard state.visualProlog.rules == nil || language.id == "visualprolog" else {
+            state.diagnostic = "词法语言已改变，不能继续 Visual Prolog 的原状态。"
+            return []
+        }
+        if language.id == "visualprolog" {
+            return rowHighlight(
+                text,
+                base: base,
+                rules: visualPrologRules,
+                cache: \.visualProlog,
+                state: &state
+            )
+        }
         // GDScript 的真实字符串、路径及声明只可在同源规则和固定正文内续接。
         guard state.gdscript.rules == nil || language.id == "gdscript" else {
             state.diagnostic = "词法语言已改变，不能继续 GDScript 的原状态。"
