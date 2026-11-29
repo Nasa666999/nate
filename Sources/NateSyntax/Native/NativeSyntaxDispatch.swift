@@ -9,6 +9,14 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // 引号原子与文档注释需要固定的 Erlang 词表，切换语言会收回原连续范围。
+        guard state.erlang.rules == nil || language.id == "erlang" else {
+            state.diagnostic = "词法语言已改变，不能继续 Erlang 的原状态。"
+            return []
+        }
+        if language.id == "erlang" {
+            return rowHighlight(text, base: base, rules: erlangRules, cache: \.erlang, state: &state)
+        }
         // Verilog 保护段、注释及续行状态只沿当前定义和同一份冻结正文传播。
         guard state.verilog.rules == nil || language.id == "verilog" else {
             state.diagnostic = "词法语言已改变，不能继续 Verilog 的原状态。"
