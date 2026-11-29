@@ -105,6 +105,7 @@ public struct CoordinatedFileAccess: Sendable {
     /// - url: 用户请求打开的文件。
     /// - encoding: 明确指定的解释方式。
     /// - catalog: 严格传统代码页映射。
+    /// - readsEncodingDeclarations: 本次打开是否允许使用 XML 或 HTML 文件声明。
     /// - maximumBytes: 同一描述符读取的原字节上限。
     /// - permit: 请求等待与读取的取消权限。
     /// 返回：与原目标一致的完整载入；协调期间移动目标时要求重新打开。
@@ -112,6 +113,7 @@ public struct CoordinatedFileAccess: Sendable {
         _ url: URL,
         encoding: TextEncoding? = nil,
         catalog: LegacyCodecCatalog? = nil,
+        readsEncodingDeclarations: Bool = true,
         maximumBytes: Int = Int.max,
         permit: @escaping @Sendable () -> Bool = {
             true
@@ -124,6 +126,7 @@ public struct CoordinatedFileAccess: Sendable {
                 url,
                 encoding: encoding,
                 catalog: catalog,
+                readsEncodingDeclarations: readsEncodingDeclarations,
                 maximumBytes: maximumBytes,
                 permit: permit
             )

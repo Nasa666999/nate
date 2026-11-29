@@ -121,7 +121,7 @@ extension ApplicationController {
         }
         do {
             try saveFileOpeningSettings(selected)
-            mainWindow?.status.stringValue = "文件偏好已保存，默认语言与换行用于以后新建的文档。"
+            mainWindow?.status.stringValue = "文件偏好已保存，将用于以后新建或打开的文档。"
         }
         catch {
             mainWindow?.status.stringValue = "文件偏好未保存：" + error.localizedDescription

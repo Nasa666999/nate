@@ -248,17 +248,23 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
     /// - pathExtension: 当前路径显示的文件扩展名，决定是否检查 HTML 首部。
     /// - explicit: 用户重新解释或恢复已知文件时固定的编码。
     /// - catalog: 随包代码页资源。
+    /// - readsEncodingDeclarations: 允许文件声明决定编码时为真。
     /// 返回：经过完整严格解码的正文及编码，声明来源保留可重新解释的推断标记。
-    static func detectFile(_ data: Data, pathExtension: String, explicit: TextEncoding?, catalog: LegacyCodecCatalog?) throws
-        -> (String, TextEncoding, Bool)
-    {
+    static func detectFile(
+        _ data: Data,
+        pathExtension: String,
+        explicit: TextEncoding?,
+        catalog: LegacyCodecCatalog?,
+        readsEncodingDeclarations: Bool
+    ) throws -> (String, TextEncoding, Bool) {
         // 手动解释与真实 BOM 优先，不允许正文中的声明覆盖这个来源证据。
-        if explicit == nil, !marks.contains(where: { data.starts(with: $0.bytes) }),
+        if readsEncodingDeclarations, explicit == nil, !marks.contains(where: { data.starts(with: $0.bytes) }),
             let declared = try XMLFileEncoding.declared(in: data)
                 ?? HTMLFileEncoding.declared(in: data, pathExtension: pathExtension)
         {
             return (try declared.decode(data, catalog: catalog), declared, true)
         }
-        return try detect(data, explicit: explicit, catalog: catalog)
+        let result = try detect(data, explicit: explicit, catalog: catalog)
+        return (result.0, result.1, readsEncodingDeclarations && result.2)
     }
 }

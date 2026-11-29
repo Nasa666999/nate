@@ -52,6 +52,7 @@ private final class FileOpeningForm: NSObject {
     let ending = NSPopUpButton()
     let directory = NSPopUpButton()
     let finderWindow = NSPopUpButton()
+    let encodingDeclarations = NSButton(checkboxWithTitle: "读取 XML 和 HTML 编码声明", target: nil, action: nil)
     let custom: NSTextField
     let recent: NSTextField
     let folder = NSButton(title: "选择目录…", target: nil, action: nil)
@@ -91,6 +92,8 @@ private final class FileOpeningForm: NSObject {
         directory.action = #selector(updateDirectory)
         finderWindow.addItems(withTitles: ["复用当前窗口", "打开新窗口"])
         finderWindow.selectItem(at: windowModes.firstIndex(of: initial.finderWindowMode) ?? 0)
+        encodingDeclarations.state = initial.readsEncodingDeclarations ? .on : .off
+        encodingDeclarations.toolTip = "关闭后，普通打开按 BOM 或严格 UTF-8 读取，仍可手动选择其它编码。"
         folder.target = self
         folder.action = #selector(chooseDirectory)
         language.setAccessibilityLabel("新建默认语言")
@@ -117,7 +120,7 @@ private final class FileOpeningForm: NSObject {
             NSTextField(labelWithString: "新建文档语言"), language,
             NSTextField(labelWithString: "新建文档换行"), ending,
             NSTextField(labelWithString: "打开与另存为的起始目录"), directory,
-            pathRow, NSTextField(labelWithString: "Finder 打开文件"), finderWindow,
+            pathRow, NSTextField(labelWithString: "Finder 打开文件"), finderWindow, encodingDeclarations,
             NSTextField(labelWithString: "最近文件数量"), recent, note, status,
         ] {
             stack.addArrangedSubview(view)
@@ -172,7 +175,8 @@ private final class FileOpeningForm: NSObject {
             recentFileLimit: limit,
             directoryMode: directoryModes[directory.indexOfSelectedItem],
             customDirectory: custom.stringValue,
-            finderWindowMode: windowModes[finderWindow.indexOfSelectedItem]
+            finderWindowMode: windowModes[finderWindow.indexOfSelectedItem],
+            readsEncodingDeclarations: encodingDeclarations.state == .on
         )
     }
 }
