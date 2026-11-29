@@ -281,12 +281,12 @@ private struct OutlineScanner {
         return nil
     }
 
-    /// 业务作用：嵌套类和方法只归属一个父节点，资源要求扁平模板时保留其显示约定。
+    /// 业务作用：嵌套类和方法只归属一个父节点，随包节点以实际可导航的成员形成分组。
     /// 参数说明:
     /// - index: 当前类索引。
     /// - containers: 已完成函数归属的类列表。
     /// - childIndices: 每个类的直接子类索引。
-    /// 返回：当前类树，或资源模板指定的函数条目。
+    /// 返回：当前类树、用户模板指定的函数条目，或没有成员时的空结果。
     func containerSymbols(
         _ index: Int,
         containers: [ParsedContainer],
@@ -299,6 +299,9 @@ private struct OutlineScanner {
         }
         children.sort {
             $0.range.lower < $1.range.lower
+        }
+        if definition.usesBundledPresentation, children.isEmpty {
+            return []
         }
         // 随包规则按真实声明保留父子关系，用户显式定义的扁平模板仍按其资源展示。
         if !definition.usesBundledPresentation,
