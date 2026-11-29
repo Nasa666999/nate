@@ -70,7 +70,7 @@ public enum FileStorage {
             throw CancellationError()
         }
         do {
-            decoded = try TextEncoding.detectFile(data, explicit: encoding, catalog: catalog)
+            decoded = try TextEncoding.detectFile(data, pathExtension: url.pathExtension, explicit: encoding, catalog: catalog)
         }
         catch {
             throw FileDecodingFailure(reason: error.localizedDescription)

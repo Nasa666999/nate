@@ -242,18 +242,20 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         return (try encoding.decode(content, catalog: catalog), encoding, explicit == nil && skip == 0)
     }
 
-    /// 业务作用：文件打开先采纳用户解释及原 BOM，再使用 XML 声明，最后严格尝试 UTF-8。
+    /// 业务作用：文件打开先采纳用户解释及原 BOM，再使用实际文件声明，最后严格尝试 UTF-8。
     /// 参数说明:
     /// - data: 同一磁盘快照的完整原字节。
+    /// - pathExtension: 当前路径显示的文件扩展名，决定是否检查 HTML 首部。
     /// - explicit: 用户重新解释或恢复已知文件时固定的编码。
     /// - catalog: 随包代码页资源。
     /// 返回：经过完整严格解码的正文及编码，声明来源保留可重新解释的推断标记。
-    static func detectFile(_ data: Data, explicit: TextEncoding?, catalog: LegacyCodecCatalog?) throws
+    static func detectFile(_ data: Data, pathExtension: String, explicit: TextEncoding?, catalog: LegacyCodecCatalog?) throws
         -> (String, TextEncoding, Bool)
     {
         // 手动解释与真实 BOM 优先，不允许正文中的声明覆盖这个来源证据。
         if explicit == nil, !marks.contains(where: { data.starts(with: $0.bytes) }),
             let declared = try XMLFileEncoding.declared(in: data)
+                ?? HTMLFileEncoding.declared(in: data, pathExtension: pathExtension)
         {
             return (try declared.decode(data, catalog: catalog), declared, true)
         }

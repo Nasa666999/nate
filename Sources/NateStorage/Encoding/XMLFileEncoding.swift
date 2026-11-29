@@ -53,7 +53,7 @@ enum XMLFileEncoding {
         }
         let label = String(text[name])
         let normalized = label.lowercased().replacingOccurrences(of: "_", with: "-")
-        let page = normalized == "utf-16" ? endian : codes[normalized] ?? numericPage(normalized)
+        let page = normalized == "utf-16" ? endian : codePage(named: normalized)
         // 声明不能将单字节首部解释成 UTF-16，也不能否认从真实首部取得的字节序。
         guard let page else {
             throw NateError.message("XML 声明的编码 \(label) 无法确认，请手动选择重新解释编码。")
@@ -65,6 +65,14 @@ enum XMLFileEncoding {
             throw NateError.message("缺少 XML 声明的编码 \(label) 所需的严格转换器。")
         }
         return encoding
+    }
+
+    /// 业务作用：让文件声明复用已知代码页名称，调用方可以先应用其自身格式的编码约定。
+    /// 参数说明:
+    /// - label: 经过 ASCII 名称折叠的声明编码名。
+    /// 返回：已知名称或明确代码页编号，其它名称为空。
+    static func codePage(named label: String) -> UInt32? {
+        codes[label] ?? numericPage(label)
     }
 
     /// 业务作用：只从已确认字节序的有限 UTF-16 首部提取 ASCII 声明。
