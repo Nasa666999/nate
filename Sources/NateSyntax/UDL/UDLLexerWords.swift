@@ -88,22 +88,22 @@ extension UDLLexer {
         let end = base + start + match.length
         let insideComment = state.contexts.last?.style.contains("COMMENT") == true
         position = min(bytes.count, start + match.length)
-        if state.repeatsFoldBoundary != nil, replay == nil, state.contexts.isEmpty,
-            state.foldCommentCoverage?.hasComment != true, let lineEndings = match.foldCredits
+        if state.foldBoundary != nil, replay == nil, state.contexts.isEmpty,
+            let lineEndings = match.foldCredits
         {
-            // 原生读头可直接越过物理行尾，折叠只有到实际停靠位置才结算并分配已计入的槽位。
+            // 已闭合的前置注释不再阻止代码短语推进读头；折叠在真实停靠位置结算已计入的槽位。
             state.foldMovement = UDLFoldMovement(
                 end: end,
                 lineEndings: lineEndings + (state.foldMovement?.lineEndings ?? 0)
             )
         }
-        if state.repeatsFoldBoundary == false, replay == nil, state.contexts.isEmpty,
-            state.foldCommentCoverage?.hasComment != true, position == bytes.count - 1,
+        if state.foldBoundary == .ordinary, replay == nil, state.contexts.isEmpty,
+            position == bytes.count - 1,
             bytes[position] == 10 || bytes[position] == 13,
             bytes[start..<position].contains(where: { (9...13).contains($0) || $0 == 32 })
         {
             // 同行整词短语向前取证后恰好停在独立行尾，首次结算和随后正常消费产生两个折叠边界。
-            state.repeatsFoldBoundary = true
+            state.foldBoundary = .repeatOutsideComment
         }
         emit(
             &tokens,

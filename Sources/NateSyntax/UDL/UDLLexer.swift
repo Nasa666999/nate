@@ -29,6 +29,12 @@ struct UDLFoldMovement: Sendable, Equatable {
     var repeatsLandingBoundary = true
 }
 
+enum UDLFoldBoundary: Sendable, Equatable {
+    case ordinary
+    case repeatOutsideComment
+    case repeatInBlockComment
+}
+
 public struct UDLState: Sendable, Equatable {
     var contexts: [UDLContext] = []
     var ruleGeneration: UUID?
@@ -36,7 +42,7 @@ public struct UDLState: Sendable, Equatable {
     var hasVisible = false
     var foldWhite = true
     var foldCommentCoverage: UDLFoldCommentCoverage?
-    var repeatsFoldBoundary: Bool?
+    var foldBoundary: UDLFoldBoundary?
     var foldMovement: UDLFoldMovement?
     var wordContinuation: UDLWordContinuation?
     public fileprivate(set) var diagnostic: String?
@@ -149,8 +155,8 @@ public enum UDLLexer {
         if state.foldCommentCoverage != nil {
             state.foldCommentCoverage = UDLFoldCommentCoverage()
         }
-        if state.repeatsFoldBoundary != nil {
-            state.repeatsFoldBoundary = false
+        if state.foldBoundary != nil {
+            state.foldBoundary = .ordinary
             state.foldMovement = nil
         }
         try budget.consume(bytes.count)
@@ -254,7 +260,7 @@ public enum UDLLexer {
                         i += 1
                     }
                 }
-                if state.repeatsFoldBoundary != nil, i == bytes.count,
+                if state.foldBoundary != nil, i == bytes.count,
                     bytes.last == 10 || bytes.last == 13
                 {
                     // 转义已消耗完整的物理结束符，折叠读头应在下一个可观察行尾才结算本段层级。
@@ -294,21 +300,23 @@ public enum UDLLexer {
                     definition: definition
                 )
                 state.contexts.removeLast()
-                if state.repeatsFoldBoundary == false, context.style == "COMMENTS", state.contexts.isEmpty,
+                if state.foldBoundary == .ordinary, context.style == "COMMENTS", state.contexts.isEmpty,
                     i == bytes.count - 1, bytes[i] == 10 || bytes[i] == 13
                 {
                     // 块注释直接落在独立行尾时先结算注释覆盖，再消费同一个没有注释归属的行尾。
-                    state.repeatsFoldBoundary = true
+                    state.foldBoundary = .repeatOutsideComment
                 }
-                if state.repeatsFoldBoundary == false, context.style.hasPrefix("DELIMITERS"),
+                if state.foldBoundary == .ordinary, context.style.hasPrefix("DELIMITERS"),
                     state.contexts.isEmpty,
                     i == bytes.count, base + i == source?.text.byteCount
                 {
                     // 分隔符闭合恰好抵达真实 EOF 时，原生读头先结算有效样式，再从默认状态结算同一位置。
-                    state.repeatsFoldBoundary = true
+                    state.foldBoundary = .repeatOutsideComment
                 }
                 forwardBoundary = true
                 compactForward = context.style != "LINE COMMENTS"
+                // 跨行分隔符只在本行留下闭合端时，闭合符本身不阻止紧随的真正注释取得行归属。
+                foldNeutralToken = context.style.hasPrefix("DELIMITERS")
                 continue
             }
             if let context, context.lineOnly, bytes[i] == 10 || bytes[i] == 13 {
@@ -418,6 +426,18 @@ public enum UDLLexer {
                         i += opener.text.utf8.count
                         entered = true
                         compactForward = true
+                        if state.foldBoundary == .ordinary,
+                            i == bytes.count - 1, bytes[i] == 10 || bytes[i] == 13
+                        {
+                            if context?.style == "LINE COMMENTS" {
+                                // 行注释内先进入嵌套，再由同一个行尾结束外层注释。
+                                state.foldBoundary = .repeatOutsideComment
+                            }
+                            else if context?.style == "COMMENTS" {
+                                // 块注释仍开放，原生重复行尾继续参与当前注释组。
+                                state.foldBoundary = .repeatInBlockComment
+                            }
+                        }
                         break
                     }
                 }
@@ -480,6 +500,7 @@ public enum UDLLexer {
                         i += length
                         // 默认上下文的原生数值在进入普通代码之前消费，紧随的真实注释仍可延续上一注释行的折叠。
                         foldNeutralToken = context == nil
+                        compactForward = context == nil
                         emit(
                             &tokens,
                             start: base + start,
@@ -505,7 +526,7 @@ public enum UDLLexer {
                     snapshot: source,
                     context: context,
                     nesting: nesting,
-                    tracksFoldMovement: state.repeatsFoldBoundary != nil,
+                    tracksFoldMovement: state.foldBoundary != nil,
                     budget: budget
                 )
             {

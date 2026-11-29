@@ -32,7 +32,7 @@ enum UDLFolding {
             throw NateError.message("UDL 折叠超过 64 MiB 或一百万物理行。")
         }
         var state = UDLState()
-        state.repeatsFoldBoundary = false
+        state.foldBoundary = .ordinary
         if definition.allowFoldOfComments {
             state.foldCommentCoverage = UDLFoldCommentCoverage()
         }
@@ -59,6 +59,9 @@ enum UDLFolding {
             // 未闭合块注释跨越末尾换行时，真正存在的空白末行仍属于相同注释，不能提前收束注释组。
             let emptyBlockTail = range.count == 0 && commentOwner?.style == "COMMENTS"
             let emptyLineContinuation = range.count == 0 && continuedLine
+            // 未闭合分隔符继续读到原生末端哨兵，该槽位不具备紧凑空白资格。
+            let emptyDelimiterTail =
+                range.count == 0 && state.contexts.last?.style.hasPrefix("DELIMITERS") == true
             let tokens = UDLLexer.highlight(
                 text,
                 base: range.lower,
@@ -119,8 +122,9 @@ enum UDLFolding {
                 }
                 continue
             }
+            let repeatsInComment = state.foldBoundary == .repeatInBlockComment
             let repeatBoundary =
-                state.repeatsFoldBoundary == true
+                repeatsInComment || state.foldBoundary == .repeatOutsideComment
                 || hasEnding && movement?.repeatsLandingBoundary == true && movement?.end == range.upper - 1
             let priorEmpty = carried?.empty ?? true
             carried = nil
@@ -167,14 +171,23 @@ enum UDLFolding {
                         level: minimum,
                         next: next,
                         // 行注释最后的显式续行保留实际注释端点，不把缺少正文的后继附进紧凑折叠。
-                        empty: priorEmpty && state.foldWhite && !emptyLineContinuation
+                        empty: priorEmpty && state.foldWhite && !emptyLineContinuation && !emptyDelimiterTail
                     )
                 )
             }
             movement = nil
             if repeatBoundary {
-                // 同一行尾再次结算时已离开注释。需要先收束刚形成的注释组，再推进空白槽位。
-                if commentBlock, comment {
+                if repeatsInComment, comment, !commentBlock, let previous = rows.indices.last {
+                    // 两次行尾都仍在块注释内时，先前槽位取得标题，后一次结算保持同一注释层级。
+                    guard next < 65_536 else {
+                        throw NateError.message("UDL 折叠层级超过 65536。")
+                    }
+                    rows[previous] = Line(level: next, next: next + 1, empty: false, header: true)
+                    next += 1
+                    commentBlock = true
+                }
+                else if !repeatsInComment, commentBlock, comment {
+                    // 已经离开注释时先收束刚形成的注释组，再推进空白槽位。
                     next -= 1
                     rows[rows.count - 1].next = next
                     commentBlock = false
@@ -189,7 +202,7 @@ enum UDLFolding {
                     )
                 }
             }
-            previousComment = comment && !repeatBoundary
+            previousComment = comment && (!repeatBoundary || repeatsInComment)
             level = next
         }
         if rows.count < physicalCount {
