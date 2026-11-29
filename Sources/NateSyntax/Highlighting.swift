@@ -149,6 +149,7 @@ public struct SyntaxState: Sendable, Equatable {
     var verilog = NativeRowCache<VerilogScanner>()
     var erlang = NativeRowCache<ErlangScanner>()
     var caml = NativeRowCache<CamlScanner>()
+    var sas = NativeRowCache<SASScanner>()
     var mmixal = MMIXALLexicalCache()
     var rebol = RebolLexicalCache()
 
@@ -207,6 +208,7 @@ public struct SyntaxScanner: Sendable {
     let verilogRules: NativeOrderedWordRules?
     let erlangRules: NativeOrderedWordRules?
     let camlRules: NativeOrderedWordRules?
+    let sasRules: NativeOrderedWordRules?
     let mmixalRules: NativeOrderedWordRules?
     let rebolRules: NativeOrderedWordRules?
 
@@ -291,6 +293,7 @@ public struct SyntaxScanner: Sendable {
         verilogRules = VerilogScanner.configured(language, deadline: self.deadline)
         erlangRules = ErlangScanner.configured(language, deadline: self.deadline)
         camlRules = CamlScanner.configured(language, deadline: self.deadline)
+        sasRules = SASScanner.configured(language, deadline: self.deadline)
         smalltalkRules =
             language.id == "smalltalk"
             ? NativeOrderedWordRules(
@@ -321,7 +324,7 @@ public struct SyntaxScanner: Sendable {
                 "objc", "r", "lua", "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab",
                 "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
                 "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound", "hollywood",
-                "matlab", "inno", "nsis", "nim", "vhdl", "tcl", "verilog", "erlang", "caml",
+                "matlab", "inno", "nsis", "nim", "vhdl", "tcl", "verilog", "erlang", "caml", "sas",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer || NativeBasicLanguage(rawValue: language.id) != nil
@@ -331,7 +334,7 @@ public struct SyntaxScanner: Sendable {
             "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab", "asm", "fortran",
             "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript", "forth", "kix", "avs",
             "smalltalk", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim", "vhdl", "tcl",
-            "verilog", "erlang", "caml",
+            "verilog", "erlang", "caml", "sas",
         ]
         .contains(language.id) || NativeBasicLanguage(rawValue: language.id) != nil {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。

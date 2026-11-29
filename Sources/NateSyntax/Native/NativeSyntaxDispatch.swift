@@ -17,6 +17,14 @@ extension SyntaxScanner {
         if language.id == "caml" {
             return rowHighlight(text, base: base, rules: camlRules, cache: \.caml, state: &state)
         }
+        // 跨行的 SAS 注释及字符串只能向同一规则和同一连续正文传播。
+        guard state.sas.rules == nil || language.id == "sas" else {
+            state.diagnostic = "词法语言已改变，不能继续 SAS 的原状态。"
+            return []
+        }
+        if language.id == "sas" {
+            return rowHighlight(text, base: base, rules: sasRules, cache: \.sas, state: &state)
+        }
         // 引号原子与文档注释需要固定的 Erlang 词表，切换语言会收回原连续范围。
         guard state.erlang.rules == nil || language.id == "erlang" else {
             state.diagnostic = "词法语言已改变，不能继续 Erlang 的原状态。"

@@ -68,7 +68,7 @@ struct NativeOrderedWordRules: Sendable {
         language: LanguageDefinition,
         identifier: String,
         channels: [String],
-        styleIDs: ClosedRange<Int>,
+        styleIDs: some Sequence<Int>,
         comparisonBytes: Int = 99,
         deadline: ContinuousClock.Instant
     ) {

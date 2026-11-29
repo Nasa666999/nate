@@ -344,5 +344,13 @@
     "copyright": "Copyright 2005-2009 by Robert Roessler <robertr@rftp.com>",
     "authors": ["Robert Roessler"],
     "implementation": "Caml 与 SML 的词表、嵌套注释和字面的 Swift 适配"
+  },
+  "sasLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexSAS.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": ["Luke Rasmussen"],
+    "implementation": "SAS 词表、物理行注释、宏及字面识别的 Swift 适配"
   }
 }
