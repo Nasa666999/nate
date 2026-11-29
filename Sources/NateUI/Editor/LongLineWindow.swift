@@ -464,19 +464,23 @@ final class LongLineWindow: LongLineProjection {
             hanFont: han?.font,
             tabPhase: phase
         )
-        if context > 0 || han?.tabWidth != nil || narrow != nil || combining != nil {
+        let fullwidthKana = han?.containsOnlyFullwidthKana == true
+        if context > 0 || han?.tabWidth != nil || narrow != nil || combining != nil || fullwidthKana {
             let start = candidate.caret(at: 0)
             let end = candidate.caret(at: upper - lower)
             // 每个混合窗口也必须复验真实段落几何，浮点或原生布局失配时立即撤回坐标权限。
             guard candidate.isSingleVisualLine, abs(start.minX - phase) < 0.02,
                 abs(end.minX - start.minX - windowWidth) < 0.02,
-                context == 0 || abs(end.minY - start.minY) < 0.01,
+                context == 0 && !fullwidthKana || abs(end.minY - start.minY) < 0.01,
+                !fullwidthKana
+                    || (candidate.characterCount == upper - lower
+                        && abs(candidate.height - native.height) < 0.02),
                 combining == nil
                     || (candidate.characterCount == upper - lower
                         && abs(candidate.height - native.height) < 0.02)
             else {
                 unavailableReason =
-                    narrow != nil || combining != nil
+                    narrow != nil || combining != nil || fullwidthKana
                     ? "超长 Unicode 行的实际字形间距无法确认，已暂停字形呈现。"
                     : "超长汉字行的原生 Tab 停靠位置无法确认，已暂停字形呈现。"
                 return

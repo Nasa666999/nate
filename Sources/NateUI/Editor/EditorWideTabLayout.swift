@@ -13,7 +13,7 @@ final class EditorWideTabLayout {
 
     struct Entry: Sendable {
         let columns: ASCIITabColumns?
-        let han: PlainHanLine?
+        var han: PlainHanLine?
         var hanTabs: HanTabColumns? = nil
         let status: String?
         var wordWrap: ASCIIWordWrapIndex? = nil
@@ -624,6 +624,28 @@ extension EditorView {
                         try Task.checkCancellation()
                         measured.hebrewTabs = tabs
                         measured.wordWrap = wordWrap
+                    }
+                }
+                if !rightToLeft, wrappingColumns == nil,
+                    let plain = measured.han, plain.containsOnlyFullwidthKana,
+                    let self, self.wideTabKey(key.range) == key
+                {
+                    let actual = EditorThemePresentation.baseFont(
+                        self.font,
+                        theme: self.editorTheme?.definition,
+                        language: self.language?.id,
+                        adjustment: self.fontZoomAdjustment
+                    )
+                    // 只有当前原生级联实际拥有两种宽度时才需要扫描全文，等步距保留共享正文捷径。
+                    if let metrics = NativeHanLineFont.fullwidthKanaMetrics(from: actual), !metrics.isUniform {
+                        let index = Task.detached(priority: .userInitiated) {
+                            try plain.measuringFullwidthKana(with: metrics, deadline: deadline)
+                        }
+                        measured.han = try await withTaskCancellationHandler(
+                            operation: { try await index.value },
+                            onCancel: { index.cancel() }
+                        )
+                        try Task.checkCancellation()
                     }
                 }
                 if !rightToLeft, wrappingColumns == nil, measured.columns == nil, measured.han == nil,

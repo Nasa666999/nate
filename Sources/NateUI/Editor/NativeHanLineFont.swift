@@ -22,12 +22,18 @@ struct NativeHanLineFont {
         let advance: CGFloat
     }
 
+    private enum KanaProfile {
+        case accepted(FullwidthKanaMetrics, NSFont)
+        case unavailable
+    }
+
     let font: NSFont
     let advance: CGFloat
     let permitsExtensionA: Bool
     private let script: Script
     private static var measured: [Proof: Self] = [:]
     private static var rejected: Set<Proof> = []
+    private static var kanaProfiles: [NSFont: KanaProfile] = [:]
 
     /// 业务作用：按文字类别确认真实级联字体的固定步距，并单独保留扩展 A 的字体资格。
     /// 参数说明:
@@ -51,7 +57,12 @@ struct NativeHanLineFont {
         case .halfwidthKana:
             result = measureUniformScript(from: base, script: script, characters: Array(0xFF66...0xFF9D))
         case .fullwidthKana:
-            result = measureFullwidthKana(from: base)
+            if case .accepted(let metrics, let actual) = fullwidthKanaProfile(from: base), metrics.isUniform {
+                result = Self(font: actual, advance: metrics.primaryAdvance, permitsExtensionA: false, script: script)
+            }
+            else {
+                result = nil
+            }
         }
         guard let result else {
             if rejected.count >= 32 {
@@ -134,19 +145,46 @@ struct NativeHanLineFont {
         return Self(font: fallback, advance: advance, permitsExtensionA: false, script: script)
     }
 
-    /// 业务作用：确认整个全角假名集合的独立字形和共同步距，允许原生级联为不同标量选用各自字体。
+    /// 业务作用：为相同原生基础字体复用完整假名字形步距，后台只接收已验证的宽度数据。
+    /// 参数说明:
+    /// - base: 当前主题和缩放所用的实际字体。
+    /// 返回：完整字形集合的真实横向步距，证据不完整时为空。
+    static func fullwidthKanaMetrics(from base: NSFont) -> FullwidthKanaMetrics? {
+        if case .accepted(let metrics, _) = fullwidthKanaProfile(from: base) {
+            return metrics
+        }
+        return nil
+    }
+
+    /// 业务作用：字体级联确认只对当前字体度量有效，缓存不随任意正文规模增长。
+    /// 参数说明:
+    /// - base: 当前实际基础字体。
+    /// 返回：同一字体的完整测量结果或资格拒绝。
+    private static func fullwidthKanaProfile(from base: NSFont) -> KanaProfile {
+        if let cached = kanaProfiles[base] {
+            return cached
+        }
+        let profile = measureFullwidthKana(from: base)
+        if kanaProfiles.count >= 32 {
+            kanaProfiles.removeAll()
+        }
+        kanaProfiles[base] = profile
+        return profile
+    }
+
+    /// 业务作用：确认完整全角假名集合的独立字形与步距，允许按原生级联使用各自字体。
     /// 参数说明:
     /// - base: 当前原生编辑视图的实际基础字体。
-    /// 返回：上下文和孤立位置使用相同字形、字距和字体时提供完整集合的步距，否则为空。
-    private static func measureFullwidthKana(from base: NSFont) -> Self? {
+    /// 返回：每个标量在上下文和孤立位置使用相同字形、字距与字体时提供完整步距，否则拒绝。
+    private static func measureFullwidthKana(from base: NSFont) -> KanaProfile {
         let sample = fullwidthKanaProofText()
         guard let contextual = kanaGlyphs(sample, from: base), let first = contextual.first else {
-            return nil
+            return .unavailable
         }
         var independent: [UInt16: KanaGlyph] = [:]
         for scalar in PlainHanLine.fullwidthKanaScalars {
-            guard let glyph = kanaGlyphs([scalar], from: base)?.first, glyph.advance == first.advance else {
-                return nil
+            guard let glyph = kanaGlyphs([scalar], from: base)?.first else {
+                return .unavailable
             }
             independent[scalar] = glyph
         }
@@ -156,10 +194,16 @@ struct NativeHanLineFont {
                 original.glyph == shape.glyph, original.advance == shape.advance,
                 CFEqual(original.font, shape.font)
             else {
-                return nil
+                return .unavailable
             }
         }
-        return Self(font: first.font, advance: first.advance, permitsExtensionA: false, script: .fullwidthKana)
+        let advances = independent.mapValues { glyph in
+            Double(glyph.advance)
+        }
+        guard let metrics = FullwidthKanaMetrics(advances: advances) else {
+            return .unavailable
+        }
+        return .accepted(metrics, first.font)
     }
 
     /// 业务作用：读取实际有界视口设置下的独立假名字形及各自级联字体。

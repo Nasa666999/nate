@@ -158,12 +158,21 @@ final class PieceNode: Sendable {
             guard bytes[index] == 227 else {
                 return false
             }
-            let scalar = UInt16(0x3000) | (UInt16(bytes[index + 1] & 63) << 6) | UInt16(bytes[index + 2] & 63)
+            let scalar = Self.fullwidthKanaScalar(second: bytes[index + 1], third: bytes[index + 2])
             guard PlainHanLine.usesFullwidthKana(scalar) else {
                 return false
             }
         }
         return true
+    }
+
+    /// 业务作用：直接从不可变正文的三个实际字节取得假名原标量，避免文本重编码改变字形索引。
+    /// 参数说明:
+    /// - second: 首字节为 UTF-8 0xE3 的完整标量的第二个字节。
+    /// - third: 同一原标量的第三个字节。
+    /// 返回：已确认首字节为 0xE3 的原标量。
+    static func fullwidthKanaScalar(second: UInt8, third: UInt8) -> UInt16 {
+        UInt16(0x3000) | (UInt16(second & 63) << 6) | UInt16(third & 63)
     }
 
     /// 业务作用：在不可变叶片缓存全汉字行的字体资格，跨节点共享时仍能确认扩展字形要求。

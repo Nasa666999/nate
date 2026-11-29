@@ -13,6 +13,7 @@ public struct PlainHanLine: Sendable {
     private let sourceIdentity: UUID
     private let text: PieceTree
     private let checkpoints: [Int]
+    private var kanaDistances: FullwidthKanaDistances? = nil
     private static let interval = 1024
     public static let fullwidthPunctuation = Array("　、。〈〉《》「」『』【】〔〕！（），：；？［］｛｝".utf16)
     private static let punctuationScalars = Set(fullwidthPunctuation)
@@ -186,6 +187,36 @@ public struct PlainHanLine: Sendable {
         }
     }
 
+    /// 业务作用：为已确认的纯假名行保留实际双步距索引，原正文、编辑列与字节范围继续共用。
+    /// 参数说明:
+    /// - metrics: 当前原生字体实际确认的全角假名步距。
+    /// - deadline: 此行布局的共同截止，不能为二次测量重新计时。
+    /// 返回：以同一原文计数建立的完整索引。字体只有一种步距时沿用固定坐标，原文不合格时为空。
+    public func measuringFullwidthKana(
+        with metrics: FullwidthKanaMetrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard containsOnlyFullwidthKana else {
+            return nil
+        }
+        try Self.requireTime(until: deadline)
+        var measured = self
+        if metrics.isUniform {
+            measured.kanaDistances = nil
+        }
+        else {
+            measured.kanaDistances = try FullwidthKanaDistances(text: text, metrics: metrics, deadline: deadline)
+        }
+        return measured
+    }
+
+    /// 业务作用：原生投影采用双步距前复验当前设置与建立索引时一致。
+    /// 参数说明: 无。
+    /// 返回：该行已固定的双步距度量，固定步距行为空。
+    public var fullwidthKanaMetrics: FullwidthKanaMetrics? {
+        kanaDistances?.metrics
+    }
+
     /// 业务作用：原字节索引和原生属性使用同一全角字符集合，窗口不能采用索引未覆盖的字体度量。
     /// 参数说明:
     /// - scalar: 已验证的单个 UTF-16 单元。
@@ -244,13 +275,16 @@ public struct PlainHanLine: Sendable {
         return text.utf16Offset(byte: relative)
     }
 
-    /// 业务作用：原生行宽和窗口偏移使用实际已测字体距离，按原字节数量精确区分窄字形与全角字形。
+    /// 业务作用：原生行宽和窗口偏移使用实际已测字体距离，双步距假名使用已确认的原文字形计数。
     /// 参数说明:
     /// - character: 行首起算的真实 UTF-16 端点。
     /// - ascii: 已测的单个 ASCII 字形宽度。
     /// - han: 此行实际采用的全角字形步距。
     /// 返回：合法端点距完整行首的横坐标；无效端点或宽度为空。
     public func distance(through character: Int, ascii: Double, han: Double) -> Double? {
+        if let kanaDistances {
+            return kanaDistances.distance(through: character)
+        }
         guard ascii.isFinite, han.isFinite,
             (0...4096).contains(ascii), (0...4096).contains(han), ascii > 0, han > 0,
             let offset = byte(at: character)
@@ -267,6 +301,9 @@ public struct PlainHanLine: Sendable {
     /// - han: 此视图已测的全角字符的实测间距。
     /// 返回：不越过给定位置的实际 UTF-16 端点；未确认有效位置时为空。
     public func character(atOrBefore x: Double, ascii: Double, han: Double) -> Int? {
+        if let kanaDistances {
+            return kanaDistances.character(atOrBefore: x)
+        }
         guard x.isFinite, x >= 0,
             let fullWidth = distance(through: characterCount, ascii: ascii, han: han), x <= fullWidth
         else {
@@ -339,7 +376,7 @@ public struct PlainHanLine: Sendable {
     /// 参数说明:
     /// - deadline: 启动本行测量时冻结的截止。
     /// 返回：在共享预算内继续；取消或超时均抛出对应原因。
-    private static func requireTime(until deadline: ContinuousClock.Instant) throws {
+    static func requireTime(until deadline: ContinuousClock.Instant) throws {
         try Task.checkCancellation()
         guard ContinuousClock.now < deadline else {
             throw NateError.message("超长全角字形行测量超过五秒预算。")

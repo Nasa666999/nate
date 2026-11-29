@@ -4,7 +4,7 @@ import NateCore
 @MainActor
 struct NativeHanProjection {
     private enum Source {
-        case plain(PlainHanLine, NativeHanLineFont)
+        case plain(PlainHanLine, CGFloat)
         case tabbed(HanTabColumns)
     }
 
@@ -136,6 +136,14 @@ struct NativeHanProjection {
             }
             source = .tabbed(tabbed)
         }
+        else if let plain, let metrics = plain.fullwidthKanaMetrics {
+            // 原文字宽索引绑定完整字体证据。当前级联变更后必须重新测量才可使用远端坐标。
+            guard NativeHanLineFont.fullwidthKanaMetrics(from: base) == metrics else {
+                return nil
+            }
+            source = .plain(plain, metrics.primaryAdvance)
+            font = nil
+        }
         else if let plain {
             let script: NativeHanLineFont.Script
             if plain.containsOnlyHalfwidthKana {
@@ -152,7 +160,7 @@ struct NativeHanProjection {
             else {
                 return nil
             }
-            source = .plain(plain, fullWidth)
+            source = .plain(plain, fullWidth.advance)
             font = fullWidth
         }
         else {
@@ -176,8 +184,8 @@ struct NativeHanProjection {
     /// 返回：当前完整逻辑行已证实的横向距离。
     var width: CGFloat {
         switch source {
-        case .plain(let line, let font):
-            line.distance(through: line.characterCount, ascii: ascii, han: font.advance) ?? 0
+        case .plain(let line, let advance):
+            line.distance(through: line.characterCount, ascii: ascii, han: advance) ?? 0
         case .tabbed(let line): line.width
         }
     }
@@ -190,6 +198,16 @@ struct NativeHanProjection {
             return line.containsTab ? line.metrics.tabWidth : nil
         }
         return nil
+    }
+
+    /// 业务作用：独立假名的实际级联允许多个字体，裁剪后仍需复验实际窗口几何。
+    /// 参数说明: 无。
+    /// 返回：投影由全角假名原文组成时为真。
+    var containsOnlyFullwidthKana: Bool {
+        if case .plain(let line, _) = source {
+            return line.containsOnlyFullwidthKana
+        }
+        return false
     }
 
     /// 业务作用：裁剪进入相邻文字段时保留实际级联锚点，避免韩文或汉字的级联随视口发生变化。
@@ -230,8 +248,8 @@ struct NativeHanProjection {
     /// 返回：同一完整行坐标中的横向距离及局部首行缩进，位置无效时为空。
     func geometry(at character: Int) -> (distance: CGFloat, phase: CGFloat)? {
         switch source {
-        case .plain(let line, let font):
-            return line.distance(through: character, ascii: ascii, han: font.advance).map {
+        case .plain(let line, let advance):
+            return line.distance(through: character, ascii: ascii, han: advance).map {
                 ($0, 0)
             }
         case .tabbed(let line):
@@ -247,7 +265,7 @@ struct NativeHanProjection {
     /// 返回：使用真实可见前缀取得的相邻字符端点。
     func character(atOrBefore x: CGFloat) -> Int? {
         switch source {
-        case .plain(let line, let font): line.character(atOrBefore: x, ascii: ascii, han: font.advance)
+        case .plain(let line, let advance): line.character(atOrBefore: x, ascii: ascii, han: advance)
         case .tabbed(let line): line.character(atOrBefore: x)
         }
     }
