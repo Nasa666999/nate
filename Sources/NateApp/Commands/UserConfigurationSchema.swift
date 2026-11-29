@@ -164,7 +164,8 @@ enum UserConfigurationSchema {
         case "dateTimeSettings":
             _ = try payload(DateTimeSettings.self, from: data, field: "settings")
         case "fileOpeningSettings":
-            _ = try payload(FileOpeningSettings.self, from: data, field: "settings")
+            let settings = try payload(FileOpeningSettings.self, from: data, field: "settings")
+            _ = try settings.validatedFileFallback()
         case "webSearchSettings":
             _ = try payload(WebSearchSettings.self, from: data, field: "settings")
         case "printSettings":

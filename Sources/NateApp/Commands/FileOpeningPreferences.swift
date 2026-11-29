@@ -1,5 +1,6 @@
 import AppKit
 import NateCore
+import NateStorage
 import NateUI
 
 @MainActor
@@ -49,6 +50,7 @@ extension ApplicationController {
                 guard archive.format == 1 else {
                     throw NateError.message("文件偏好格式无法识别。")
                 }
+                _ = try archive.settings.validatedFileFallback()
                 runtime.settings = archive.settings
             }
             catch {
@@ -66,6 +68,7 @@ extension ApplicationController {
         guard !closing else {
             throw NateError.message("工作区正在关闭，文件偏好未保存。")
         }
+        _ = try settings.validatedFileFallback()
         let data = try JSONEncoder().encode(FileOpeningPreferenceValue(format: 1, settings: settings))
         guard data.count <= 131_072 else {
             throw NateError.message("完整文件偏好超过 128 KiB。")
@@ -126,6 +129,21 @@ extension ApplicationController {
         catch {
             mainWindow?.status.stringValue = "文件偏好未保存：" + error.localizedDescription
         }
+    }
+}
+
+extension FileOpeningSettings {
+    /// 业务作用：文件打开、设置与配置导入共享同一严格回退资源资格。
+    /// 参数说明: 无。
+    /// 返回：明确关闭时为空，已支持时返回实际编码，未知代码页整体拒绝。
+    func validatedFileFallback() throws -> TextEncoding? {
+        guard let page = fallbackCodePage else {
+            return nil
+        }
+        guard let encoding = TextEncoding.legacyFileFallbacks.first(where: { $0.codePage == page }) else {
+            throw NateError.message("不支持文件回退编码 CP\(page)。")
+        }
+        return encoding
     }
 }
 

@@ -45,7 +45,8 @@ extension ApplicationController {
             return nil
         }
         let catalog = codecs
-        let readsEncodingDeclarations = currentFileOpeningSettings().readsEncodingDeclarations
+        let fileSettings = currentFileOpeningSettings()
+        let fallbackEncoding = try? fileSettings.validatedFileFallback()
         do {
             // 文件类型探测也会访问目标，必须先验证原始 URL，不能先查询被转义成另一名称的路径。
             try FileStorage.validateFileURL(url)
@@ -81,7 +82,8 @@ extension ApplicationController {
                     url,
                     encoding: explicitEncoding,
                     catalog: catalog,
-                    readsEncodingDeclarations: readsEncodingDeclarations,
+                    readsEncodingDeclarations: fileSettings.readsEncodingDeclarations,
+                    fallbackEncoding: fallbackEncoding,
                     permit: {
                         !token.isCancelled
                     }

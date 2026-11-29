@@ -19,6 +19,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
     public let customDirectory: String
     public let finderWindowMode: FileOpenWindowMode
     public let readsEncodingDeclarations: Bool
+    public let fallbackCodePage: UInt32?
 
     private enum CodingKeys: String, CodingKey {
         case defaultLanguage
@@ -28,6 +29,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         case customDirectory
         case finderWindowMode
         case readsEncodingDeclarations
+        case fallbackCodePage
     }
 
     /// 业务作用：初始化新建与打开偏好，普通打开默认读取有界的 XML 和 HTML 编码声明。
@@ -41,6 +43,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         customDirectory = ""
         finderWindowMode = .reuseWindow
         readsEncodingDeclarations = true
+        fallbackCodePage = nil
     }
 
     /// 业务作用：完整验证文件入口与新建文档偏好，目录只是用户草稿，不在读取配置时访问磁盘。
@@ -52,6 +55,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
     /// - customDirectory: 自定义绝对路径，未启用时可以为空并保留草稿。
     /// - finderWindowMode: Finder 打开每组路径时复用窗口或建立独立窗口。
     /// - readsEncodingDeclarations: 普通打开文件是否检查原 XML 或 HTML 编码声明。
+    /// - fallbackCodePage: 缺少前置证据且严格 UTF-8 失败时使用的明确传统代码页。
     /// 返回：所有字段完整合法时建立偏好；无效身份、容量或目录格式整体拒绝。
     public init(
         defaultLanguage: String,
@@ -60,7 +64,8 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         directoryMode: FileDirectoryMode,
         customDirectory: String,
         finderWindowMode: FileOpenWindowMode = .reuseWindow,
-        readsEncodingDeclarations: Bool = true
+        readsEncodingDeclarations: Bool = true,
+        fallbackCodePage: UInt32? = nil
     ) throws {
         guard !defaultLanguage.isEmpty, defaultLanguage.utf8.count <= 8192,
             !defaultLanguage.unicodeScalars.contains(where: {
@@ -76,6 +81,11 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         else {
             throw NateError.message("自定义目录须为不含 NUL、最多 8 KiB 的绝对路径。")
         }
+        guard fallbackCodePage.map({ (1...65_535).contains($0) && ![1200, 1201, 20127, 65001].contains($0) })
+            ?? true
+        else {
+            throw NateError.message("回退编码须为有效的传统代码页。")
+        }
         self.defaultLanguage = defaultLanguage
         self.lineEnding = lineEnding
         self.recentFileLimit = recentFileLimit
@@ -83,6 +93,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
         self.customDirectory = customDirectory
         self.finderWindowMode = finderWindowMode
         self.readsEncodingDeclarations = readsEncodingDeclarations
+        self.fallbackCodePage = fallbackCodePage
     }
 
     /// 业务作用：归档恢复执行与原生表单相同的完整约束，损坏内容不能授予文件入口偏好。
@@ -100,7 +111,9 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
             finderWindowMode: values.contains(.finderWindowMode)
                 ? values.decode(FileOpenWindowMode.self, forKey: .finderWindowMode) : .reuseWindow,
             readsEncodingDeclarations: values.contains(.readsEncodingDeclarations)
-                ? values.decode(Bool.self, forKey: .readsEncodingDeclarations) : true
+                ? values.decode(Bool.self, forKey: .readsEncodingDeclarations) : true,
+            fallbackCodePage: values.contains(.fallbackCodePage)
+                ? values.decode(UInt32.self, forKey: .fallbackCodePage) : nil
         )
     }
 
@@ -114,6 +127,7 @@ public struct FileOpeningSettings: Sendable, Codable, Equatable {
             && lhs.directoryMode == rhs.directoryMode
             && lhs.finderWindowMode == rhs.finderWindowMode
             && lhs.readsEncodingDeclarations == rhs.readsEncodingDeclarations
+            && lhs.fallbackCodePage == rhs.fallbackCodePage
             && lhs.defaultLanguage.utf8.elementsEqual(rhs.defaultLanguage.utf8)
             && lhs.customDirectory.utf8.elementsEqual(rhs.customDirectory.utf8)
     }

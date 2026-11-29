@@ -76,6 +76,10 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         return values
     }()
 
+    public static let legacyFileFallbacks = available.filter {
+        ![1200, 1201, 20127, 65001].contains($0.codePage)
+    }
+
     var cfEncoding: CFStringEncoding {
         if codePage == 65001 {
             return CFStringBuiltInEncodings.UTF8.rawValue
@@ -242,29 +246,42 @@ public struct TextEncoding: Sendable, Codable, Equatable, Hashable {
         return (try encoding.decode(content, catalog: catalog), encoding, explicit == nil && skip == 0)
     }
 
-    /// 业务作用：文件打开先采纳用户解释及原 BOM，再使用实际文件声明，最后严格尝试 UTF-8。
+    /// 业务作用：文件打开沿明确选择、BOM、声明、严格 UTF-8 及用户配置的传统回退依次取得完整正文。
     /// 参数说明:
     /// - data: 同一磁盘快照的完整原字节。
     /// - pathExtension: 当前路径显示的文件扩展名，决定是否检查 HTML 首部。
     /// - explicit: 用户重新解释或恢复已知文件时固定的编码。
     /// - catalog: 随包代码页资源。
     /// - readsEncodingDeclarations: 允许文件声明决定编码时为真。
+    /// - fallbackEncoding: 用户明确配置的受支持传统编码，只有无其它证据且 UTF-8 失败时生效。
     /// 返回：经过完整严格解码的正文及编码，声明来源保留可重新解释的推断标记。
     static func detectFile(
         _ data: Data,
         pathExtension: String,
         explicit: TextEncoding?,
         catalog: LegacyCodecCatalog?,
-        readsEncodingDeclarations: Bool
+        readsEncodingDeclarations: Bool,
+        fallbackEncoding: TextEncoding?
     ) throws -> (String, TextEncoding, Bool) {
         // 手动解释与真实 BOM 优先，不允许正文中的声明覆盖这个来源证据。
-        if readsEncodingDeclarations, explicit == nil, !marks.contains(where: { data.starts(with: $0.bytes) }),
-            let declared = try XMLFileEncoding.declared(in: data)
+        if explicit != nil || marks.contains(where: { data.starts(with: $0.bytes) }) {
+            return try detect(data, explicit: explicit, catalog: catalog)
+        }
+        if readsEncodingDeclarations, let declared = try XMLFileEncoding.declared(in: data)
                 ?? HTMLFileEncoding.declared(in: data, pathExtension: pathExtension)
         {
             return (try declared.decode(data, catalog: catalog), declared, true)
         }
-        let result = try detect(data, explicit: explicit, catalog: catalog)
-        return (result.0, result.1, readsEncodingDeclarations && result.2)
+        if let text = UTF8Text.decode(data) {
+            return (text, .utf8, readsEncodingDeclarations)
+        }
+        // 只有无其它证据的非法 UTF-8 可以使用回退。错误声明和错误 BOM 必须显式重新解释。
+        guard let fallbackEncoding else {
+            throw NateError.invalidText
+        }
+        guard legacyFileFallbacks.contains(fallbackEncoding) else {
+            throw NateError.message("配置的文件回退编码不受支持。")
+        }
+        return (try fallbackEncoding.decode(data, catalog: catalog), fallbackEncoding, true)
     }
 }

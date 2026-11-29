@@ -49,6 +49,7 @@ public enum FileStorage {
     /// - encoding: 可选的用户指定解释方式。
     /// - catalog: 注入的严格代码页映射。
     /// - readsEncodingDeclarations: 允许按文件首部的 XML 或 HTML 声明自动解释时为真。
+    /// - fallbackEncoding: 可选的传统文件回退编码，严格 UTF-8 失败时才使用。
     /// - maximumBytes: 原字节读取上限，超过时在分配完整正文前拒绝。
     /// - permit: 等待与读取期间有效的请求权限。
     /// 返回：正文、原始字节与可靠基线；读取中变化时失败。
@@ -57,6 +58,7 @@ public enum FileStorage {
         encoding: TextEncoding? = nil,
         catalog: LegacyCodecCatalog? = nil,
         readsEncodingDeclarations: Bool = true,
+        fallbackEncoding: TextEncoding? = nil,
         maximumBytes: Int = Int.max,
         permit: @Sendable () -> Bool = {
             true
@@ -77,7 +79,8 @@ public enum FileStorage {
                 pathExtension: url.pathExtension,
                 explicit: encoding,
                 catalog: catalog,
-                readsEncodingDeclarations: readsEncodingDeclarations
+                readsEncodingDeclarations: readsEncodingDeclarations,
+                fallbackEncoding: fallbackEncoding
             )
         }
         catch {

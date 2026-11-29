@@ -1,5 +1,6 @@
 import AppKit
 import NateCore
+import NateStorage
 
 @MainActor
 public enum FileOpeningDialog {
@@ -53,6 +54,7 @@ private final class FileOpeningForm: NSObject {
     let directory = NSPopUpButton()
     let finderWindow = NSPopUpButton()
     let encodingDeclarations = NSButton(checkboxWithTitle: "读取 XML 和 HTML 编码声明", target: nil, action: nil)
+    let fallback = NSPopUpButton()
     let custom: NSTextField
     let recent: NSTextField
     let folder = NSButton(title: "选择目录…", target: nil, action: nil)
@@ -93,7 +95,12 @@ private final class FileOpeningForm: NSObject {
         finderWindow.addItems(withTitles: ["复用当前窗口", "打开新窗口"])
         finderWindow.selectItem(at: windowModes.firstIndex(of: initial.finderWindowMode) ?? 0)
         encodingDeclarations.state = initial.readsEncodingDeclarations ? .on : .off
-        encodingDeclarations.toolTip = "关闭后，普通打开按 BOM 或严格 UTF-8 读取，仍可手动选择其它编码。"
+        encodingDeclarations.toolTip = "关闭后，普通打开跳过文件内的编码声明。"
+        let choices = TextEncoding.legacyFileFallbacks
+        fallback.addItems(withTitles: ["请手动选择"] + choices.map(\.name))
+        fallback.selectItem(at: choices.firstIndex(where: { $0.codePage == initial.fallbackCodePage }).map { $0 + 1 } ?? 0)
+        fallback.setAccessibilityLabel("文件回退编码")
+        fallback.toolTip = "缺少其它编码证据且严格 UTF-8 失败时使用。"
         folder.target = self
         folder.action = #selector(chooseDirectory)
         language.setAccessibilityLabel("新建默认语言")
@@ -121,6 +128,7 @@ private final class FileOpeningForm: NSObject {
             NSTextField(labelWithString: "新建文档换行"), ending,
             NSTextField(labelWithString: "打开与另存为的起始目录"), directory,
             pathRow, NSTextField(labelWithString: "Finder 打开文件"), finderWindow, encodingDeclarations,
+            NSTextField(labelWithString: "缺少编码证据且 UTF-8 失败时"), fallback,
             NSTextField(labelWithString: "最近文件数量"), recent, note, status,
         ] {
             stack.addArrangedSubview(view)
@@ -159,12 +167,15 @@ private final class FileOpeningForm: NSObject {
     /// 返回：全部字段有效时交付完整设置，否则保留草稿并说明原因。
     func settings() throws -> FileOpeningSettings {
         let count = recent.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbacks = TextEncoding.legacyFileFallbacks
+        let fallbackIndex = fallback.indexOfSelectedItem
         guard !count.isEmpty, count.utf8.count <= 3,
             count.utf8.allSatisfy({
                 $0 >= 48 && $0 <= 57
             }), let limit = Int(count), languageIDs.indices.contains(language.indexOfSelectedItem),
             directoryModes.indices.contains(directory.indexOfSelectedItem),
             windowModes.indices.contains(finderWindow.indexOfSelectedItem),
+            (0...fallbacks.count).contains(fallbackIndex),
             LineEnding.allCases.indices.contains(ending.indexOfSelectedItem)
         else {
             throw NateError.message("请选择语言、换行、目录来源与 Finder 窗口，并输入 0–200 的整数。")
@@ -176,7 +187,8 @@ private final class FileOpeningForm: NSObject {
             directoryMode: directoryModes[directory.indexOfSelectedItem],
             customDirectory: custom.stringValue,
             finderWindowMode: windowModes[finderWindow.indexOfSelectedItem],
-            readsEncodingDeclarations: encodingDeclarations.state == .on
+            readsEncodingDeclarations: encodingDeclarations.state == .on,
+            fallbackCodePage: fallbackIndex == 0 ? nil : fallbacks[fallbackIndex - 1].codePage
         )
     }
 }
