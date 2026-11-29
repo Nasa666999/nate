@@ -18,6 +18,18 @@ extension ApplicationController {
         else {
             return
         }
+        if id.hasPrefix("paragraph:") {
+            let identifier = String(id.dropFirst("paragraph:".count))
+            if let command = EditorCommand(rawValue: identifier),
+                [.paragraphPrevious, .paragraphNext, .extendParagraphPrevious, .extendParagraphNext].contains(
+                    command
+                ),
+                let (_, _, editor) = quickFindContext()
+            {
+                editor.performEditorCommand(command)
+            }
+            return
+        }
         noteUnrecordedMacroCommand(id)
         if id.hasPrefix("workspacePanelPlacement:") {
             applyWorkspacePanelCommand(id)

@@ -11,6 +11,9 @@ extension ApplicationController {
         guard let id = menuItem.representedObject as? String else {
             return true
         }
+        if id.hasPrefix("paragraph:") {
+            return quickFindContext() != nil
+        }
         if let command = FunctionListAssociationCommand(rawValue: id) {
             return canManageFunctionListAssociations(command)
         }

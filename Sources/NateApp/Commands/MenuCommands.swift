@@ -192,6 +192,28 @@ extension ApplicationController: NSMenuItemValidation {
         search.items.last?.keyEquivalentModifierMask = [.command, .option]
         add(search, "选择括号内部", "selectInsideBracket", key: "B")
         add(search, "选择配置分隔符内部", "selectConfiguredDelimiters")
+        let namedShortcuts =
+            macroLibrary.definitions.compactMap(\.shortcut)
+            + runCommands.library.commands.compactMap(\.shortcut)
+        for (title, command, key, extend) in [
+            ("上一段落", EditorCommand.paragraphPrevious, "[", false),
+            ("下一段落", .paragraphNext, "]", false),
+            ("向上选择到段落边界", .extendParagraphPrevious, "[", true),
+            ("向下选择到段落边界", .extendParagraphNext, "]", true),
+        ] {
+            let id = "paragraph:" + command.rawValue
+            // 新段落命令不能夺走旧宏、运行配置或显式绑定持有的 Control 组合。
+            let shortcut = try? KeyboardShortcut(key: key, modifiers: extend ? 12 : 4)
+            let occupied =
+                shortcut.map { shortcut in
+                    namedShortcuts.contains(shortcut)
+                        || keyboardMap.configuration.overrides.contains {
+                            $0.command != id && $0.shortcuts.contains(shortcut)
+                        }
+                } ?? true
+            add(search, title, id, key: occupied ? "" : key)
+            search.items.last?.keyEquivalentModifierMask = extend ? [.control, .shift] : [.control]
+        }
         search.addItem(.separator())
         for (title, id, key) in [
             ("查找…", "find", "f"), ("替换…", "replace", "H"), ("文件中查找…", "findFiles", "F"),
@@ -227,9 +249,6 @@ extension ApplicationController: NSMenuItemValidation {
             add(view, title, id)
         }
         let focusKey = "\u{F70B}"
-        let namedShortcuts =
-            macroLibrary.definitions.compactMap(\.shortcut)
-            + runCommands.library.commands.compactMap(\.shortcut)
         // 既有快捷键、自定义宏和运行配置可持有 F8，新增默认入口只使用仍可用的组合。
         let retainsExistingF8 =
             namedShortcuts.contains { $0.key == focusKey && $0.modifiers == 0 }

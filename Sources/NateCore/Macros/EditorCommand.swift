@@ -12,6 +12,7 @@ public enum EditorCommand: String, CaseIterable, Codable, Sendable {
     case lineStart, lineEnd, extendLineStart, extendLineEnd
     case documentStart, documentEnd, extendDocumentStart, extendDocumentEnd
     case wordLeft, wordRight, extendWordLeft, extendWordRight
+    case paragraphPrevious, paragraphNext, extendParagraphPrevious, extendParagraphNext
     case selectAll, collapseSelection
 
     /// 业务作用：独立结构字符的宏保存输入意图，播放时采用目标正文当前语言的缩进规则。
