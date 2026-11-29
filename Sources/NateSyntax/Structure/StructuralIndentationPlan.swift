@@ -68,7 +68,7 @@ public struct StructuralIndentationPlan: Sendable {
                 || identifier == "yaml" || identifier == "toml" || identifier == "html" || identifier == "xml"
                 || identifier == "pascal" || identifier == "nim" || identifier == "vhdl"
                 || identifier == "tcl" || identifier == "verilog" || identifier == "erlang"
-                || identifier == "caml"
+                || identifier == "caml" || identifier == "haskell"
                 || identifier == "postscript"
                 || fortran || lisp
                 || curly.contains(identifier))
@@ -156,6 +156,16 @@ public struct StructuralIndentationPlan: Sendable {
         }
         if identifier == "caml" {
             actions = try CamlIndentationPlan.actions(
+                snapshot: snapshot,
+                language: language,
+                ranges: ranges,
+                deadline: deadline,
+                permit: permit
+            )
+            return
+        }
+        if identifier == "haskell" {
+            actions = try HaskellIndentationPlan.actions(
                 snapshot: snapshot,
                 language: language,
                 ranges: ranges,

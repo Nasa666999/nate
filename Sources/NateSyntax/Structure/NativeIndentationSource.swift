@@ -100,6 +100,13 @@ struct NativeIndentationAlignment {
 struct NativeIndentationDelimiters {
     private var stack: [(closer: UInt8, origin: ByteRange)] = []
 
+    /// 业务作用：把等待关键字闭合的头部绑定到当前真实表达式作用域。
+    /// 参数说明: 无。
+    /// 返回：已经确认且仍开放的代码分隔符数量。
+    var depth: Int {
+        stack.count
+    }
+
     /// 业务作用：判断当前固定前缀是否仍包含开放的代码分隔符。
     /// 参数说明: 无。
     /// 返回：当前没有开放分隔符时为真。
