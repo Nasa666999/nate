@@ -168,6 +168,7 @@ extension LineLayout {
     /// - narrowLetters: 同一原文及字体已确认的独立窄字母需要按标量定位宽度时为真。
     /// - combiningLetters: 已确认受支持的组合簇与单字母等宽，按完整字形而非 UTF-16 单元计列时为真。
     /// - mixedHan: 同一容器中原生验证的两类字形步距与视觉行高度。
+    /// - fullwidthKana: 物理段首选定的全角假名实际步距，用于逐个视觉行核对字形插入点。
     /// 返回：真实等宽软换行证据；存在未解释换行或坐标差异时为空。
     func uniformWrapping(
         advance: CGFloat,
@@ -176,10 +177,11 @@ extension LineLayout {
         tabWidth: Int? = nil,
         narrowLetters: Bool = false,
         combiningLetters: Bool = false,
-        mixedHan: MixedHanWrapMetrics? = nil
+        mixedHan: MixedHanWrapMetrics? = nil,
+        fullwidthKana: FullwidthKanaMetrics? = nil
     ) -> WrappedASCIIGeometry? {
         guard unavailableReason == nil, orderedPositions, orderedHeights, let first = nativeLines.first,
-            mixedHan == nil || indexedRows != nil
+            (mixedHan == nil && fullwidthKana == nil) || indexedRows != nil
         else {
             return nil
         }
@@ -294,7 +296,24 @@ extension LineLayout {
             else {
                 originY = CGFloat(index) * pitch
                 rowBottom = bottom + originY
-                rowWidth = CGFloat(cells) * advance
+                if let fullwidthKana, let indexed {
+                    let units = content.snapshot.text.text(in: indexed).utf16
+                    guard let positions = fullwidthKana.caretPositions(in: units),
+                        positions.count == count + 1, let last = positions.last
+                    else {
+                        return nil
+                    }
+                    for (offset, position) in positions.enumerated() {
+                        // 行末同宽不足以证明单字符顺序，必须按同一原文逐个复验原生插入位置。
+                        guard abs(row.caret(at: lower + offset).minX - position) < 0.04 else {
+                            return nil
+                        }
+                    }
+                    rowWidth = last
+                }
+                else {
+                    rowWidth = CGFloat(cells) * advance
+                }
             }
             guard row.lower == lower, row.upper == lower + count,
                 abs(row.bounds.minY - (top + originY)) < 0.04,

@@ -36,6 +36,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case han
         case halfwidthKana
         case fullwidthKana
+        case variableFullwidthKana(FullwidthKanaWrapMetrics)
         case mixedHan(MixedHanWrapMetrics)
         case mixedHanTabs(
             MixedHanWrapMetrics,
@@ -66,6 +67,16 @@ public struct ASCIIWordWrapIndex: Sendable {
     private let anchors: [Anchor]
     private static let anchorDistance = 4096
     static let maximumRowBytes = 65_536
+
+    /// 业务作用：原生视口使用后台选定的两种步距复验断点和每个插入点。
+    /// 参数说明: 无。
+    /// 返回：双步距全角假名的原生断行度量，其它脚本为空。
+    public var fullwidthKanaWrapMetrics: FullwidthKanaWrapMetrics? {
+        if case .variableFullwidthKana(let metrics) = script {
+            return metrics
+        }
+        return nil
+    }
 
     /// 业务作用：实际制表视觉行沿同一语言设置取得原生像素网格。
     /// 参数说明: 无。
@@ -471,6 +482,35 @@ public struct ASCIIWordWrapIndex: Sendable {
         return try Self(text: text, range: range, columns: columns, narrow: nil, han: source, deadline: deadline)
     }
 
+    /// 业务作用：用真实字形宽度和日文行首规则为纯全角假名建立原始软换行索引。
+    /// 参数说明:
+    /// - text: 当前已提交的完整不可变正文。
+    /// - range: 排除物理行尾的完整原字节范围。
+    /// - source: 当前行已证明的纯全角假名原文。
+    /// - metrics: 原生字体、当前容器和实际拟合上界。
+    /// - deadline: 整条逻辑行的共同测量截止。
+    /// 返回：完整的原生断点。来源不同、配置不足、取消或超量时无法发布。
+    public static func withMeasuredFullwidthKana(
+        text: PieceTree,
+        range: ByteRange,
+        source: PlainHanLine,
+        metrics: FullwidthKanaWrapMetrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard source.containsOnlyFullwidthKana else {
+            return nil
+        }
+        return try Self(
+            text: text,
+            range: range,
+            columns: metrics.columns,
+            narrow: nil,
+            han: source,
+            variableKana: metrics,
+            deadline: deadline
+        )
+    }
+
     /// 业务作用：为 ASCII 字母数字和真正的 Tab 保留每个视觉行的完整原始断点。
     /// 参数说明:
     /// - text: 当前提交的不可变正文。
@@ -736,6 +776,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         columns: Int,
         narrow: PlainNarrowUnicodeLine?,
         han: PlainHanLine?,
+        variableKana: FullwidthKanaWrapMetrics? = nil,
         mixedHan: MixedHanWrapMetrics? = nil,
         tabs: ASCIITabColumns? = nil,
         narrowTabs: HanTabColumns? = nil,
@@ -815,7 +856,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                     script = .halfwidthKana
                 }
                 else if han.containsOnlyFullwidthKana {
-                    script = .fullwidthKana
+                    script = variableKana.map(Script.variableFullwidthKana) ?? .fullwidthKana
                 }
                 else {
                     script = .han
@@ -974,7 +1015,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         combiningTriples = clusters?.combiningTriples ?? []
         usesFullWidthFont = script == .han
         usesHalfwidthKanaFont = script == .halfwidthKana
-        usesFullwidthKanaFont = script == .fullwidthKana
+        usesFullwidthKanaFont = script == .fullwidthKana || variableKana != nil
         containsExtendedIdeographs =
             han?.containsExtendedIdeographs == true || narrowTabs?.containsExtendedIdeographs == true
         mixedHanMetrics = mixedHan

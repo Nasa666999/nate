@@ -44,7 +44,10 @@ extension ASCIIWordWrapIndex {
                 return try nextHanRow(after: start, columns: columns)
             }
             if script == .halfwidthKana || script == .fullwidthKana {
-                return nextKanaRow(after: start, columns: columns)
+                return nextKanaRow(after: start, capacity: min(range.upper, start + columns * 3))
+            }
+            if case .variableFullwidthKana(let metrics) = script {
+                return nextVariableKanaRow(after: start, metrics: metrics)
             }
             if case .mixedHan(let metrics) = script {
                 try requireMixedHanRowStart(at: start)
@@ -935,10 +938,9 @@ extension ASCIIWordWrapIndex {
         /// 业务作用：在完整字形容量以内尽量避免让小假名和长音符成为下一视觉行的首字形。
         /// 参数说明:
         /// - start: 上一视觉行已经确认的原字节端点。
-        /// - columns: 当前假名字体和真实视口可容纳的完整字形数。
+        /// - capacity: 由实际步距或列数确认的最远完整字形边界。
         /// 返回：最近可靠断点及字符数。没有允许的内部断点时保留原生紧急断行的完整字形端点。
-        private mutating func nextKanaRow(after start: Int, columns: Int) -> (end: Int, cells: Int) {
-            let maximum = min(range.upper, start + columns * 3)
+        private mutating func nextKanaRow(after start: Int, capacity maximum: Int) -> (end: Int, cells: Int) {
             guard maximum < range.upper else {
                 return (maximum, (maximum - start) / 3)
             }
@@ -957,6 +959,31 @@ extension ASCIIWordWrapIndex {
             // 连续禁入字形可能填满整个视口，此时必须仍能按完整字形向前推进。
             let boundary = end > start ? end : maximum
             return (boundary, (boundary - start) / 3)
+        }
+
+        /// 业务作用：按两种实际字形宽度推进到原生容器边界，再应用同一日文行首限制。
+        /// 参数说明:
+        /// - start: 上一视觉行确认的完整原字节边界。
+        /// - metrics: 当前物理段首、字体和实际容器的有界拟合条件。
+        /// 返回：下一视觉行的完整原字节终点及字形数。
+        private mutating func nextVariableKanaRow(
+            after start: Int,
+            metrics: FullwidthKanaWrapMetrics
+        ) -> (end: Int, cells: Int) {
+            let limit = min(range.upper, start + metrics.columns * 3)
+            var end = start
+            var alternate = 0
+            while end < limit {
+                if metrics.glyphs.usesSecondaryAdvance(hanScalar(at: end)) {
+                    alternate += 1
+                }
+                let count = (end - start) / 3 + 1
+                if end > start, metrics.glyphs.distance(total: count, secondary: alternate) > metrics.fittingWidth {
+                    break
+                }
+                end += 3
+            }
+            return nextKanaRow(after: start, capacity: end)
         }
 
         /// 业务作用：直接在同源 UTF-8 中取得已证明的完整三字节东亚文字标量。

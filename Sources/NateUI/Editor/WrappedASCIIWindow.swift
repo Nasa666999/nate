@@ -51,6 +51,9 @@ final class WrappedASCIIWindow: LongLineProjection {
         if wordIndex?.hebrewMetrics != nil {
             return containerWidth
         }
+        if wordIndex?.fullwidthKanaWrapMetrics != nil {
+            return max(containerWidth, advance)
+        }
         return CGFloat(max(metrics.columns, wordIndex?.maximumRowLength ?? 0)) * advance
     }
     var height: CGFloat {
@@ -99,6 +102,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         )
         let mixed = wordIndex?.mixedHanMetrics
         let hebrew = wordIndex?.hebrewMetrics
+        let variableKana = wordIndex?.fullwidthKanaWrapMetrics
         let mixedScripts = mixed?.hangulAdvance != nil
         let han: NativeHanLineFont?
         if let mixed, mixedScripts {
@@ -132,7 +136,8 @@ final class WrappedASCIIWindow: LongLineProjection {
             guard wordIndex?.usesFullwidthKanaFont == true,
                 ideographs.range == range, ideographs.matches(snapshot.text),
                 let kana = NativeHanLineFont.fullwidthKana(from: actual, first: first),
-                kana.kanaMetrics?.isUniform == true
+                let measured = kana.kanaMetrics,
+                variableKana.map({ $0.glyphs == measured }) ?? measured.isUniform
             else {
                 return nil
             }
@@ -263,14 +268,31 @@ final class WrappedASCIIWindow: LongLineProjection {
             {
                 return nil
             }
-            let grid =
-                hebrew == nil
-                ? Self.referenceGeometry(
+            let grid: WrappedASCIIGeometry?
+            if let variableKana, let han {
+                // 容器和字体变更会改变视觉断点。原始段首级联与已发布索引都要复验。
+                guard let measured = Self.measuredFullwidthKana(
+                    font: actual,
+                    width: containerWidth,
+                    appearance: appearance,
+                    kana: han
+                ), measured.metrics == variableKana
+                else {
+                    return nil
+                }
+                grid = measured.geometry
+            }
+            else if hebrew == nil {
+                grid = Self.referenceGeometry(
                     font: actual,
                     width: containerWidth,
                     appearance: appearance,
                     hanFont: mixed == nil ? han : nil
-                ) : nil
+                )
+            }
+            else {
+                grid = nil
+            }
             guard let columns = hebrew?.columns ?? grid?.columns,
                 wordIndex.range == range, wordIndex.matches(snapshot.text, columns: columns),
                 let first = wordIndex.rows(startingAt: 0, count: 1)?.first
@@ -388,22 +410,24 @@ final class WrappedASCIIWindow: LongLineProjection {
     /// - width: 当前原生正文容器的真实宽度。
     /// - appearance: 当前编辑视图的外观。
     /// - hanFont: 测量实际全角网格时采用的已确认级联字体。
+    /// - sample: 需要用指定真实字形步距校准列数时提供的字形和宽度。
     /// 返回：TextKit 实测的固定网格；字体或容器不能形成该网格时为空。
     static func referenceGeometry(
         font: NSFont,
         width: CGFloat,
         appearance: NSAppearance,
-        hanFont: NativeHanLineFont? = nil
+        hanFont: NativeHanLineFont? = nil,
+        sample: (glyph: String, advance: CGFloat)? = nil
     ) -> WrappedASCIIGeometry? {
         guard width.isFinite, width > 0,
-            let advance = hanFont?.advance
+            let advance = sample?.advance ?? hanFont?.advance
                 ?? NativeMonospaceGeometry.uniformAdvance(font, appearance: appearance),
             width / advance <= 8192
         else {
             return nil
         }
         let size = max(1, Int(width / advance)) * 4
-        let tree = PieceTree(String(repeating: hanFont?.wrapSample ?? "A", count: size))
+        let tree = PieceTree(String(repeating: sample?.glyph ?? hanFont?.wrapSample ?? "A", count: size))
         let native = Self.layout(
             snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: tree),
             range: ByteRange(0, tree.byteCount),
@@ -416,6 +440,47 @@ final class WrappedASCIIWindow: LongLineProjection {
             hanFont: hanFont
         )
         return native.uniformWrapping(advance: advance)
+    }
+
+    /// 业务作用：用当前容器的最窄原生假名校准双步距行的最大列数及真实行距。
+    /// 参数说明:
+    /// - font: 当前实际的基础字体。
+    /// - width: 真实编辑容器的原生宽度。
+    /// - appearance: 当前原生视图外观。
+    /// - kana: 由完整物理段首确认的字形与实际级联。
+    /// 返回：原生试样在实际拟合边界都一致时提供断点度量和行距，否则为空。
+    static func measuredFullwidthKana(
+        font: NSFont,
+        width: CGFloat,
+        appearance: NSAppearance,
+        kana: NativeHanLineFont
+    ) -> (metrics: FullwidthKanaWrapMetrics, geometry: WrappedASCIIGeometry)? {
+        guard let glyphs = kana.kanaMetrics, !glyphs.isUniform else {
+            return nil
+        }
+        let narrow = glyphs.narrowestGlyph
+        let sample = (String(decoding: [narrow.scalar], as: UTF16.self), CGFloat(narrow.advance))
+        let doubleWidth = CGFloat(narrow.advance) * 2
+        // 原生引擎在字形拟合时接受千分之一点余量。两侧实际试样和当前容器的最大列数必须都吻合。
+        let allowance: CGFloat = 0.001
+        guard width.isFinite, width > 0, width / narrow.advance <= 8192,
+            referenceGeometry(font: font, width: doubleWidth - 0.000_99, appearance: appearance,
+                              hanFont: kana, sample: sample)?.columns == 2,
+            referenceGeometry(font: font, width: doubleWidth - 0.001_01, appearance: appearance,
+                              hanFont: kana, sample: sample)?.columns == 1,
+            let geometry = referenceGeometry(font: font, width: width, appearance: appearance,
+                                             hanFont: kana, sample: sample),
+            geometry.columns == max(1, Int((width + allowance) / narrow.advance)),
+            let metrics = FullwidthKanaWrapMetrics(
+                glyphs: glyphs,
+                width: width,
+                columns: geometry.columns,
+                fittingWidth: width + allowance
+            )
+        else {
+            return nil
+        }
+        return (metrics, geometry)
     }
 
     /// 业务作用：用实际视口的纵坐标推导原生行窗口，远处滚动不排版先前的全部字形。
@@ -1013,7 +1078,8 @@ final class WrappedASCIIWindow: LongLineProjection {
             narrowLetters: wordIndex?.narrowScalars.isEmpty == false,
             combiningLetters: wordIndex?.combiningPairs.isEmpty == false
                 || wordIndex?.combiningTriples.isEmpty == false,
-            mixedHan: wordIndex?.mixedHanMetrics
+            mixedHan: wordIndex?.mixedHanMetrics,
+            fullwidthKana: wordIndex?.fullwidthKanaWrapMetrics?.glyphs
         )
     }
 

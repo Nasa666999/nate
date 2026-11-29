@@ -124,7 +124,7 @@ extension EditorView {
                 else {
                     return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
                 }
-                let hanColumns = wideHanWrappingColumns(snapshot: snapshot, range: range, font: actual)
+                let (hanColumns, variableKana) = wideHanWrappingCapacity(snapshot: snapshot, range: range, font: actual)
                 let mixedHan = wideMixedHanWrappingMetrics(
                     snapshot: snapshot,
                     range: range,
@@ -149,7 +149,7 @@ extension EditorView {
                     snapshot: snapshot,
                     key: key,
                     width: tabSettings.width,
-                    wrappingColumns: (grid.columns, hanColumns, tabMetrics, mixedHan, mixedHangul)
+                    wrappingColumns: (grid.columns, hanColumns, tabMetrics, mixedHan, mixedHangul, variableKana)
                 )
             }
             else {
@@ -190,7 +190,7 @@ extension EditorView {
         rightToLeftWrapWidth: CGFloat? = nil,
         wrappingColumns: (
             narrow: Int, fullWidth: Int?, tabMetrics: HanTabColumns.Metrics?, mixedHan: MixedHanWrapMetrics?,
-            mixedHangul: MixedHanWrapMetrics?
+            mixedHangul: MixedHanWrapMetrics?, variableKana: FullwidthKanaWrapMetrics?
         )? = nil
     ) {
         wideTabLayout.task = Task { [weak self] in
@@ -299,7 +299,7 @@ extension EditorView {
                     }
                     if index == nil,
                         wrappingColumns.fullWidth != nil || wrappingColumns.mixedHan != nil
-                            || wrappingColumns.mixedHangul != nil,
+                            || wrappingColumns.mixedHangul != nil || wrappingColumns.variableKana != nil,
                         let han = try PlainHanLine(
                             text: snapshot.text,
                             range: key.range,
@@ -309,7 +309,7 @@ extension EditorView {
                         )
                     {
                         // 纯全角和混排行共享同一次原字节资格检查，给原生断行保留共同预算。
-                        if let fullWidth = wrappingColumns.fullWidth,
+                        if let fullWidth = wrappingColumns.variableKana?.columns ?? wrappingColumns.fullWidth,
                             han.characterCount * 3 == key.range.count
                         {
                             if han.containsOnlyHalfwidthKana {
@@ -328,13 +328,25 @@ extension EditorView {
                                 )
                             }
                             if han.containsOnlyFullwidthKana {
-                                let wrapped = try ASCIIWordWrapIndex.withFullwidthKana(
-                                    text: snapshot.text,
-                                    range: key.range,
-                                    columns: fullWidth,
-                                    source: han,
-                                    deadline: deadline
-                                )
+                                let wrapped: ASCIIWordWrapIndex?
+                                if let metrics = wrappingColumns.variableKana {
+                                    wrapped = try ASCIIWordWrapIndex.withMeasuredFullwidthKana(
+                                        text: snapshot.text,
+                                        range: key.range,
+                                        source: han,
+                                        metrics: metrics,
+                                        deadline: deadline
+                                    )
+                                }
+                                else {
+                                    wrapped = try ASCIIWordWrapIndex.withFullwidthKana(
+                                        text: snapshot.text,
+                                        range: key.range,
+                                        columns: fullWidth,
+                                        source: han,
+                                        deadline: deadline
+                                    )
+                                }
                                 return EditorWideTabLayout.Entry(
                                     columns: nil,
                                     han: wrapped == nil ? nil : han,
@@ -986,18 +998,22 @@ extension EditorView {
         )
     }
 
-    /// 业务作用：根据三字节原文的实际类别测量级联字体软换行容量，后台仍须验证整行来源及断点。
+    /// 业务作用：根据三字节原文的实际类别和段首测量原生软换行容量。
     /// 参数说明:
     /// - snapshot: 当前不可变的正文证据。
     /// - range: 当前完整逻辑行的原始范围。
     /// - font: 主题及缩放已经确定的基础字体。
-    /// 返回：真实字体能在同一容器形成固定视觉列时提供列数。
-    private func wideHanWrappingColumns(snapshot: DocumentSnapshot, range: ByteRange, font: NSFont) -> Int? {
+    /// 返回：原生固定列数或双步距假名的完整拟合条件。证据不足时保留普通段落边界。
+    private func wideHanWrappingCapacity(
+        snapshot: DocumentSnapshot,
+        range: ByteRange,
+        font: NSFont
+    ) -> (Int?, FullwidthKanaWrapMetrics?) {
         guard let start = snapshot.text.utf16Offset(byte: range.lower),
             let end = snapshot.text.utf16Offset(byte: range.upper),
             (end - start) * 3 == range.count
         else {
-            return nil
+            return (nil, nil)
         }
         // 每种文字使用实际级联步距和行高，汉字容量不能解释纯韩文或半角假名。
         let script: NativeHanLineFont.Script
@@ -1008,30 +1024,41 @@ extension EditorView {
             let prefix = snapshot.text.text(in: ByteRange(range.lower, range.lower + 3))
             guard let first = prefix.utf16.first,
                 let kana = NativeHanLineFont.fullwidthKana(from: font, first: first),
-                kana.kanaMetrics?.isUniform == true
+                let advances = kana.kanaMetrics
             else {
-                return nil
+                return (nil, nil)
             }
-            return WrappedASCIIWindow.referenceGeometry(
+            if !advances.isUniform {
+                let measured = WrappedASCIIWindow.measuredFullwidthKana(
+                    font: font,
+                    width: nativeBodyLayoutWidth,
+                    appearance: effectiveAppearance,
+                    kana: kana
+                )
+                return (nil, measured?.metrics)
+            }
+            let fixed = WrappedASCIIWindow.referenceGeometry(
                 font: font,
                 width: nativeBodyLayoutWidth,
                 appearance: effectiveAppearance,
                 hanFont: kana
             )?.columns
+            return (fixed, nil)
         }
         else {
             script = snapshot.text.containsOnlyHangulSyllables(in: range) ? .hangul : .han
         }
         guard let han = NativeHanLineFont.resolve(from: font, script: script)
         else {
-            return nil
+            return (nil, nil)
         }
-        return WrappedASCIIWindow.referenceGeometry(
+        let fixed = WrappedASCIIWindow.referenceGeometry(
             font: font,
             width: nativeBodyLayoutWidth,
             appearance: effectiveAppearance,
             hanFont: han
         )?.columns
+        return (fixed, nil)
     }
 
     /// 业务作用：混排可能让同一逻辑行拥有两种原生视觉行高，后台必须使用各自真实高度。

@@ -42,6 +42,39 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
         secondaryScalars.isEmpty
     }
 
+    /// 业务作用：为原生换行校准提供实际最窄字形，得出任一视觉行可达到的最大字形数。
+    /// 参数说明: 无。
+    /// 返回：用于实际原生排版校准的标量及已确认步距。
+    public var narrowestGlyph: (scalar: UInt16, advance: Double) {
+        if secondaryAdvance < primaryAdvance, let scalar = secondaryScalars.min() {
+            return (scalar, secondaryAdvance)
+        }
+        return (0x3041, primaryAdvance)
+    }
+
+    /// 业务作用：为原生视口逐项复验两种宽度，不能只用相同的行末坐标掩盖互换的字形距离。
+    /// 参数说明:
+    /// - units: 一条完整视觉行上的原始独立假名。
+    /// 返回：同一视觉行从行首到每个字符末尾的实际横向距离，包含非法或超量原文时为空。
+    public func caretPositions(in units: String.UTF16View) -> [Double]? {
+        guard units.count <= 8192 else {
+            return nil
+        }
+        var positions = [0.0]
+        positions.reserveCapacity(units.count + 1)
+        var alternate = 0
+        for scalar in units {
+            guard PlainHanLine.usesFullwidthKana(scalar) else {
+                return nil
+            }
+            if usesSecondaryAdvance(scalar) {
+                alternate += 1
+            }
+            positions.append(distance(total: positions.count, secondary: alternate))
+        }
+        return positions
+    }
+
     /// 业务作用：根据当前字体的实际字形归属识别另一种步距。
     /// 参数说明:
     /// - scalar: 纯假名行内已经确认的原标量。
@@ -57,6 +90,33 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
     /// 返回：完整原文前缀的横向距离。
     func distance(total: Int, secondary: Int) -> Double {
         Double(total - secondary) * primaryAdvance + Double(secondary) * secondaryAdvance
+    }
+}
+
+public struct FullwidthKanaWrapMetrics: Sendable, Equatable {
+    public let glyphs: FullwidthKanaMetrics
+    public let width: Double
+    public let columns: Int
+    let fittingWidth: Double
+
+    /// 业务作用：将当前容器和实际字体的两种步距与原生验证的断行容量绑定。
+    /// 参数说明:
+    /// - glyphs: 按真实物理行首选择的当前字体步距。
+    /// - width: 当前容器的实际排版宽度。
+    /// - columns: 最窄真实字形的原生容纳上限。
+    /// - fittingWidth: 当前原生引擎允许的实际视觉行拟合上界。
+    /// 返回：有限且单行内可以有界验证的原生度量，失配时为空。
+    public init?(glyphs: FullwidthKanaMetrics, width: Double, columns: Int, fittingWidth: Double) {
+        guard !glyphs.isUniform, width.isFinite, width > 0, (1...8192).contains(columns),
+            width / glyphs.narrowestGlyph.advance <= 8192,
+            fittingWidth.isFinite, (width...width + 0.01).contains(fittingWidth)
+        else {
+            return nil
+        }
+        self.glyphs = glyphs
+        self.width = width
+        self.columns = columns
+        self.fittingWidth = fittingWidth
     }
 }
 
