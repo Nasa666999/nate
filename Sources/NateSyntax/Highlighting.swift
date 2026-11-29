@@ -144,6 +144,7 @@ public struct SyntaxState: Sendable, Equatable {
     var nsis = NativeRowCache<NSISScanner>()
     var nim = NativeRowCache<NimScanner>()
     var vhdl = NativeRowCache<VHDLScanner>()
+    var tcl = NativeRowCache<TclScanner>()
     var mmixal = MMIXALLexicalCache()
     var rebol = RebolLexicalCache()
 
@@ -198,6 +199,7 @@ public struct SyntaxScanner: Sendable {
     let nsisRules: NativeOrderedWordRules?
     let nimRules: NativeOrderedWordRules?
     let vhdlRules: NativeOrderedWordRules?
+    let tclRules: NativeOrderedWordRules?
     let mmixalRules: NativeOrderedWordRules?
     let rebolRules: NativeOrderedWordRules?
 
@@ -278,6 +280,7 @@ public struct SyntaxScanner: Sendable {
         nsisRules = NSISScanner.configured(language, deadline: self.deadline)
         nimRules = NimScanner.configured(language, deadline: self.deadline)
         vhdlRules = VHDLScanner.configured(language, deadline: self.deadline)
+        tclRules = TclScanner.configured(language, deadline: self.deadline)
         smalltalkRules =
             language.id == "smalltalk"
             ? NativeOrderedWordRules(
@@ -308,7 +311,7 @@ public struct SyntaxScanner: Sendable {
                 "objc", "r", "lua", "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab",
                 "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
                 "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound", "hollywood",
-                "matlab", "inno", "nsis", "nim", "vhdl",
+                "matlab", "inno", "nsis", "nim", "vhdl", "tcl",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer || NativeBasicLanguage(rawValue: language.id) != nil
@@ -317,7 +320,7 @@ public struct SyntaxScanner: Sendable {
             "makefile", "rust", "yaml", "powershell", "objc", "r", "lua", "javascript.js", "typescript",
             "mssql", "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab", "asm", "fortran",
             "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript", "forth", "kix", "avs",
-            "smalltalk", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim", "vhdl",
+            "smalltalk", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim", "vhdl", "tcl",
         ]
         .contains(language.id) || NativeBasicLanguage(rawValue: language.id) != nil {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。
