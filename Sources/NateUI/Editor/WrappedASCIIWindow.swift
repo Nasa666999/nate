@@ -99,8 +99,24 @@ final class WrappedASCIIWindow: LongLineProjection {
         )
         let mixed = wordIndex?.mixedHanMetrics
         let hebrew = wordIndex?.hebrewMetrics
+        let mixedScripts = mixed?.hangulAdvance != nil
         let han: NativeHanLineFont?
-        if let mixed {
+        if let mixed, mixedScripts {
+            // 两种全角文字保持实际系统级联，独立字体坐标须与背景索引的三种度量一致。
+            guard
+                let grid = NativeHanProjection.separatedGrid(
+                    base: actual,
+                    ascii: mixed.asciiAdvance,
+                    width: tabWidth,
+                    appearance: appearance
+                ), grid.metrics.hanAdvance == mixed.hanAdvance,
+                grid.metrics.hangulAdvance == mixed.hangulAdvance
+            else {
+                return nil
+            }
+            han = nil
+        }
+        else if let mixed {
             let script: NativeHanLineFont.Script = mixed.usesHangulFont ? .hangul : .han
             guard ideographs.map({ $0.range == range && $0.matches(snapshot.text) }) != false,
                 !mixed.usesHangulFont || ideographs?.containsHangulSyllables == true
@@ -134,7 +150,11 @@ final class WrappedASCIIWindow: LongLineProjection {
         // 基本汉字和扩展 A 必须共享已确认的级联字体及原生步距，缺少证据时不能发布断点和光标位置。
         let needsExtensionA =
             ideographs?.containsExtendedIdeographs == true || wordIndex?.containsExtendedIdeographs == true
-        guard !needsExtensionA || han?.permitsExtensionA == true else {
+        guard
+            !needsExtensionA || han?.permitsExtensionA == true
+                || mixedScripts
+                    && NativeHanLineFont.resolve(from: actual, script: .han)?.permitsExtensionA == true
+        else {
             return nil
         }
         // 断行必须拥有完整原文与实际字体证据，纯全角正文的步距来自对应文字的实际级联字体。
@@ -171,9 +191,9 @@ final class WrappedASCIIWindow: LongLineProjection {
             }
         }
         if let mixed {
-            // 后台纵坐标和断点只属于同一容器与两种字体，重新定位前须确认原测量仍匹配。
+            // 后台纵坐标和断点只属于同一容器与已确认的字体，重新定位前须确认原测量仍匹配。
             guard mixed.width == Double(containerWidth), mixed.asciiAdvance == Double(advance),
-                han.map({ Double($0.advance) }) == mixed.hanAdvance
+                mixedScripts || han.map({ Double($0.advance) }) == mixed.hanAdvance
             else {
                 return nil
             }

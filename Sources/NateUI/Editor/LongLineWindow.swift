@@ -31,6 +31,9 @@ final class LongLineWindow: LongLineProjection {
     var manager: NSTextLayoutManager {
         native.manager
     }
+    /// 业务作用：横向切换局部原生段落时保留完整混排逻辑行已经确认的实际行高。
+    /// 参数说明: 无。
+    /// 返回：当前原生段落高度与整行已确认高度下限中的较大值。
     var height: CGFloat {
         max(native.height, han?.lineHeightFloor ?? 0)
     }

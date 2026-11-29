@@ -560,7 +560,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
         // 断点和行高必须绑定实际字形与制表来源，字体步距相近也不能混用两种文字资格。
-        guard (han?.containsHangulSyllables ?? tabs?.usesHangulFont) == metrics.usesHangulFont
+        guard (han?.containsHangulSyllables ?? tabs?.usesHangulFont) == metrics.usesHangulFont,
+            tabs?.metrics.hangulAdvance == metrics.hangulAdvance
         else {
             return nil
         }
@@ -724,7 +725,8 @@ public struct ASCIIWordWrapIndex: Sendable {
             if let mixedHan {
                 let grid = narrowTabs.metrics
                 guard narrowTabs.hasFullWidthCharacters,
-                    grid.asciiAdvance == mixedHan.asciiAdvance, grid.hanAdvance == mixedHan.hanAdvance
+                    grid.asciiAdvance == mixedHan.asciiAdvance, grid.hanAdvance == mixedHan.hanAdvance,
+                    grid.hangulAdvance == mixedHan.hangulAdvance
                 else {
                     return nil
                 }
@@ -767,6 +769,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                     allowsNarrowLetters: narrow != nil || narrowTabs != nil || clusters != nil,
                     allowsFullwidth: mixedHan != nil,
                     usesHangulFont: mixedHan?.usesHangulFont == true,
+                    usesSeparatedScripts: mixedHan?.hangulAdvance != nil,
                     protectsCombining: clusters != nil,
                     deadline: deadline
                 )
@@ -1043,6 +1046,10 @@ public struct ASCIIWordWrapIndex: Sendable {
     ) throws -> Double {
         guard let positions = text.nsRange(row) else {
             throw Refusal.row
+        }
+        if metrics.hangulAdvance != nil {
+            // 当前两种全角原生级联已确认使用同一段落行距，可直接保持无裁剪的纵坐标。
+            return metrics.asciiHeight
         }
         guard positions.length != row.count else {
             return metrics.asciiHeight

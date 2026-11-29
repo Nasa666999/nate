@@ -477,4 +477,43 @@ struct NativeHanProjection {
         }
         return MixedGrid(metrics: metrics, lineHeight: fullHeight)
     }
+
+    /// 业务作用：验证当前基础字体的各个文字组合在原生软换行中都使用相同的真实纵向步距。
+    /// 参数说明:
+    /// - base: 来源编辑器实际使用的基础字体。
+    /// - width: 来源编辑器容器宽度，探查只读取有限大小的原生段落。
+    /// - pitch: 已测得的真实 ASCII 视觉行间距。
+    /// - tabWidth: 同一来源语言的实际制表列数。
+    /// - appearance: 来源视图当前外观。
+    /// 返回：单独文字与混排都与完整段落的实际纵坐标一致时为真。
+    static func provesSeparatedWrapPitch(
+        base: NSFont,
+        width: CGFloat,
+        pitch: CGFloat,
+        tabWidth: Int,
+        appearance: NSAppearance
+    ) -> Bool {
+        for sample in ["中 字 文章 ", "가 한 문장 ", "中 한글 A9 文\t가 B 中 "] {
+            let text = PieceTree(String(repeating: sample, count: 48))
+            let line = LineLayout(
+                snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: text),
+                range: ByteRange(0, text.byteCount),
+                font: base,
+                width: min(width, 240),
+                tokens: [],
+                rtl: false,
+                appearance: appearance,
+                nativeASCII: true,
+                tabWidth: tabWidth
+            )
+            guard line.nativeLines.count > 1,
+                line.nativeLines.enumerated().allSatisfy({
+                    abs($0.element.bounds.minY - CGFloat($0.offset) * pitch) <= 0.01
+                })
+            else {
+                return false
+            }
+        }
+        return true
+    }
 }

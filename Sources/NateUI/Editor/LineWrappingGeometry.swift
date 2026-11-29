@@ -149,13 +149,15 @@ extension LineLayout {
             return nil
         }
         let mixedGrid: HanTabColumns.Metrics?
-        if let mixedHan, tabWidth != nil || narrowLetters || combiningLetters {
-            // 窄字母与附标和汉字宽度分别计量，附标不改变基字母已占用的位置。
+        if let mixedHan, tabWidth != nil || narrowLetters || combiningLetters || mixedHan.hangulAdvance != nil
+        {
+            // 保留窄字形、可用附标和已确认的全角字距，真实 Tab 从本视觉行原点计量。
             guard
                 let grid = HanTabColumns.Metrics(
                     asciiAdvance: mixedHan.asciiAdvance,
                     hanAdvance: mixedHan.hanAdvance,
-                    tabWidth: tabWidth ?? 4
+                    tabWidth: tabWidth ?? 4,
+                    hangulAdvance: mixedHan.hangulAdvance
                 )
             else {
                 return nil

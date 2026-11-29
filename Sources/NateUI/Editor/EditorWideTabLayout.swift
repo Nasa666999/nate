@@ -611,6 +611,19 @@ extension EditorView {
                         deadline: deadline
                     )
                 }
+                if !rightToLeft, let wrappingColumns, measured.wordWrap == nil, measured.han == nil,
+                    let self, self.wideTabKey(key.range) == key, self.wrapLines, self.composition == nil,
+                    let (tabs, rows) = try await self.measureSeparatedScriptWrap(
+                        snapshot: snapshot,
+                        key: key,
+                        columns: wrappingColumns.narrow,
+                        tabWidth: width,
+                        deadline: deadline
+                    )
+                {
+                    measured.hanTabs = tabs
+                    measured.wordWrap = rows
+                }
                 entry = measured
             }
             catch is CancellationError {
@@ -741,6 +754,90 @@ extension EditorView {
                 metrics: metrics,
                 deadline: deadline
             )
+        }
+        return try await withTaskCancellationHandler(
+            operation: { try await worker.value },
+            onCancel: { worker.cancel() }
+        )
+    }
+
+    /// 业务作用：为无法采用单一全角字体的长行确认独立文字段、原生共同段落行距和真实断点。
+    /// 参数说明:
+    /// - snapshot: 来源视图的固定正文及修订。
+    /// - key: 当前完整行、正文和布局代次。
+    /// - columns: 当前基础字体已实测的实际容器列数。
+    /// - tabWidth: 同一语言布局的真实制表列数。
+    /// - deadline: 源扫描、制表与断点准备共用的截止。
+    /// 返回：相互绑定的三种字距索引与视觉行范围；窗口或实际字体证据失效时为空。
+    private func measureSeparatedScriptWrap(
+        snapshot: DocumentSnapshot,
+        key: EditorWideTabLayout.Key,
+        columns: Int,
+        tabWidth: Int,
+        deadline: ContinuousClock.Instant
+    ) async throws -> (HanTabColumns, ASCIIWordWrapIndex)? {
+        let font = EditorThemePresentation.baseFont(
+            font,
+            theme: editorTheme?.definition,
+            language: language?.id,
+            adjustment: fontZoomAdjustment
+        )
+        let width = nativeBodyLayoutWidth
+        let appearance = effectiveAppearance
+        guard ContinuousClock.now < deadline,
+            let geometry = WrappedASCIIWindow.referenceGeometry(
+                font: font,
+                width: width,
+                appearance: appearance
+            ),
+            let ascii = NativeMonospaceGeometry.uniformAdvance(font, appearance: appearance),
+            let grid = NativeHanProjection.separatedGrid(
+                base: font,
+                ascii: ascii,
+                width: tabWidth,
+                appearance: appearance
+            ),
+            let hangul = grid.metrics.hangulAdvance,
+            NativeHanProjection.provesSeparatedWrapPitch(
+                base: font,
+                width: width,
+                pitch: geometry.pitch,
+                tabWidth: tabWidth,
+                appearance: appearance
+            ),
+            let metrics = MixedHanWrapMetrics(
+                width: width,
+                asciiAdvance: ascii,
+                hanAdvance: grid.metrics.hanAdvance,
+                asciiHeight: geometry.pitch,
+                hanHeight: geometry.pitch,
+                hangulAdvance: hangul
+            )
+        else {
+            return nil
+        }
+        let actualGrid = grid.metrics
+        let worker = Task.detached(priority: .userInitiated) {
+            () throws -> (HanTabColumns, ASCIIWordWrapIndex)? in
+            guard
+                let index = try HanTabColumns.separatedHanAndHangul(
+                    text: snapshot.text,
+                    range: key.range,
+                    metrics: actualGrid,
+                    deadline: deadline
+                ),
+                let rows = try ASCIIWordWrapIndex.withMixedHanTabs(
+                    text: snapshot.text,
+                    range: key.range,
+                    columns: columns,
+                    source: index,
+                    metrics: metrics,
+                    deadline: deadline
+                )
+            else {
+                return nil
+            }
+            return (index, rows)
         }
         return try await withTaskCancellationHandler(
             operation: { try await worker.value },

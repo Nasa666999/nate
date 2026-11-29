@@ -7,8 +7,9 @@ public struct MixedHanWrapMetrics: Sendable, Equatable {
     public let asciiHeight: Double
     public let hanHeight: Double
     public let usesHangulFont: Bool
+    public let hangulAdvance: Double?
 
-    /// 业务作用：固定同一容器中实际取得的两种字形步距及原生行高，后台只能按这些度量安排断行。
+    /// 业务作用：固定同一容器中实际取得的字形步距及原生行高，后台只能按这些度量安排断行。
     /// 参数说明:
     /// - width: 当前容器允许使用的实际宽度。
     /// - asciiAdvance: 已由原生字体确认的单个 ASCII 字形宽度。
@@ -16,6 +17,7 @@ public struct MixedHanWrapMetrics: Sendable, Equatable {
     /// - asciiHeight: 只含 ASCII 的原生视觉行高度。
     /// - hanHeight: 含有全角字形的原生视觉行高度。
     /// - usesHangulFont: 全角字形是否采用预组韩文的级联字体和断行规则。
+    /// - hangulAdvance: 汉字及预组韩文同时取得独立字体资格时提供的音节宽度。
     /// 返回：有限而可换算的完整度量，否则为空。
     public init?(
         width: Double,
@@ -23,11 +25,15 @@ public struct MixedHanWrapMetrics: Sendable, Equatable {
         hanAdvance: Double,
         asciiHeight: Double,
         hanHeight: Double,
-        usesHangulFont: Bool = false
+        usesHangulFont: Bool = false,
+        hangulAdvance: Double? = nil
     ) {
         guard width.isFinite, width > 0, width / asciiAdvance <= 8192,
             [asciiAdvance, hanAdvance, asciiHeight, hanHeight].allSatisfy({ (0.015625...4096).contains($0) }),
-            asciiAdvance <= hanAdvance, asciiHeight <= hanHeight
+            asciiAdvance <= hanAdvance, asciiHeight <= hanHeight,
+            hangulAdvance.map({
+                !usesHangulFont && ($0 >= asciiAdvance && $0 <= 4096) && asciiHeight == hanHeight
+            }) ?? true
         else {
             return nil
         }
@@ -37,6 +43,7 @@ public struct MixedHanWrapMetrics: Sendable, Equatable {
         self.asciiHeight = asciiHeight
         self.hanHeight = hanHeight
         self.usesHangulFont = usesHangulFont
+        self.hangulAdvance = hangulAdvance
     }
 
     /// 业务作用：混排的真实行宽由两种实际字体步距分别累计。

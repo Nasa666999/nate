@@ -15,6 +15,7 @@ struct MonospaceLineBreaks: Sendable {
     /// - allowsNarrowLetters: 正文已完整确认可含独立的两字节窄字母时为真。
     /// - allowsFullwidth: 同一正文已确认可含基本统一汉字和指定的全角标点时为真。
     /// - usesHangulFont: 已确认的全角字形属于预组韩文音节时为真，用实际音节边界选择分词页。
+    /// - usesSeparatedScripts: 原文确定含分隔的汉字及预组韩文，两者均可提供字形页边。
     /// - protectsCombining: 原文含已验证的窄组合字形，分页须保留基字母和全部附标。
     /// - deadline: 本次完整断行工作共享的截止。
     /// 返回：所有页边均已确认时提供索引，缺少可靠页边时不发布部分证据。
@@ -24,6 +25,7 @@ struct MonospaceLineBreaks: Sendable {
         allowsNarrowLetters: Bool,
         allowsFullwidth: Bool = false,
         usesHangulFont: Bool = false,
+        usesSeparatedScripts: Bool = false,
         protectsCombining: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
@@ -47,6 +49,7 @@ struct MonospaceLineBreaks: Sendable {
                     allowsNarrowLetters: allowsNarrowLetters,
                     allowsFullwidth: allowsFullwidth,
                     usesHangulFont: usesHangulFont,
+                    usesSeparatedScripts: usesSeparatedScripts,
                     protectsCombining: protectsCombining
                 )
             else {
@@ -66,6 +69,7 @@ struct MonospaceLineBreaks: Sendable {
     /// - allowsNarrowLetters: 范围已由同一原文确认两字节窄字母时为真。
     /// - allowsFullwidth: 原文已确认基本统一汉字可以和受支持的窄字形共同确定页边时为真。
     /// - usesHangulFont: 全角字形使用已确认的预组韩文音节身份。
+    /// - usesSeparatedScripts: 当前已确认的汉字或韩文原标量都可以用来验证分词页边。
     /// - protectsCombining: 当前原文按完整组合字形确认分页范围时为真。
     /// 返回：从样本起点计的真实分页端点；缺少完整周边证据时为空。
     private static func stableBoundary(
@@ -73,6 +77,7 @@ struct MonospaceLineBreaks: Sendable {
         allowsNarrowLetters: Bool,
         allowsFullwidth: Bool,
         usesHangulFont: Bool,
+        usesSeparatedScripts: Bool,
         protectsCombining: Bool
     ) -> Int? {
         for current in stride(from: sample.count - 1, through: 2, by: -1) {
@@ -84,12 +89,14 @@ struct MonospaceLineBreaks: Sendable {
                 let previousIsHan = isFullwidthLetter(
                     in: sample,
                     at: current - 3,
-                    usesHangulFont: usesHangulFont
+                    usesHangulFont: usesHangulFont,
+                    usesSeparatedScripts: usesSeparatedScripts
                 )
                 let followingIsHan = isFullwidthLetter(
                     in: sample,
                     at: current,
-                    usesHangulFont: usesHangulFont
+                    usesHangulFont: usesHangulFont,
+                    usesSeparatedScripts: usesSeparatedScripts
                 )
                 if previousIsHan
                     && (followingIsHan
@@ -140,17 +147,24 @@ struct MonospaceLineBreaks: Sendable {
     /// - bytes: 带实际后继的已验证 UTF-8 样本。
     /// - offset: 当前可能属于字形首字节的索引。
     /// - usesHangulFont: 原始全角字形已绑定预组韩文步距时为真。
+    /// - usesSeparatedScripts: 原文已确认两套全角字形独立存在。
     /// 返回：可作为原生分页依据的已确认全角字母为真。
-    private static func isFullwidthLetter(in bytes: [UInt8], at offset: Int, usesHangulFont: Bool) -> Bool {
+    private static func isFullwidthLetter(
+        in bytes: [UInt8],
+        at offset: Int,
+        usesHangulFont: Bool,
+        usesSeparatedScripts: Bool
+    ) -> Bool {
         guard offset >= 0, offset + 1 < bytes.count else {
             return false
         }
         let first = bytes[offset]
         let second = bytes[offset + 1]
-        if !usesHangulFont {
-            return PieceNode.ideographContent(first: first, second: second) != nil
+        if !usesHangulFont, PieceNode.ideographContent(first: first, second: second) != nil {
+            return true
         }
-        guard (234...237).contains(first), offset + 2 < bytes.count else {
+        guard usesHangulFont || usesSeparatedScripts, (234...237).contains(first), offset + 2 < bytes.count
+        else {
             return false
         }
         let unit = (UInt16(first & 15) << 12) | (UInt16(second & 63) << 6) | UInt16(bytes[offset + 2] & 63)

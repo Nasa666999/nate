@@ -673,7 +673,7 @@ extension ASCIIWordWrapIndex {
         /// 参数说明:
         /// - start: 当前视觉行原字节起点。
         /// - cursor: 本行迄今确认的像素、字符和原字节前缀。
-        /// - grid: 两种已测字距及该语言实际制表宽度。
+        /// - grid: 本行确认的字形步距及该语言实际制表宽度。
         /// - containsCombining: 当前原文已确认附标归属时为真。
         /// 返回：推进一个完整字形，附标只增加字符和原字节端点。
         private mutating func advanceMixedHanGlyph(
@@ -682,7 +682,16 @@ extension ASCIIWordWrapIndex {
             grid: HanTabColumns.Metrics,
             containsCombining: Bool
         ) {
-            cursor.advance(byte(at: start + cursor.byte), using: grid)
+            let offset = start + cursor.byte
+            let leading = byte(at: offset)
+            if grid.hangulAdvance != nil, (234...237).contains(leading),
+                PlainHanLine.isHangulSyllable(hanScalar(at: offset))
+            {
+                cursor.addHan(measuredAsHangul: true)
+            }
+            else {
+                cursor.advance(leading, using: grid)
+            }
             if containsCombining {
                 while start + cursor.byte < range.upper,
                     PlainCombiningLine.isMarkLead(byte(at: start + cursor.byte))
@@ -734,19 +743,20 @@ extension ASCIIWordWrapIndex {
                 }
                 return (false, false)
             }
-            let usesHangulFont: Bool
+            let metrics: MixedHanWrapMetrics?
             switch script {
-            case .mixedHan(let metrics), .mixedHanTabs(let metrics, _, _, _, _):
-                usesHangulFont = metrics.usesHangulFont
+            case .mixedHan(let value), .mixedHanTabs(let value, _, _, _, _):
+                metrics = value
             default:
-                usesHangulFont = false
+                metrics = nil
             }
-            if usesHangulFont {
-                // 预组音节使用独立宽度，已进入分词器的窄标点仍采用原生断点证据。
-                guard (234...237).contains(first), PlainHanLine.isHangulSyllable(hanScalar(at: offset)) else {
-                    throw Refusal.character
-                }
+            if (metrics?.usesHangulFont == true || metrics?.hangulAdvance != nil),
+                (234...237).contains(first), PlainHanLine.isHangulSyllable(hanScalar(at: offset))
+            {
                 return (true, false)
+            }
+            if metrics?.usesHangulFont == true {
+                throw Refusal.character
             }
             if (194...223).contains(first), case .mixedHanTabs = script {
                 // 制表索引已确认这类字母由两个原字节组成，先保持一个窄字形，再按完整原标量推进。

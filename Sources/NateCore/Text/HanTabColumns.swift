@@ -45,7 +45,7 @@ public struct HanTabColumns: Sendable {
             usesHangulFont: Bool = false,
             containsCombining: Bool = false
         ) -> Double? {
-            guard hangulAdvance == nil, units.count <= ASCIIWordWrapIndex.maximumRowBytes else {
+            guard units.count <= ASCIIWordWrapIndex.maximumRowBytes else {
                 return nil
             }
             var cursor = Cursor()
@@ -53,7 +53,8 @@ public struct HanTabColumns: Sendable {
                 if unit == 9 {
                     cursor.advance(9, using: self)
                 }
-                else if (32...126).contains(unit) || !usesHangulFont && PlainNarrowUnicodeLine.contains(unit)
+                else if (32...126).contains(unit)
+                    || !usesHangulFont && hangulAdvance == nil && PlainNarrowUnicodeLine.contains(unit)
                 {
                     cursor.addASCII(1)
                 }
@@ -61,7 +62,12 @@ public struct HanTabColumns: Sendable {
                 {
                     cursor.addHan()
                 }
-                else if containsCombining, !usesHangulFont, (0x0300...0x036F).contains(unit) {
+                else if hangulAdvance != nil, PlainHanLine.isHangulSyllable(unit) {
+                    cursor.addHan(measuredAsHangul: true)
+                }
+                else if containsCombining, !usesHangulFont, hangulAdvance == nil,
+                    (0x0300...0x036F).contains(unit)
+                {
                     cursor.addCombiningMark()
                 }
                 else {
