@@ -296,7 +296,7 @@ extension EditorView {
                         if let fullWidth = wrappingColumns.fullWidth,
                             han.characterCount * 3 == key.range.count
                         {
-                            if han.containsOnlyUnifiedIdeographs {
+                            if han.hasFixedByteStride {
                                 return EditorWideTabLayout.Entry(columns: nil, han: han, status: nil)
                             }
                             let full = try ASCIIWordWrapIndex(
@@ -619,8 +619,14 @@ extension EditorView {
     private func wideHanWrappingColumns(snapshot: DocumentSnapshot, range: ByteRange, font: NSFont) -> Int? {
         guard let start = snapshot.text.utf16Offset(byte: range.lower),
             let end = snapshot.text.utf16Offset(byte: range.upper),
-            (end - start) * 3 == range.count,
-            let han = NativeHanLineFont.resolve(from: font)
+            (end - start) * 3 == range.count
+        else {
+            return nil
+        }
+        // 不同文字使用各自的真实级联步距和行高，汉字测出的软换行容量不能套给纯韩文。
+        let script: NativeHanLineFont.Script =
+            snapshot.text.containsOnlyHangulSyllables(in: range) ? .hangul : .han
+        guard let han = NativeHanLineFont.resolve(from: font, script: script)
         else {
             return nil
         }

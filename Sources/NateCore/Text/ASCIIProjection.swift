@@ -41,12 +41,20 @@ extension PieceTree {
         }
     }
 
-    /// 业务作用：纯基本统一汉字的有界窗口可用已确认子树取得完整固定字节宽度。
+    /// 业务作用：统一汉字的有界窗口可用已确认子树取得完整固定字节宽度。
     /// 参数说明:
     /// - range: 同一正文上落在完整 UTF-8 标量边缘的范围。
-    /// 返回：所有原标量属于 U+4E00 至 U+9FFF 时为真。
+    /// 返回：所有原标量属于基本统一汉字或扩展 A 时为真。
     func containsOnlyUnifiedIdeographs(in range: ByteRange) -> Bool {
         containsOnly(in: range, cached: \.unifiedIdeographs, leafMatches: PieceNode.onlyUnifiedIdeographs)
+    }
+
+    /// 业务作用：复用共享子树验证纯预组韩文行，无需逐字读取已验证的长行前缀。
+    /// 参数说明:
+    /// - range: 当前正文上的完整原字节范围。
+    /// 返回：范围合法且每个原标量均为预组韩文音节时为真。
+    public func containsOnlyHangulSyllables(in range: ByteRange) -> Bool {
+        containsOnly(in: range, cached: \.hangulSyllables, leafMatches: PieceNode.onlyHangulSyllables)
     }
 
     /// 业务作用：验证查询只访问真实标量之间的原字节范围。

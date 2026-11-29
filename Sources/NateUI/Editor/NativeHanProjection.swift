@@ -72,7 +72,11 @@ struct NativeHanProjection {
             }
             source = .tabbed(tabbed)
         }
-        else if let plain, let fullWidth = NativeHanLineFont.resolve(from: base),
+        else if let plain,
+            let fullWidth = NativeHanLineFont.resolve(
+                from: base,
+                script: plain.containsOnlyHangulSyllables ? .hangul : .han
+            ),
             !plain.containsExtendedIdeographs || fullWidth.permitsExtensionA
         {
             source = .plain(plain, fullWidth)

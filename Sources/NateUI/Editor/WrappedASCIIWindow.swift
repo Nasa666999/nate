@@ -111,9 +111,12 @@ final class WrappedASCIIWindow: LongLineProjection {
         else if let ideographs {
             guard ideographs.range == range, ideographs.matches(snapshot.text),
                 ideographs.characterCount * 3 == range.count,
-                wordIndex?.usesFullWidthFont == true
-                    || wordIndex == nil && ideographs.containsOnlyUnifiedIdeographs,
-                let resolved = NativeHanLineFont.resolve(from: actual)
+                (wordIndex == nil && ideographs.hasFixedByteStride)
+                    || (wordIndex?.usesFullWidthFont == true && !ideographs.containsOnlyHangulSyllables),
+                let resolved = NativeHanLineFont.resolve(
+                    from: actual,
+                    script: ideographs.containsOnlyHangulSyllables ? .hangul : .han
+                )
             else {
                 return nil
             }
@@ -131,7 +134,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         guard !needsExtensionA || han?.permitsExtensionA == true else {
             return nil
         }
-        // 断行必须拥有完整原文与实际字体证据，基本汉字的真实步距来自已确认的级联字体。
+        // 断行必须拥有完整原文与实际字体证据，纯全角正文的步距来自对应文字的实际级联字体。
         guard range.count > EditorNativeLayoutPolicy.maximumParagraphBytes,
             snapshot.text.byteCount <= EditorNativeLayoutPolicy.maximumDocumentBytes,
             containerWidth.isFinite, containerWidth > 0,
@@ -339,7 +342,7 @@ final class WrappedASCIIWindow: LongLineProjection {
             return nil
         }
         let size = max(1, Int(width / advance)) * 4
-        let tree = PieceTree(String(repeating: hanFont == nil ? "A" : "中", count: size))
+        let tree = PieceTree(String(repeating: hanFont?.wrapSample ?? "A", count: size))
         let native = Self.layout(
             snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: tree),
             range: ByteRange(0, tree.byteCount),
@@ -876,7 +879,7 @@ final class WrappedASCIIWindow: LongLineProjection {
     /// - theme: 当前主题。
     /// - language: 当前语言。
     /// - fontZoomAdjustment: 所属视图真实缩放差值。
-    /// - hanFont: 纯基本统一汉字采用的已确认字体。
+    /// - hanFont: 已确认的汉字或纯预组韩文级联字体。
     /// - tabWidth: 该段落使用的完整原生制表设置。
     /// - rightToLeft: 按原生右到左段落和希伯来字形启用时为真。
     /// 返回：绑定原字节的真实 TextKit 软换行段落。

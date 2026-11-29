@@ -18,6 +18,7 @@ final class PieceNode: Sendable {
     let alphanumericASCII: Bool
     let unifiedIdeographs: Bool
     let extendedIdeographs: Bool
+    let hangulSyllables: Bool
     let horizontalASCIIWhitespace: Bool
     let onlyASCIITabs: Bool
 
@@ -53,9 +54,11 @@ final class PieceNode: Sendable {
         fingerprintPower = power
         self.printableASCII = printableASCII
         self.alphanumericASCII = alphanumericASCII
-        let ideographs = utf16Count == count / 3 ? Self.unifiedIdeographContent(bytes[...]) : nil
+        let mayHaveThreeByteStride = utf16Count == count / 3
+        let ideographs = mayHaveThreeByteStride ? Self.unifiedIdeographContent(bytes[...]) : nil
         unifiedIdeographs = ideographs != nil
         extendedIdeographs = ideographs == true
+        hangulSyllables = mayHaveThreeByteStride && ideographs == nil && Self.onlyHangulSyllables(bytes[...])
         horizontalASCIIWhitespace = bytes.allSatisfy { $0 == 9 || $0 == 32 }
         onlyASCIITabs = horizontalASCIIWhitespace && bytes.allSatisfy { $0 == 9 }
     }
@@ -81,6 +84,7 @@ final class PieceNode: Sendable {
         alphanumericASCII = left.alphanumericASCII && right.alphanumericASCII
         unifiedIdeographs = left.unifiedIdeographs && right.unifiedIdeographs
         extendedIdeographs = unifiedIdeographs && (left.extendedIdeographs || right.extendedIdeographs)
+        hangulSyllables = left.hangulSyllables && right.hangulSyllables
         horizontalASCIIWhitespace = left.horizontalASCIIWhitespace && right.horizontalASCIIWhitespace
         onlyASCIITabs = left.onlyASCIITabs && right.onlyASCIITabs
     }
@@ -91,6 +95,30 @@ final class PieceNode: Sendable {
     /// 返回：包含的每个原标量均为受支持统一汉字时为真。
     static func onlyUnifiedIdeographs(_ bytes: ArraySlice<UInt8>) -> Bool {
         unifiedIdeographContent(bytes) != nil
+    }
+
+    /// 业务作用：确认可独立排版的预组韩文音节，避免将会参与合成的字母或相邻区块并入固定步距。
+    /// 参数说明:
+    /// - bytes: 同一叶片内端点已经通过 UTF-8 校验的原文。
+    /// 返回：每个原标量均位于 U+AC00 至 U+D7A3 时为真。
+    static func onlyHangulSyllables(_ bytes: ArraySlice<UInt8>) -> Bool {
+        guard bytes.count.isMultiple(of: 3) else {
+            return false
+        }
+        for position in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
+            let first = bytes[position]
+            let second = bytes[position + 1]
+            switch first {
+            case 234 where second >= 176, 235, 236,
+                237 where second < 158:
+                continue
+            case 237 where second == 158 && bytes[position + 2] <= 163:
+                continue
+            default:
+                return false
+            }
+        }
+        return true
     }
 
     /// 业务作用：在不可变叶片缓存全汉字行的字体资格，跨节点共享时仍能确认扩展字形要求。

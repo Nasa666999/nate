@@ -49,7 +49,7 @@ final class LongLineWindow: LongLineProjection {
     /// - fontZoomAdjustment: 原字体的实际缩放差值，主题字号只叠加一次。
     /// - tabWidth: 当前来源视图的实际 Tab 停靠宽度。
     /// - tabs: 本行原文已经准备好的真实 Tab 列索引；纯可打印 ASCII 可省略。
-    /// - hanLine: 完整原文为基本汉字与可打印 ASCII 时使用的不可变行索引。
+    /// - hanLine: 合格的汉字混排或纯预组韩文原文的不可变行索引。
     /// - hanTabLine: 含真实 Tab 且已绑定原文、字体及制表网格的证据。
     /// - narrowLine: 当前原文中使用同一基础字体的独立 Unicode 字母证据。
     /// - combiningLine: 同一原文中经实际基础字体复验的拉丁组合字形坐标。
@@ -531,7 +531,7 @@ final class LongLineWindow: LongLineProjection {
     /// - language: 来源语言身份。
     /// - fontZoomAdjustment: 主题字号的原视图缩放差值。
     /// - tabWidth: 当前语言的实际制表列数。
-    /// - hanFont: 已经验证并应用于基本汉字的原生度量。
+    /// - hanFont: 当前原文文字类别已经验证的全角字体度量。
     /// - tabPhase: 裁剪后原生第一行相对同一实际制表网格的偏量。
     /// 返回：已完成 TextKit 2 排版的只读片段，不强制排版未请求正文。
     static func project(

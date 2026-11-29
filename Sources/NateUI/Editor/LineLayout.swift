@@ -52,7 +52,7 @@ final class LineLayout {
     /// - softWrapping: 当前视图使用真实软换行时为真。
     /// - unwrappedRightEdge: 关闭软换行时右到左段落使用的可见正文右边缘，独立原生测量可省略。
     /// - nativeASCII: 已确认完整字形边界的有界内部段落，关闭上下文连字与字距调整。
-    /// - nativeHanFont: 仅安全汉字窗口采用的已确认级联字体。
+    /// - nativeHanFont: 已验证全角正文窗口采用的对应级联字体。
     /// - tabWidth: 当前语言的合法 Tab 停靠间距。
     /// - nativeTabPhase: 原文片段起点相对最近真实制表位的已验证偏量。
     /// - rtlFirstTabStop: 右到左片段从局部右端到完整行下一个真实停靠位的距离。

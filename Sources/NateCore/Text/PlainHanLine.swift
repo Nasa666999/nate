@@ -4,6 +4,7 @@ public struct PlainHanLine: Sendable {
     public let range: ByteRange
     public let characterCount: Int
     public let containsOnlyUnifiedIdeographs: Bool
+    public let containsOnlyHangulSyllables: Bool
     public let containsExtendedIdeographs: Bool
     let containsFullwidthPunctuation: Bool
     private let sourceIdentity: UUID
@@ -17,7 +18,7 @@ public struct PlainHanLine: Sendable {
         case scalar
     }
 
-    /// 业务作用：后台确认完整长行只包含独立可打印 ASCII、受支持统一汉字及明确全角标点，建立有界原字节索引。
+    /// 业务作用：为合格的汉字混排行或纯预组韩文行建立有界原字节索引。
     /// 参数说明:
     /// - source: 当前文档的不可变正文。
     /// - range: 逻辑行正文的 UTF-8 范围，排除物理行尾。
@@ -38,14 +39,17 @@ public struct PlainHanLine: Sendable {
         guard slice.byteCount > slice.utf16Count else {
             return nil
         }
-        if source.containsOnlyUnifiedIdeographs(in: range) {
+        let onlyIdeographs = source.containsOnlyUnifiedIdeographs(in: range)
+        let onlyHangul = slice.root.hangulSyllables
+        if onlyIdeographs || onlyHangul {
             // 固定三字节宽度已由不可变节点确认，可跳过逐块构建检查点，仍保留同一正文和时限门禁。
             try Self.requireTime(until: deadline)
             self.range = range
             sourceIdentity = source.root.identity
             text = slice
             characterCount = range.count / 3
-            containsOnlyUnifiedIdeographs = true
+            containsOnlyUnifiedIdeographs = onlyIdeographs
+            containsOnlyHangulSyllables = onlyHangul
             containsExtendedIdeographs = slice.root.extendedIdeographs
             containsFullwidthPunctuation = false
             checkpoints = []
@@ -117,9 +121,17 @@ public struct PlainHanLine: Sendable {
         self.text = slice
         self.characterCount = characters
         containsOnlyUnifiedIdeographs = false
+        containsOnlyHangulSyllables = false
         self.containsExtendedIdeographs = containsExtendedIdeographs
         self.containsFullwidthPunctuation = containsFullwidthPunctuation
         self.checkpoints = checkpoints
+    }
+
+    /// 业务作用：为已确认同一字形类别的纯正文复用原字节比例与固定断点。
+    /// 参数说明: 无。
+    /// 返回：纯统一汉字或纯预组韩文音节可以按固定三字节字符位置直接定位。
+    public var hasFixedByteStride: Bool {
+        containsOnlyUnifiedIdeographs || containsOnlyHangulSyllables
     }
 
     /// 业务作用：原字节索引和原生属性使用同一全角字符集合，窗口不能采用索引未覆盖的字体度量。
@@ -151,13 +163,13 @@ public struct PlainHanLine: Sendable {
     /// - character: 行首起算的 UTF-16 偏移，经过验证的区间每标量占一个单元。
     /// 返回：完整正文的原 UTF-8 端点，行外偏移为空。
     public func byte(at character: Int) -> Int? {
-        if containsOnlyUnifiedIdeographs {
+        if hasFixedByteStride {
             return (0...characterCount).contains(character) ? range.lower + character * 3 : nil
         }
         return text.byteOffset(utf16: character).map { range.lower + $0 }
     }
 
-    /// 业务作用：普通光标的逻辑列与实际汉字长行共享原字节证据，每个已验证标量都是独立字素。
+    /// 业务作用：普通光标的逻辑列与实际长行共享原字节证据，每个已验证标量都是独立字素。
     /// 参数说明:
     /// - offset: 完整正文内的真实原字节端点。
     /// 返回：相对逻辑行首的字符数；行外或切开标量的偏移为空。
@@ -166,17 +178,17 @@ public struct PlainHanLine: Sendable {
             return nil
         }
         let relative = offset - range.lower
-        if containsOnlyUnifiedIdeographs {
+        if hasFixedByteStride {
             return relative.isMultiple(of: 3) ? relative / 3 : nil
         }
         return text.utf16Offset(byte: relative)
     }
 
-    /// 业务作用：原生行宽和窗口偏移使用实际已测字体距离，按原字节数量精确区分 ASCII 与汉字。
+    /// 业务作用：原生行宽和窗口偏移使用实际已测字体距离，按原字节数量精确区分窄字形与全角字形。
     /// 参数说明:
     /// - character: 行首起算的真实 UTF-16 端点。
     /// - ascii: 已测的单个 ASCII 字形宽度。
-    /// - han: 已测的单个基本汉字和全角标点的字形宽度。
+    /// - han: 此行实际采用的全角字形步距。
     /// 返回：合法端点距完整行首的横坐标；无效端点或宽度为空。
     public func distance(through character: Int, ascii: Double, han: Double) -> Double? {
         guard ascii.isFinite, han.isFinite,
@@ -200,7 +212,7 @@ public struct PlainHanLine: Sendable {
         else {
             return nil
         }
-        if containsOnlyUnifiedIdeographs {
+        if hasFixedByteStride {
             let estimate = min(characterCount, Int((x / han).rounded(.down)))
             // 远端的浮点除法可能把原生端点舍入一列；用同一字形乘积复验相邻插入点。
             if estimate < characterCount, Double(estimate + 1) * han <= x {
@@ -270,7 +282,7 @@ public struct PlainHanLine: Sendable {
     private static func requireTime(until deadline: ContinuousClock.Instant) throws {
         try Task.checkCancellation()
         guard ContinuousClock.now < deadline else {
-            throw NateError.message("超长汉字行测量超过五秒预算。")
+            throw NateError.message("超长全角字形行测量超过五秒预算。")
         }
     }
 }
