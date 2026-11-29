@@ -227,6 +227,7 @@ public struct HanTabColumns: Sendable {
     public let width: Double
     public let hasFullWidthCharacters: Bool
     public let containsExtendedIdeographs: Bool
+    public let usesHangulFont: Bool
     public let containsTab: Bool
     public let narrowScalars: [UInt16]
     public let hebrewMarkedPairs: [UInt32]
@@ -259,6 +260,31 @@ public struct HanTabColumns: Sendable {
             range: range,
             metrics: metrics,
             permitsFullWidthCharacters: true,
+            deadline: deadline
+        )
+    }
+
+    /// 业务作用：以独立韩文字距准备可打印 ASCII、预组音节与真实 Tab 的混合原生行。
+    /// 参数说明:
+    /// - source: 当前固定正文树。
+    /// - range: 完整物理行的原字节范围，不含行尾。
+    /// - metrics: 同一个实际字体配置下的基础步距、韩文字距和 Tab 宽度。
+    /// - deadline: 本次测量及先前尝试共用的截止。
+    /// 返回：包含预组音节和真实 Tab 的行索引；语义或容量不成立时拒绝。
+    public static func hangul(
+        text source: PieceTree,
+        range: ByteRange,
+        metrics: Metrics,
+        deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(5))
+    ) throws -> Self? {
+        try Self(
+            text: source,
+            range: range,
+            metrics: metrics,
+            permitsFullWidthCharacters: true,
+            permitsTablessMixedText: false,
+            hebrewLetters: false,
+            permitsHangulSyllables: true,
             deadline: deadline
         )
     }
@@ -343,6 +369,7 @@ public struct HanTabColumns: Sendable {
     /// - permitsSingleMarks: 希伯来文范围是否允许单附标组合。
     /// - permitsDoubleMarks: 希伯来文范围是否允许完整双附标组合。
     /// - permitsASCIIWords: 是否允许已知的希伯来文与 ASCII 字母数字混排。
+    /// - permitsHangulSyllables: 第二字距是否绑定预组韩文音节，开启时只允许基础 ASCII 作为窄字形。
     /// - deadline: 本次资格检查共用的截止。
     /// 返回：整行已确认时提供索引。缺少字符、宽度或来源证据时为空。
     private init?(
@@ -355,6 +382,7 @@ public struct HanTabColumns: Sendable {
         permitsSingleMarks: Bool = false,
         permitsDoubleMarks: Bool = false,
         permitsASCIIWords: Bool = false,
+        permitsHangulSyllables: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.count <= ASCIITabColumns.maximumBytes,
@@ -421,7 +449,7 @@ public struct HanTabColumns: Sendable {
                         }
                         size = 2
                     }
-                    else if (194...223).contains(byte), index + 1 < bytes.count {
+                    else if !permitsHangulSyllables, (194...223).contains(byte), index + 1 < bytes.count {
                         let scalar = UInt16(byte & 31) << 6 | UInt16(bytes[index + 1] & 63)
                         guard PlainNarrowUnicodeLine.contains(scalar) else {
                             throw UnsupportedText.scalar
@@ -430,8 +458,8 @@ public struct HanTabColumns: Sendable {
                         narrow.insert(scalar)
                     }
                     else {
-                        // 文本树已确认 UTF-8 的标量分块；只有与汉字字体共用实测步距的三字节字符可进入窗口。
-                        guard permitsFullWidthCharacters, (227...233).contains(byte) || byte == 239,
+                        // 字体步距绑定西文之外的唯一字形类别，不能用已有汉字网格估算预组韩文。
+                        guard permitsFullWidthCharacters, (224...239).contains(byte),
                             index + 2 < bytes.count
                         else {
                             throw UnsupportedText.scalar
@@ -439,7 +467,11 @@ public struct HanTabColumns: Sendable {
                         let scalar =
                             (UInt16(byte & 15) << 12)
                             | (UInt16(bytes[index + 1] & 63) << 6) | UInt16(bytes[index + 2] & 63)
-                        guard PlainHanLine.usesHanFont(scalar) else {
+                        let supported =
+                            permitsHangulSyllables
+                            ? PlainHanLine.isHangulSyllable(scalar)
+                            : PlainHanLine.usesHanFont(scalar)
+                        guard supported else {
                             throw UnsupportedText.scalar
                         }
                         size = 3
@@ -472,6 +504,7 @@ public struct HanTabColumns: Sendable {
         width = cursor.distance(using: metrics)
         hasFullWidthCharacters = foundSecondWidth && !hebrewLetters
         self.containsExtendedIdeographs = containsExtendedIdeographs
+        usesHangulFont = permitsHangulSyllables
         containsTab = foundTab
         narrowScalars = narrow.sorted()
         hebrewMarkedPairs = clusters.pairs.sorted()

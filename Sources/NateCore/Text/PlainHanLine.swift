@@ -5,6 +5,7 @@ public struct PlainHanLine: Sendable {
     public let characterCount: Int
     public let containsOnlyUnifiedIdeographs: Bool
     public let containsOnlyHangulSyllables: Bool
+    public let containsHangulSyllables: Bool
     public let containsExtendedIdeographs: Bool
     let containsFullwidthPunctuation: Bool
     private let sourceIdentity: UUID
@@ -18,7 +19,7 @@ public struct PlainHanLine: Sendable {
         case scalar
     }
 
-    /// 业务作用：为合格的汉字混排行或纯预组韩文行建立有界原字节索引。
+    /// 业务作用：为合格的汉字或预组韩文及 ASCII 建立有界原字节索引。
     /// 参数说明:
     /// - source: 当前文档的不可变正文。
     /// - range: 逻辑行正文的 UTF-8 范围，排除物理行尾。
@@ -50,6 +51,7 @@ public struct PlainHanLine: Sendable {
             characterCount = range.count / 3
             containsOnlyUnifiedIdeographs = onlyIdeographs
             containsOnlyHangulSyllables = onlyHangul
+            containsHangulSyllables = onlyHangul
             containsExtendedIdeographs = slice.root.extendedIdeographs
             containsFullwidthPunctuation = false
             checkpoints = []
@@ -59,6 +61,8 @@ public struct PlainHanLine: Sendable {
         var characters = 0
         var containsFullwidthPunctuation = false
         var containsExtendedIdeographs = false
+        var needsHanFont = false
+        var needsHangulFont = false
         var next = Self.interval
         var checkpoints = [0]
         checkpoints.reserveCapacity(1 + slice.utf16Count / Self.interval)
@@ -86,6 +90,7 @@ public struct PlainHanLine: Sendable {
                     else if index + 2 < data.count,
                         let extended = PieceNode.ideographContent(first: leading, second: data[index + 1])
                     {
+                        needsHanFont = true
                         containsExtendedIdeographs = containsExtendedIdeographs || extended
                         size = 3
                     }
@@ -96,10 +101,25 @@ public struct PlainHanLine: Sendable {
                         guard Self.punctuationScalars.contains(scalar) else {
                             throw UnsupportedText.scalar
                         }
+                        needsHanFont = true
                         containsFullwidthPunctuation = containsFullwidthPunctuation || scalar != 0x3000
                         size = 3
                     }
+                    else if (234...237).contains(leading), index + 2 < data.count {
+                        let scalar =
+                            (UInt16(leading & 15) << 12)
+                            | (UInt16(data[index + 1] & 63) << 6) | UInt16(data[index + 2] & 63)
+                        guard Self.isHangulSyllable(scalar) else {
+                            throw UnsupportedText.scalar
+                        }
+                        needsHangulFont = true
+                        size = 3
+                    }
                     else {
+                        throw UnsupportedText.scalar
+                    }
+                    // 每份混排行只固定两种步距，汉字与韩文同时出现时不能共用第二种字体度量。
+                    if needsHanFont && needsHangulFont {
                         throw UnsupportedText.scalar
                     }
                     index += size
@@ -122,6 +142,7 @@ public struct PlainHanLine: Sendable {
         self.characterCount = characters
         containsOnlyUnifiedIdeographs = false
         containsOnlyHangulSyllables = false
+        containsHangulSyllables = needsHangulFont
         self.containsExtendedIdeographs = containsExtendedIdeographs
         self.containsFullwidthPunctuation = containsFullwidthPunctuation
         self.checkpoints = checkpoints
@@ -148,6 +169,14 @@ public struct PlainHanLine: Sendable {
     /// 返回：基本统一汉字或扩展 A 时为真。
     static func isUnifiedIdeograph(_ scalar: UInt16) -> Bool {
         (0x4E00...0x9FFF).contains(scalar) || (0x3400...0x4DBF).contains(scalar)
+    }
+
+    /// 业务作用：同一字形索引只接受完整预组音节，韩文字母及相邻区块需要其他原生排版证据。
+    /// 参数说明:
+    /// - scalar: 当前实际原字节确认的完整 BMP 标量。
+    /// 返回：原标量属于预组韩文音节区间时为真。
+    static func isHangulSyllable(_ scalar: UInt16) -> Bool {
+        (0xAC00...0xD7A3).contains(scalar)
     }
 
     /// 业务作用：排版只能使用建立索引时的不可变正文根，相同长度的新修订也需重新测量。

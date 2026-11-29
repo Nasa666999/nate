@@ -11,6 +11,7 @@ struct NativeHanProjection {
     private struct Proof: Hashable {
         let font: NSFont
         let width: Int
+        let script: NativeHanLineFont.Script
     }
 
     private let source: Source
@@ -39,9 +40,18 @@ struct NativeHanProjection {
             }
             // 混排索引的原文字形只有在本视图可复现已确认步距时才可用于光标和矩形编辑。
             if tabbed.hasFullWidthCharacters {
-                guard let fullWidth = NativeHanLineFont.resolve(from: base),
+                let script: NativeHanLineFont.Script = tabbed.usesHangulFont ? .hangul : .han
+                guard let fullWidth = NativeHanLineFont.resolve(from: base, script: script),
                     tabbed.metrics.hanAdvance == fullWidth.advance,
-                    !tabbed.containsExtendedIdeographs || fullWidth.permitsExtensionA
+                    !tabbed.containsExtendedIdeographs || fullWidth.permitsExtensionA,
+                    !tabbed.usesHangulFont
+                        || Self.tabGrid(
+                            base: base,
+                            ascii: ascii,
+                            width: tabbed.metrics.tabWidth,
+                            appearance: appearance,
+                            script: script
+                        ) == tabbed.metrics
                 else {
                     return nil
                 }
@@ -75,7 +85,7 @@ struct NativeHanProjection {
         else if let plain,
             let fullWidth = NativeHanLineFont.resolve(
                 from: base,
-                script: plain.containsOnlyHangulSyllables ? .hangul : .han
+                script: plain.containsHangulSyllables ? .hangul : .han
             ),
             !plain.containsExtendedIdeographs || fullWidth.permitsExtensionA
         {
@@ -164,27 +174,36 @@ struct NativeHanProjection {
     /// - ascii: 已确认的实际 ASCII 步距。
     /// - width: 当前语言真实 Tab 停靠列数。
     /// - appearance: 当前视图的原生外观。
+    /// - script: 当前全角正文采用的已确认文字类别。
     /// 返回：完整段落及裁剪后远处片段在真实制表位置一致时提供度量。
     static func tabGrid(
         base: NSFont,
         ascii: CGFloat,
         width: Int,
-        appearance: NSAppearance
+        appearance: NSAppearance,
+        script: NativeHanLineFont.Script = .han
     ) -> HanTabColumns.Metrics? {
-        guard let han = NativeHanLineFont.resolve(from: base),
+        guard let han = NativeHanLineFont.resolve(from: base, script: script),
             let metrics = HanTabColumns.Metrics(asciiAdvance: ascii, hanAdvance: han.advance, tabWidth: width)
         else {
             return nil
         }
-        let key = Proof(font: base, width: width)
+        let key = Proof(font: base, width: width, script: script)
         if let result = verified[key] {
             return result ? metrics : nil
         }
-        let value = "abc中X\t文！Z\t漢，字\t  終\tE"
+        let value = script == .han ? "abc中X\t文！Z\t漢，字\t  終\tE" : "abc가X\t한!?Z\t힣넓글\t  끝\tE"
         let text = PieceTree(value)
         let snapshot = DocumentSnapshot(id: UUID(), revision: 0, text: text)
         let range = ByteRange(0, text.byteCount)
-        guard let index = try? HanTabColumns(text: text, range: range, metrics: metrics) else {
+        let qualified: HanTabColumns?
+        switch script {
+        case .han:
+            qualified = try? HanTabColumns(text: text, range: range, metrics: metrics)
+        case .hangul:
+            qualified = try? HanTabColumns.hangul(text: text, range: range, metrics: metrics)
+        }
+        guard let index = qualified else {
             return nil
         }
         let valid = [0, 3, 4, 7].allSatisfy { beginning in

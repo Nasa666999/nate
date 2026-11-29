@@ -337,6 +337,10 @@ public struct ASCIIWordWrapIndex: Sendable {
         fullWidth han: PlainHanLine,
         deadline: ContinuousClock.Instant
     ) throws {
+        // 混合韩文没有汉字断点资格；纯韩文行由单独确认的原生固定网格处理。
+        guard !han.containsHangulSyllables else {
+            return nil
+        }
         try self.init(text: text, range: range, columns: columns, narrow: nil, han: han, deadline: deadline)
     }
 
@@ -548,6 +552,10 @@ public struct ASCIIWordWrapIndex: Sendable {
         metrics: MixedHanWrapMetrics,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
+        // 汉字的断点和行高不能用于韩文，当前文字只能使用已分别确认的范围。
+        guard han?.containsHangulSyllables != true, tabs?.usesHangulFont != true else {
+            return nil
+        }
         do {
             return try Self(
                 text: text,

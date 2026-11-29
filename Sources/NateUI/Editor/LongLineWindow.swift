@@ -49,7 +49,7 @@ final class LongLineWindow: LongLineProjection {
     /// - fontZoomAdjustment: 原字体的实际缩放差值，主题字号只叠加一次。
     /// - tabWidth: 当前来源视图的实际 Tab 停靠宽度。
     /// - tabs: 本行原文已经准备好的真实 Tab 列索引；纯可打印 ASCII 可省略。
-    /// - hanLine: 合格的汉字混排或纯预组韩文原文的不可变行索引。
+    /// - hanLine: 合格的汉字或预组韩文与 ASCII 混排所使用的不可变行索引。
     /// - hanTabLine: 含真实 Tab 且已绑定原文、字体及制表网格的证据。
     /// - narrowLine: 当前原文中使用同一基础字体的独立 Unicode 字母证据。
     /// - combiningLine: 同一原文中经实际基础字体复验的拉丁组合字形坐标。

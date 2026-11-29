@@ -4,7 +4,7 @@ import NateCore
 
 @MainActor
 struct NativeHanLineFont {
-    enum Script: Hashable {
+    enum Script: Hashable, Sendable {
         case han
         case hangul
     }

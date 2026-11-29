@@ -112,7 +112,7 @@ final class WrappedASCIIWindow: LongLineProjection {
             guard ideographs.range == range, ideographs.matches(snapshot.text),
                 ideographs.characterCount * 3 == range.count,
                 (wordIndex == nil && ideographs.hasFixedByteStride)
-                    || (wordIndex?.usesFullWidthFont == true && !ideographs.containsOnlyHangulSyllables),
+                    || (wordIndex?.usesFullWidthFont == true && !ideographs.containsHangulSyllables),
                 let resolved = NativeHanLineFont.resolve(
                     from: actual,
                     script: ideographs.containsOnlyHangulSyllables ? .hangul : .han
