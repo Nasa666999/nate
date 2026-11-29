@@ -14,6 +14,12 @@ extension ApplicationController {
         if id.hasPrefix("paragraph:") || id.hasPrefix("subword:") {
             return quickFindContext() != nil
         }
+        if id == "hideSelectedLines" || id == "showManuallyHiddenLines" {
+            guard let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) else {
+                return false
+            }
+            return id == "hideSelectedLines" ? editor.canHideSelectedLines : editor.hasManuallyHiddenLines
+        }
         if let command = FunctionListAssociationCommand(rawValue: id) {
             return canManageFunctionListAssociations(command)
         }

@@ -150,6 +150,7 @@ extension EditorView {
                 ).fill()
             }
             drawModificationMarker(line: line, frame: &modifications)
+            drawManualLineHidingMarker(line: line)
             drawFoldMarker(line: line)
         }
         let viewport = enclosingScrollView?.contentSize ?? bounds.size

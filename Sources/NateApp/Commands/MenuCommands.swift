@@ -252,6 +252,17 @@ extension ApplicationController: NSMenuItemValidation {
         ] {
             add(view, title, id)
         }
+        let hideShortcut = try? KeyboardShortcut(key: "h", modifiers: 2)
+        let hideShortcutOccupied =
+            hideShortcut.map { shortcut in
+                namedShortcuts.contains(shortcut)
+                    || keyboardMap.configuration.overrides.contains {
+                        $0.command != "hideSelectedLines" && $0.shortcuts.contains(shortcut)
+                    }
+            } ?? true
+        add(view, "隐藏所选行", "hideSelectedLines", key: hideShortcutOccupied ? "" : "h")
+        view.items.last?.keyEquivalentModifierMask = [.option]
+        add(view, "恢复全部手动隐藏行", "showManuallyHiddenLines")
         let focusKey = "\u{F70B}"
         // 既有快捷键、自定义宏和运行配置可持有 F8，新增默认入口只使用仍可用的组合。
         let retainsExistingF8 =

@@ -390,6 +390,15 @@ extension ApplicationController {
         case "wrap":
             mainWindow?.editor.wrapLines.toggle()
             mainWindow?.editor.refresh()
+        case "hideSelectedLines", "showManuallyHiddenLines":
+            if let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) {
+                if id == "hideSelectedLines" {
+                    editor.hideSelectedLines()
+                }
+                else {
+                    editor.showManuallyHiddenLines()
+                }
+            }
         case "symbols":
             mainWindow?.editor.showSymbols.toggle()
             mainWindow?.editor.needsDisplay = true

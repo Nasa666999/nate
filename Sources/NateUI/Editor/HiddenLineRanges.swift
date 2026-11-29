@@ -71,6 +71,20 @@ struct HiddenLineRanges {
         } ?? false
     }
 
+    /// 业务作用：相邻可见行的边栏可恢复一个实际隐藏区间，两侧同时相邻时取下方范围。
+    /// 参数说明:
+    /// - line: 当前可见的真实逻辑行号。
+    /// 返回：紧邻该行的实际隐藏区间，没有边沿时为空。
+    func adjacentRange(to line: Int) -> Range<Int>? {
+        if let following = predecessor(line + 1), ranges[following].lowerBound == line + 1 {
+            return ranges[following]
+        }
+        if let previous = predecessor(line), ranges[previous].upperBound == line {
+            return ranges[previous]
+        }
+        return nil
+    }
+
     /// 业务作用：通过区间前缀扣除目标行之前的隐藏高度，不随折叠正文规模增长查询成本。
     /// 参数说明:
     /// - line: 投影目标行或文档末端。

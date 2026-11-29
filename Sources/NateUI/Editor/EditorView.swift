@@ -21,6 +21,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 dropIntent = nil
                 layouts.removeAll()
                 wideTabLayout.reset()
+                manualLineHiding = EditorManualLineHiding()
                 hiddenLines.removeAll()
                 syntaxTask?.cancel()
                 syntaxGeneration = UUID()
@@ -258,6 +259,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     public internal(set) var textHighlightDisplayStatus: String?
     var completionPanel: CompletionPanel?
     var hiddenLines = HiddenLineRanges()
+    var manualLineHiding = EditorManualLineHiding()
     var lineHeight: CGFloat {
         fontMetrics.height(
             font: font,

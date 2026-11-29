@@ -145,8 +145,7 @@ extension EditorView {
         folds.collapsed.removeAll()
         folds.pending = nil
         folds.failure = nil
-        hiddenLines.removeAll()
-        projection.hidden = hiddenLines
+        rebuildFoldVisibility()
         // 取消不能冒充后台已经停止，任务位在真正返回后才释放。
         brackets.task?.cancel()
         needsDisplay = true

@@ -90,39 +90,38 @@ extension EditorView {
         )
     }
 
-    /// 业务作用：将本视图已确认的收起范围合并成隐藏行区间，预编辑期间临时展示完整正文。
+    /// 业务作用：合并本视图手动隐藏和语言折叠，预编辑期间临时展示完整正文。
     /// 参数说明: 无。
     /// 返回：更新像素投影，完整正文树和其它视图不受影响。
     func rebuildFoldVisibility() {
-        guard composition == nil, let index = folds.index,
-            index.documentID == document.id, index.revision == document.revision
-        else {
-            hiddenLines.removeAll()
-            projection.hidden = hiddenLines
-            return
-        }
-        hiddenLines = HiddenLineRanges(
-            index.regions.filter {
-                folds.collapsed.contains($0.range)
-            }.map {
-                ($0.startLine + 1)..<($0.endLine + 1)
+        manualLineHiding.synchronize(document)
+        var ranges: [Range<Int>] = []
+        if composition == nil {
+            ranges = manualLineHiding.rows.ranges
+            if let index = folds.index, index.documentID == document.id, index.revision == document.revision {
+                ranges += index.regions.filter {
+                    folds.collapsed.contains($0.range)
+                }.map {
+                    ($0.startLine + 1)..<($0.endLine + 1)
+                }
             }
-        )
+        }
+        hiddenLines = HiddenLineRanges(ranges)
         projection.hidden = hiddenLines
     }
 
     /// 业务作用：查找、括号和显式跳转进入隐藏正文时展开相应区域，使真实选区可以看见。
     /// 参数说明:
     /// - selection: 需要显示的明确选区，为空时使用当前主选区。
-    /// 返回：仅展开挡住所选目标的块，内层其它收起状态仍保留。
+    /// 返回：仅展开挡住所选目标的实际隐藏范围，其余视图状态保留。
     func unfoldSelection(_ selection: TextSelection? = nil) {
         synchronizeBracketContext()
-        guard let index = folds.index, let selection = selection ?? primarySelection else {
+        guard composition == nil, let selection = selection ?? primarySelection else {
             return
         }
-        var removed = false
+        var removed = revealManuallyHiddenLines(for: selection)
         let line = document.text.lineNumber(at: selection.head)
-        for region in index.regions where folds.collapsed.contains(region.range) {
+        for region in folds.index?.regions ?? [] where folds.collapsed.contains(region.range) {
             let body = ByteRange(
                 document.text.lineStart(region.startLine + 1),
                 document.text.lineRange(region.endLine).upper

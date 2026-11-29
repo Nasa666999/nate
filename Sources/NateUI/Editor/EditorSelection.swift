@@ -46,7 +46,7 @@ extension EditorView {
         return min(layout.range.upper, tree.byteOffset(utf16: units) ?? layout.range.lower)
     }
 
-    /// 业务作用：分别处理书签、整行、配置分隔符、完整 Unicode 单词、多光标和普通文本拖选。
+    /// 业务作用：分别处理隐藏行恢复、书签、整行、配置分隔符、Unicode 单词和普通文本拖选。
     /// 参数说明:
     /// - event: 鼠标按下事件。
     /// 返回：建立确定的拖选锚点，边栏不修改正文，单词超出 262144 个标量时保留光标并明确反馈。
@@ -87,6 +87,9 @@ extension EditorView {
         let position =
             gutterX < gutterWidth ? document.text.lineStart(requestedLine) : bytePosition(at: point)
         let row = document.text.lineNumber(at: position)
+        if (12..<18).contains(gutterX), showManuallyHiddenLines(adjacentTo: row) {
+            return
+        }
         if bookmarkClick {
             if document.bookmarks.contains(row) {
                 document.bookmarks.remove(row)

@@ -93,8 +93,7 @@ extension EditorView {
         folds.index = nil
         folds.pending = nil
         folds.failure = nil
-        hiddenLines.removeAll()
-        projection.hidden = hiddenLines
+        rebuildFoldVisibility()
     }
 
     /// 业务作用：菜单、边栏和快捷命令共用同一动作资格，未定义的语言不显示伪造折叠。
