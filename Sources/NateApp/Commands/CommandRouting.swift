@@ -18,6 +18,12 @@ extension ApplicationController {
         else {
             return
         }
+        if let command = EditorCommand(rawValue: id), command.isRectangleExtension {
+            if let (_, _, editor) = quickFindContext() {
+                editor.performEditorCommand(command)
+            }
+            return
+        }
         if id.hasPrefix("paragraph:") || id.hasPrefix("subword:") || id.hasPrefix("pageEdge:") {
             let fields = id.split(separator: ":", maxSplits: 1)
             let commands: [EditorCommand]
@@ -467,14 +473,6 @@ extension ApplicationController {
         case "dateTimeShort": insertDateTime(.short)
         case "dateTimeLong": insertDateTime(.long)
         case "columnEditor": columnEditor()
-        case "rectangleLeft", "rectangleRight", "rectangleUp", "rectangleDown":
-            guard let (_, _, editor) = quickFindContext() else {
-                return
-            }
-            editor.extendRectangle(
-                horizontal: id == "rectangleLeft" ? -1 : id == "rectangleRight" ? 1 : 0,
-                vertical: id == "rectangleUp" ? -1 : id == "rectangleDown" ? 1 : 0
-            )
         case "cancelColumnEditor":
             cancelColumnInsertion()
             refreshUI()

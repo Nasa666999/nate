@@ -13,10 +13,18 @@ extension EditorView {
             ],
             [123, 124, 125, 126].contains(event.keyCode)
         {
-            extendRectangle(
-                horizontal: event.keyCode == 123 ? -1 : event.keyCode == 124 ? 1 : 0,
-                vertical: event.keyCode == 126 ? -1 : event.keyCode == 125 ? 1 : 0
-            )
+            let command: EditorCommand
+            switch event.keyCode {
+            case 123:
+                command = .rectangleLeft
+            case 124:
+                command = .rectangleRight
+            case 125:
+                command = .rectangleDown
+            default:
+                command = .rectangleUp
+            }
+            performEditorCommand(command)
             return
         }
         if composition == nil, completionPanel?.handle(event) == true {

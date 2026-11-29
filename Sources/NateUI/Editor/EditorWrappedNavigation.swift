@@ -37,6 +37,33 @@ extension EditorView {
         return wrappedCaretRun
     }
 
+    /// 业务作用：普通分页、页边和矩形分页共用当前视口的实际可见跨度。
+    /// 参数说明: 无。
+    /// 返回：可用视口及一页的真实视觉行数与纵向距离，没有实际编辑视口时为空。
+    func pageNavigationGeometry() -> (viewport: NSRect, rows: Int, distance: CGFloat)? {
+        guard let viewport = enclosingScrollView?.contentView.bounds,
+            viewport.height.isFinite, viewport.height > 0, lineHeight.isFinite, lineHeight > 0
+        else {
+            return nil
+        }
+        let rows = Int(min(4096, max(1, (viewport.height / lineHeight).rounded(.down) - 1)))
+        return (viewport, rows, CGFloat(rows) * lineHeight)
+    }
+
+    /// 业务作用：只有完整选择已经发布才推进当前正文视口，保留实际横向位置。
+    /// 参数说明:
+    /// - distance: 用当前真实排版确认的带方向分页距离。
+    /// 返回：在有效可滚动高度内沿纵向推进，原有横向滚动保持。
+    func advancePageViewport(by distance: CGFloat) {
+        guard distance.isFinite, let scroll = enclosingScrollView else {
+            return
+        }
+        let clip = scroll.contentView
+        let next = min(max(0, frame.height - clip.bounds.height), max(0, clip.bounds.minY + distance))
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: next))
+        scroll.reflectScrolledClipView(clip)
+    }
+
     /// 业务作用：分页从当前实际视口求步长，软换行及折叠使用当前相同视觉投影。
     /// 参数说明:
     /// - direction: 上一页为负，下一页为正。
@@ -44,15 +71,13 @@ extension EditorView {
     /// - stoppingAtEdge: 主光标未到本屏边界时先移到当前页边为真。
     /// 返回：页面和全部选择成功移动时为真，缺少真实窗口或字形证据时原位停止。
     func movePage(direction: Int, extend: Bool, stoppingAtEdge: Bool = false) -> Bool {
-        guard let viewport = enclosingScrollView?.contentView.bounds,
-            viewport.height.isFinite, viewport.height > 0, lineHeight.isFinite, lineHeight > 0
+        guard let page = pageNavigationGeometry()
         else {
             onStatus?("当前编辑视口还没有可用于分页的高度。")
             return false
         }
-        let steps = Int(min(4096, max(1, (viewport.height / lineHeight).rounded(.down) - 1)))
         if stoppingAtEdge {
-            let edge = direction < 0 ? viewport.minY + 1 : viewport.minY + CGFloat(steps) * lineHeight
+            let edge = direction < 0 ? page.viewport.minY + 1 : page.viewport.minY + page.distance
             do {
                 if let destination = try pageEdge(at: edge, direction: direction) {
                     return moveWrappedVertical(direction: direction, extend: extend, destination: destination)
@@ -66,8 +91,8 @@ extension EditorView {
         return moveWrappedVertical(
             direction: direction,
             extend: extend,
-            steps: steps,
-            pageDistance: CGFloat(steps) * lineHeight
+            steps: page.rows,
+            pageDistance: page.distance
         )
     }
 
@@ -162,14 +187,8 @@ extension EditorView {
                 downstreamHeads: downstream
             )
             needsDisplay = true
-            if let pageDistance, let scroll = enclosingScrollView {
-                let clip = scroll.contentView
-                let next = min(
-                    max(0, frame.height - clip.bounds.height),
-                    max(0, clip.bounds.minY + CGFloat(direction) * pageDistance)
-                )
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: next))
-                scroll.reflectScrolledClipView(clip)
+            if let pageDistance {
+                advancePageViewport(by: CGFloat(direction) * pageDistance)
             }
             revealSelection()
             onSelection?()

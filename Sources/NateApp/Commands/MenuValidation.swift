@@ -198,7 +198,7 @@ extension ApplicationController {
             return !closing && columnEditing.task == nil && quickFindContext() != nil
                 && active?.buffer.isReadOnly == false
         }
-        if ["rectangleLeft", "rectangleRight", "rectangleUp", "rectangleDown"].contains(id) {
+        if EditorCommand(rawValue: id)?.isRectangleExtension == true {
             return !closing && quickFindContext()?.2.canExtendRectangle == true
         }
         if id == "cancelColumnEditor" {

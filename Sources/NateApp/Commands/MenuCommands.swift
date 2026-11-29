@@ -10,6 +10,9 @@ extension ApplicationController: NSMenuItemValidation {
     /// 返回：适配 macOS 应用菜单并保持熟悉的编辑器功能分组。
     func buildMenus() {
         let bar = NSMenu()
+        let namedShortcuts =
+            macroLibrary.definitions.compactMap(\.shortcut)
+            + runCommands.library.commands.compactMap(\.shortcut)
         let application = NSMenu(title: "Nate")
         add(application, "关于 Nate", "about")
         add(application, "设置…", "preferences", key: ",")
@@ -157,6 +160,23 @@ extension ApplicationController: NSMenuItemValidation {
             add(rectangle, title, id, key: UnicodeScalar(code).map(String.init) ?? "")
             rectangle.items.last?.keyEquivalentModifierMask = [.control, .option, .shift]
         }
+        for (title, id, code) in [
+            ("向上扩展一页", "rectanglePageUp", NSPageUpFunctionKey),
+            ("向下扩展一页", "rectanglePageDown", NSPageDownFunctionKey),
+        ] {
+            let key = UnicodeScalar(code).map(String.init) ?? ""
+            // 曾经显式配置的组合先保留，新分页只给仍空闲的 Option 与 Shift 组合提供默认入口。
+            let shortcut = try? KeyboardShortcut(key: key, modifiers: 10)
+            let occupied =
+                shortcut.map { shortcut in
+                    namedShortcuts.contains(shortcut)
+                        || keyboardMap.configuration.overrides.contains {
+                            $0.command != id && $0.shortcuts.contains(shortcut)
+                        }
+                } ?? true
+            add(rectangle, title, id, key: occupied ? "" : key)
+            rectangle.items.last?.keyEquivalentModifierMask = [.option, .shift]
+        }
         attach(rectangle, to: edit)
         add(edit, "补全文档与语言", "complete")
         add(edit, "补全文档单词", "completeWords")
@@ -192,9 +212,6 @@ extension ApplicationController: NSMenuItemValidation {
         search.items.last?.keyEquivalentModifierMask = [.command, .option]
         add(search, "选择括号内部", "selectInsideBracket", key: "B")
         add(search, "选择配置分隔符内部", "selectConfiguredDelimiters")
-        let namedShortcuts =
-            macroLibrary.definitions.compactMap(\.shortcut)
-            + runCommands.library.commands.compactMap(\.shortcut)
         for (title, group, command, key, extend) in [
             ("上一段落", "paragraph", EditorCommand.paragraphPrevious, "[", false),
             ("下一段落", "paragraph", .paragraphNext, "]", false),

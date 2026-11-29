@@ -12,6 +12,11 @@ extension EditorView {
             onStatus?("文档处于编辑保护，输入与选择保持原状。")
             return false
         }
+        // 矩形依赖已发布的视觉轴，候选中的临时正文不能成为新矩形来源。
+        guard !command.isRectangleExtension || canExtendRectangle else {
+            onStatus?("矩形扩展需要单选择或现存矩形，并先结束候选与编辑保护。")
+            return false
+        }
         // 候选必须先真实确认，方向和删除均不能沿尚未提交的显示坐标继续。
         guard finishComposition() else {
             return false
@@ -64,6 +69,12 @@ extension EditorView {
                 extend: command == .extendPageEdgeUp || command == .extendPageEdgeDown,
                 stoppingAtEdge: true
             )
+        case .rectangleLeft: succeeded = extendRectangle(horizontal: -1)
+        case .rectangleRight: succeeded = extendRectangle(horizontal: 1)
+        case .rectangleUp: succeeded = extendRectangle(vertical: -1)
+        case .rectangleDown: succeeded = extendRectangle(vertical: 1)
+        case .rectanglePageUp: succeeded = extendRectangle(vertical: -1, byPage: true)
+        case .rectanglePageDown: succeeded = extendRectangle(vertical: 1, byPage: true)
         case .documentStart, .documentEnd, .extendDocumentStart, .extendDocumentEnd:
             let end = command == .documentEnd || command == .extendDocumentEnd
             let extend = command == .extendDocumentStart || command == .extendDocumentEnd
@@ -85,7 +96,7 @@ extension EditorView {
         guard succeeded else {
             return false
         }
-        if command.structuralCharacter == nil,
+        if !command.isRectangleExtension, command.structuralCharacter == nil,
             ![
                 EditorCommand.deleteBackward, .deleteForward, .insertTab, .backTab, .insertNewline,
                 .insertMarkupTagEnd,
