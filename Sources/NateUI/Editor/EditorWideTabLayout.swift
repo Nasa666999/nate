@@ -755,9 +755,38 @@ extension EditorView {
                 deadline: deadline
             )
         }
-        return try await withTaskCancellationHandler(
+        let separated = try await withTaskCancellationHandler(
             operation: { try await worker.value },
             onCancel: { worker.cancel() }
+        )
+        if let separated {
+            return separated
+        }
+        try Task.checkCancellation()
+        // 用户滚动、切换字形或开始组合输入后，旧测量不能再授予相邻文字段可见资格。
+        guard wideTabKey(key.range) == key, composition == nil, !wrapLines, !rtl,
+            let adjacent = NativeAdjacentHanGrid.resolve(
+                base: actual,
+                ascii: ascii,
+                width: width,
+                appearance: effectiveAppearance
+            )
+        else {
+            return nil
+        }
+        let coverage = adjacent.coverage
+        let adjacentWorker = Task.detached(priority: .userInitiated) {
+            try HanTabColumns.adjacentHanAndHangul(
+                text: snapshot.text,
+                range: key.range,
+                metrics: metrics,
+                coverage: coverage,
+                deadline: deadline
+            )
+        }
+        return try await withTaskCancellationHandler(
+            operation: { try await adjacentWorker.value },
+            onCancel: { adjacentWorker.cancel() }
         )
     }
 

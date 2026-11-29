@@ -406,11 +406,12 @@ final class LongLineWindow: LongLineProjection {
     /// - visibleColumns: 本次可见字符预算。
     /// 返回：重新排版最多 65536 个字符，完整逻辑行范围保持原状。
     private func project(around column: Int, visibleColumns: Int) {
+        let context = han?.adjacentContextCapacity ?? 0
         let count = min(
             characterCount,
             min(
-                EditorNativeLayoutPolicy.maximumWindowCharacters,
-                max(8192, min(57_344, visibleColumns) + 8192)
+                EditorNativeLayoutPolicy.maximumWindowCharacters - context,
+                max(8192, min(57_344 - context, visibleColumns) + 8192)
             )
         )
         var lower = min(max(0, characterCount - count), max(0, column / 4096 * 4096 - 1024))
@@ -431,6 +432,10 @@ final class LongLineWindow: LongLineProjection {
         }
         let limit = min(characterCount, lower + count)
         let upper = combining?.boundary(atOrBefore: limit) ?? limit
+        if context > 0 {
+            // 左边保留实际级联首字，右边沿用已经为当前导航及可见范围选好的真实端点。
+            lower = han?.projectionStart(at: lower) ?? lower
+        }
         guard let begin = byte(at: lower), let end = byte(at: upper) else {
             return
         }
@@ -459,12 +464,13 @@ final class LongLineWindow: LongLineProjection {
             hanFont: han?.font,
             tabPhase: phase
         )
-        if han?.tabWidth != nil || narrow != nil || combining != nil {
+        if context > 0 || han?.tabWidth != nil || narrow != nil || combining != nil {
             let start = candidate.caret(at: 0)
             let end = candidate.caret(at: upper - lower)
             // 每个混合窗口也必须复验真实段落几何，浮点或原生布局失配时立即撤回坐标权限。
             guard candidate.isSingleVisualLine, abs(start.minX - phase) < 0.02,
                 abs(end.minX - start.minX - windowWidth) < 0.02,
+                context == 0 || abs(end.minY - start.minY) < 0.01,
                 combining == nil
                     || (candidate.characterCount == upper - lower
                         && abs(candidate.height - native.height) < 0.02)

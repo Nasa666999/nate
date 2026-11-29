@@ -51,7 +51,21 @@ struct NativeHanProjection {
                 return nil
             }
             // 混排索引的原文字形只有在本视图可复现已确认步距时才可用于光标和矩形编辑。
-            if tabbed.metrics.hangulAdvance != nil {
+            if let coverage = tabbed.adjacentScripts {
+                guard
+                    let grid = NativeAdjacentHanGrid.resolve(
+                        base: base,
+                        ascii: ascii,
+                        width: tabbed.metrics.tabWidth,
+                        appearance: appearance
+                    ), grid.metrics == tabbed.metrics, grid.coverage == coverage
+                else {
+                    return nil
+                }
+                font = nil
+                lineHeightFloor = grid.lineHeight
+            }
+            else if tabbed.metrics.hangulAdvance != nil {
                 guard
                     let grid = Self.separatedGrid(
                         base: base,
@@ -167,6 +181,27 @@ struct NativeHanProjection {
             return line.containsTab ? line.metrics.tabWidth : nil
         }
         return nil
+    }
+
+    /// 业务作用：裁剪进入相邻文字段时保留原生首字，避免韩文或汉字的级联随视口发生变化。
+    /// 参数说明: 无。
+    /// 返回：当前原文必须为旧段前缀预留的最大独立 UTF-16 单元数。
+    var adjacentContextCapacity: Int {
+        if case .tabbed(let line) = source, line.adjacentScripts != nil {
+            return HanTabColumns.maximumAdjacentScriptContext
+        }
+        return 0
+    }
+
+    /// 业务作用：使有界原生段落从自己真实的首字级联开始，原正文仍是唯一坐标来源。
+    /// 参数说明:
+    /// - character: 布局建议的完整行相对 UTF-16 起点。
+    /// 返回：如有必要回到已确认文字段的真实首字，其它情况下沿用建议位置。
+    func projectionStart(at character: Int) -> Int {
+        if case .tabbed(let line) = source, line.adjacentScripts != nil {
+            return line.projectionStart(at: character)
+        }
+        return character
     }
 
     /// 业务作用：把当前真实 UTF-16 端点映射回已确认原文，字节切片从不截断标量。
