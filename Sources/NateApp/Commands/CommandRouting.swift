@@ -592,8 +592,8 @@ extension ApplicationController {
             if let active {
                 active.language =
                     registry?.detect(
-                        filename: active.name,
-                        firstLine: active.buffer.text.text(in: active.buffer.text.lineRange(0))
+                        filename: active.url?.lastPathComponent ?? active.name,
+                        text: active.buffer.text
                     ) ?? "normal"
                 active.languageExplicit = false
                 mainWindow?.editor.refresh()

@@ -118,6 +118,34 @@ public struct LanguageRegistry: Sendable {
         }
     }
 
+    /// 业务作用：文件与内容识别共用一份固定正文，未知日志按有限的多行证据选择既有呈现方式。
+    /// 参数说明:
+    /// - filename: 实际文件名。
+    /// - text: 已解码的不可变原文。
+    /// - associations: 用户文件名或扩展名关联，优先于任何内容提示。
+    /// 返回：明确关联或有证据的内置语言，日志探测不取得资格时遵守文件名和首行结果。
+    public func detect(filename: String, text: PieceTree, associations: [String: String] = [:]) -> String {
+        let range = text.lineRange(0, includeEnding: false)
+        var end = min(range.upper, 4096)
+        while !text.isBoundary(end) {
+            end -= 1
+        }
+        let firstLine = text.text(in: ByteRange(0, end))
+        let fallback = detect(filename: filename, firstLine: firstLine, associations: associations)
+        let name = filename.lowercased()
+        let ext = (name as NSString).pathExtension
+        // 明确关联即使选为普通文本也有完整优先权，禁止内容推断覆盖用户决定。
+        guard fallback == "normal", associations[name] == nil, associations[ext] == nil,
+            LogLanguageDetection.acceptsFilename(name)
+        else {
+            return fallback
+        }
+        if let detected = LogLanguageDetection.language(in: text), language(detected) != nil {
+            return detected
+        }
+        return fallback
+    }
+
     /// 业务作用：以扩展名、特殊文件名和首行内容识别语言，手动选择由调用方优先保留。
     /// 参数说明:
     /// - filename: 实际文件名。

@@ -121,9 +121,7 @@ extension ApplicationController {
             document.language =
                 registry?.detect(
                     filename: url.lastPathComponent,
-                    firstLine: String(loaded.text.prefix(4096)).split(whereSeparator: \.isNewline).first.map(
-                        String.init
-                    ) ?? ""
+                    text: loaded.tree
                 ) ?? "normal"
             if activateOnOpen && placement?.needsWindow == true {
                 beginWorkspaceTabGroups()
@@ -317,7 +315,7 @@ extension ApplicationController {
                     document.language =
                         registry?.detect(
                             filename: destination.lastPathComponent,
-                            firstLine: snapshot.text.text(in: snapshot.text.lineRange(0))
+                            text: snapshot.text
                         ) ?? "normal"
                 }
                 recentFiles =

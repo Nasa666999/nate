@@ -251,7 +251,7 @@ extension ApplicationController {
                 lineEnding: loaded.ending
             )
             document.language =
-                registry?.detect(filename: name, firstLine: String(loaded.text.prefix(4096))) ?? "normal"
+                registry?.detect(filename: name, text: loaded.tree) ?? "normal"
             document.state = "保存前历史 · 尚未选择原文件"
             documents.append(document)
             activate(document.buffer.id)
