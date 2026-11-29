@@ -45,6 +45,9 @@ public enum MacroActionPresentation {
             if let modification = ModificationNavigation(rawValue: name) {
                 return modification.title
             }
+            if let direction = EditLocationDirection(rawValue: name) {
+                return direction.title
+            }
             return "文本命令：" + (commandNames[name] ?? name)
         case .lineSort(let options):
             let direction =
@@ -108,6 +111,9 @@ public enum MacroActionPresentation {
             }
             if let modification = ModificationNavigation(rawValue: name) {
                 return modification.title + "\n使用播放时的修改分类与主光标。实际定位成功后继续。"
+            }
+            if let direction = EditLocationDirection(rawValue: name) {
+                return direction.title + "\n使用播放时的文档编辑位置与视图遍历。定位成功后继续。"
             }
             return "文本命令：" + (commandNames[name] ?? name) + "\n标识：" + name
         case .lineSort(let options):

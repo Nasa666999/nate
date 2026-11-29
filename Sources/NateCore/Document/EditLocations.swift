@@ -1,6 +1,13 @@
-public enum EditLocationDirection: Sendable {
-    case earlier
-    case later
+public enum EditLocationDirection: String, Sendable {
+    case earlier = "previousEditLocation"
+    case later = "nextEditLocation"
+
+    /// 业务作用：为宏说明提供实际历史方向名称。
+    /// 参数说明: 无。
+    /// 返回：当前方向的本地化命令名称。
+    public var title: String {
+        self == .earlier ? "上一处编辑位置" : "下一处编辑位置"
+    }
 }
 
 public struct EditLocation: Equatable, Sendable {

@@ -254,6 +254,11 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let direction = EditLocationDirection(rawValue: name) {
+                        guard editor.navigateEditLocation(direction) else {
+                            return
+                        }
+                    }
                     else {
                         mainWindow?.status.stringValue = "宏已停止：无法识别的编辑动作“" + name + "”。"
                         return

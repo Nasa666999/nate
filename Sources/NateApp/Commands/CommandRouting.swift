@@ -589,9 +589,14 @@ extension ApplicationController {
         case "refreshStructure": requestStructure(force: true)
         case "closeStructure": closeStructure()
         case "previousEditLocation", "nextEditLocation":
-            if let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) {
+            if let direction = EditLocationDirection(rawValue: id),
+                let (_, _, editor) = quickFindContext(allowingStaleRectangle: true)
+            {
                 cancelQuickFind()
-                editor.navigateEditLocation(id == "previousEditLocation" ? .earlier : .later)
+                let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
+                if editor.navigateEditLocation(direction), let recording, recording == macroRecordingGeneration {
+                    appendRecordedMacroAction(.command(direction.rawValue))
+                }
             }
         case "detectLanguage":
             if let active {
