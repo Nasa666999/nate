@@ -31,7 +31,7 @@ public struct FoldIndex: Sendable {
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
             "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis",
             "nim", "vhdl", "tcl", "verilog", "erlang", "postscript", "haskell", "gdscript", "visualprolog",
-            "baanc",
+            "baanc", "oscript",
         ]
         .contains(
             language?.id ?? ""
@@ -64,7 +64,7 @@ public struct FoldIndex: Sendable {
                 "scheme", "rust", "yaml", "powershell", "objc", "r", "lua", "mssql", "sql", "css", "toml",
                 "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html", "ruby",
                 "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim",
-                "vhdl", "tcl", "verilog", "erlang", "haskell", "gdscript", "visualprolog", "baanc",
+                "vhdl", "tcl", "verilog", "erlang", "haskell", "gdscript", "visualprolog", "baanc", "oscript",
             ].contains(
                 language?.id ?? ""
             ) || language?.usesSharedCLexer == true || basic != nil || udl != nil
@@ -137,6 +137,13 @@ public struct FoldIndex: Sendable {
         }
         else if let language, language.id == "baanc" {
             candidates = try BaanFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
+        }
+        else if let language, language.id == "oscript" {
+            candidates = try OScriptFolding.regions(
+                snapshot: snapshot,
+                language: language,
+                deadline: deadline
+            )
         }
         else if let language, language.id == "gdscript" {
             candidates = try GDScriptFolding.regions(
@@ -411,7 +418,7 @@ public struct FoldIndex: Sendable {
         case "json", "json5": return [123, 91]
         case "lisp", "scheme": return [40]
         case "actionscript", "c", "cpp", "cs", "css", "d", "escript", "go", "java",
-            "javascript", "javascript.js", "objc", "oscript", "php", "powershell", "r", "rc", "rust",
+            "javascript", "javascript.js", "objc", "php", "powershell", "r", "rc", "rust",
             "swift", "tcl", "typescript":
             return [123]
         default: return []

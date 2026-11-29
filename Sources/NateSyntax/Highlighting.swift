@@ -75,7 +75,7 @@ public struct SyntaxToken: Sendable {
     /// 参数说明: 无。
     /// 返回：当前范围不应贡献代码折叠或结构缩进标点时为真。
     public var isStructureOpaque: Bool {
-        kind == .string || kind == .comment || lexicalStyle == "c:preprocessor"
+        kind == .string || kind == .comment || lexicalStyle == "c:preprocessor" || lexicalStyle == "oscript:4"
             || lexicalStyle.hasPrefix("ruby:interpolation:")
             || lexicalStyle == "objc:9"
             || lexicalStyle == "r:10" || lexicalStyle == "r:11" || lexicalStyle == "lua:9"
@@ -160,6 +160,7 @@ public struct SyntaxState: Sendable, Equatable {
     var gdscript = NativeRowCache<GDScriptScanner>()
     var visualProlog = NativeRowCache<VisualPrologScanner>()
     var baan = NativeRowCache<BaanScanner>()
+    var oscript = NativeRowCache<OScriptScanner>()
     var mmixal = MMIXALLexicalCache()
     var rebol = RebolLexicalCache()
 
@@ -224,6 +225,7 @@ public struct SyntaxScanner: Sendable {
     let gdscriptRules: NativeOrderedWordRules?
     let visualPrologRules: NativeOrderedWordRules?
     let baanRules: NativeOrderedWordRules?
+    let oscriptRules: NativeOrderedWordRules?
     let mmixalRules: NativeOrderedWordRules?
     let rebolRules: NativeOrderedWordRules?
 
@@ -314,6 +316,7 @@ public struct SyntaxScanner: Sendable {
         gdscriptRules = GDScriptScanner.configured(language, deadline: self.deadline)
         visualPrologRules = VisualPrologScanner.configured(language, deadline: self.deadline)
         baanRules = BaanScanner.configured(language, deadline: self.deadline)
+        oscriptRules = OScriptScanner.configured(language, deadline: self.deadline)
         smalltalkRules =
             language.id == "smalltalk"
             ? NativeOrderedWordRules(
@@ -345,7 +348,7 @@ public struct SyntaxScanner: Sendable {
                 "asm", "fortran", "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript",
                 "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound", "hollywood",
                 "matlab", "inno", "nsis", "nim", "vhdl", "tcl", "verilog", "erlang", "caml", "sas",
-                "postscript", "haskell", "gdscript", "visualprolog", "baanc",
+                "postscript", "haskell", "gdscript", "visualprolog", "baanc", "oscript",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer || NativeBasicLanguage(rawValue: language.id) != nil
@@ -356,6 +359,7 @@ public struct SyntaxScanner: Sendable {
             "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript", "forth", "kix", "avs",
             "smalltalk", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim", "vhdl", "tcl",
             "verilog", "erlang", "caml", "sas", "postscript", "haskell", "gdscript", "visualprolog", "baanc",
+            "oscript",
         ]
         .contains(language.id) || NativeBasicLanguage(rawValue: language.id) != nil {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。
