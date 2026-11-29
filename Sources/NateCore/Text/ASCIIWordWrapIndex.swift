@@ -536,7 +536,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         source: PlainHanLine,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard source.containsHanAndKana else {
+        guard source.containsHanAndKana, source.hanKanaMetrics == nil else {
             return nil
         }
         return try Self(text: text, range: range, columns: columns, narrow: nil, han: source, deadline: deadline)

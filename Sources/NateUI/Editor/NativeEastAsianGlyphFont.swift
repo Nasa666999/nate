@@ -11,7 +11,7 @@ struct NativeEastAsianGlyphFont {
         /// 业务作用：复验同一原标量在实际上下文及裁剪视口中的字形身份。
         /// 参数说明:
         /// - other: 同一原标量的另一份实际整形结果。
-        /// - allowsAlias: 复验显式级联视口时允许字形字体的描述对象由新级联生成。
+        /// - allowsAlias: 允许原生测量或显式级联使用不同字体描述对象，实际可绘字型必须相同。
         /// 返回：原生字形、步距及实际字体都一致时为真。
         func matches(_ other: Self, allowsAlias: Bool = false) -> Bool {
             guard glyph == other.glyph, advance == other.advance else {

@@ -672,7 +672,7 @@ extension EditorView {
                     }
                 }
                 if !rightToLeft, wrappingColumns == nil,
-                    let plain = measured.han, let first = plain.firstFullwidthKanaScalar,
+                    let plain = measured.han, let first = plain.firstFullwidthKanaScalar ?? plain.firstHanKanaScalar,
                     let self, self.wideTabKey(key.range) == key
                 {
                     let actual = EditorThemePresentation.baseFont(
@@ -681,13 +681,30 @@ extension EditorView {
                         language: self.language?.id,
                         adjustment: self.fontZoomAdjustment
                     )
-                    // 只有当前原生级联实际拥有两种宽度时才需要扫描全文，等步距保留共享正文捷径。
-                    if let metrics = NativeHanLineFont.fullwidthKana(from: actual, first: first)?.kanaMetrics,
+                    // 只有当前物理行的真实级联有多种宽度时才扫描全文，沿用本次布局的取消和截止。
+                    let measurement: (@Sendable () throws -> PlainHanLine?)?
+                    if plain.containsHanAndKana {
+                        if let metrics = NativeHanLineFont.hanAndKana(from: actual, first: first)?.hanKanaMetrics,
+                            !metrics.isUniform
+                        {
+                            measurement = { try plain.measuringHanAndKana(with: metrics, deadline: deadline) }
+                        }
+                        else {
+                            measurement = nil
+                        }
+                    }
+                    else if let metrics = NativeHanLineFont.fullwidthKana(from: actual, first: first)?.kanaMetrics,
                         !metrics.isUniform
                     {
-                        let index = Task.detached(priority: .userInitiated) {
+                        measurement = {
                             try plain.measuringFullwidthKana(with: metrics, deadline: deadline)
                         }
+                    }
+                    else {
+                        measurement = nil
+                    }
+                    if let measurement {
+                        let index = Task.detached(priority: .userInitiated, operation: measurement)
                         measured.han = try await withTaskCancellationHandler(
                             operation: { try await index.value },
                             onCancel: { index.cancel() }
@@ -1064,8 +1081,10 @@ extension EditorView {
         }
         else if snapshot.text.containsHanAndKana(in: range) {
             let lead = snapshot.text.text(in: ByteRange(range.lower, range.lower + 3))
+            // 当前软换行按等步距记录，字体宽度不同不能复用同一个列数。
             guard let first = lead.utf16.first,
-                let mix = NativeHanLineFont.hanAndKana(from: font, first: first)
+                let mix = NativeHanLineFont.hanAndKana(from: font, first: first),
+                mix.hanKanaMetrics?.isUniform == true
             else {
                 return (nil, nil)
             }

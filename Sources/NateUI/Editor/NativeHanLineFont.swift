@@ -22,7 +22,7 @@ struct NativeHanLineFont {
     let permitsExtensionA: Bool
     private let script: Script
     private var kana: NativeFullwidthKanaFont? = nil
-    private var hanKana: NativeEastAsianGlyphFont? = nil
+    private var hanKana: NativeHanKanaFont? = nil
     private static var measured: [Proof: Self] = [:]
     private static var rejected: Set<Proof> = []
 
@@ -156,18 +156,25 @@ struct NativeHanLineFont {
     /// 参数说明:
     /// - base: 当前编辑器实际基础字体。
     /// - first: 该物理行的首个完整原标量。
-    /// 返回：两种文字能用同一原生步距及稳定字形重排时提供字体证据，否则为空。
+    /// 返回：两种文字都能以实际步距和稳定级联字形重排时提供字体证据，否则为空。
     static func hanAndKana(from base: NSFont, first: UInt16) -> Self? {
         guard let proof = NativeHanKanaFont.resolve(from: base, first: first) else {
             return nil
         }
         return Self(
             font: proof.firstFont,
-            advance: proof.advance,
+            advance: proof.metrics.primaryAdvance,
             permitsExtensionA: false,
             script: .hanAndKana,
-            hanKana: proof.rendering
+            hanKana: proof
         )
+    }
+
+    /// 业务作用：向后台横向索引传递实际混排步距，原生字体对象留在主线程。
+    /// 参数说明: 无。
+    /// 返回：按当前真实段首证明的混排字宽，其它脚本为空。
+    var hanKanaMetrics: EastAsianGlyphMetrics? {
+        hanKana?.metrics
     }
 
     /// 业务作用：后台只使用当前物理行的真实假名字宽，不传递 AppKit 字体对象。
@@ -222,7 +229,7 @@ struct NativeHanLineFont {
     /// - value: 已读取的单个有界窗口属性字符串，其 UTF-16 坐标对应完整原字节。
     /// 返回：在原字节对应的显示范围设置已证实的级联，保留其它文字的原生字体属性。
     func apply(to value: NSMutableAttributedString) {
-        if let rendering = kana?.rendering ?? hanKana {
+        if let rendering = kana?.rendering ?? hanKana?.rendering {
             rendering.apply(to: value)
             return
         }

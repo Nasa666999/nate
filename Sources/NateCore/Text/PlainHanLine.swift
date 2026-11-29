@@ -14,7 +14,7 @@ public struct PlainHanLine: Sendable {
     private let sourceIdentity: UUID
     private let text: PieceTree
     private let checkpoints: [Int]
-    private var kanaDistances: FullwidthKanaDistances? = nil
+    private var glyphDistances: EastAsianGlyphDistances? = nil
     private static let interval = 1024
     public static let fullwidthPunctuation = Array("　、。〈〉《》「」『』【】〔〕！（），：；？［］｛｝".utf16)
     private static let punctuationScalars = Set(fullwidthPunctuation)
@@ -26,6 +26,8 @@ public struct PlainHanLine: Sendable {
     public static let fullwidthKanaScalars = fullwidthKanaRanges.flatMap {
         Array($0)
     }
+    public static let basicHanScalars = Array(UInt16(0x4E00)...UInt16(0x9FFF))
+    static let hanAndKanaScalars = fullwidthKanaScalars + basicHanScalars
 
     private enum UnsupportedText: Error {
         case scalar
@@ -208,10 +210,10 @@ public struct PlainHanLine: Sendable {
         try Self.requireTime(until: deadline)
         var measured = self
         if metrics.isUniform {
-            measured.kanaDistances = nil
+            measured.glyphDistances = nil
         }
         else {
-            measured.kanaDistances = try FullwidthKanaDistances(text: text, metrics: metrics, deadline: deadline)
+            measured.glyphDistances = try EastAsianGlyphDistances(text: text, metrics: metrics.glyphs, deadline: deadline)
         }
         return measured
     }
@@ -220,7 +222,40 @@ public struct PlainHanLine: Sendable {
     /// 参数说明: 无。
     /// 返回：该行已固定的双步距度量，固定步距行为空。
     public var fullwidthKanaMetrics: FullwidthKanaMetrics? {
-        kanaDistances?.metrics
+        guard containsOnlyFullwidthKana, let glyphDistances else {
+            return nil
+        }
+        return FullwidthKanaMetrics(glyphs: glyphDistances.metrics)
+    }
+
+    /// 业务作用：为汉字与全角假名混排行保留按实际段首测得的前缀宽度。
+    /// 参数说明:
+    /// - metrics: 当前原生字体已为整个许可集合确认的实际步距。
+    /// - deadline: 原文和字体度量共用的完整准备截止。
+    /// 返回：使用同一原文的完整宽度索引，同宽时沿用固定坐标，非混排行为空。
+    public func measuringHanAndKana(
+        with metrics: EastAsianGlyphMetrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard containsHanAndKana else {
+            return nil
+        }
+        try Self.requireTime(until: deadline)
+        var measured = self
+        if metrics.isUniform {
+            measured.glyphDistances = nil
+        }
+        else {
+            measured.glyphDistances = try EastAsianGlyphDistances(text: text, metrics: metrics, deadline: deadline)
+        }
+        return measured
+    }
+
+    /// 业务作用：使用背景混排索引前，原生视口复验当前真实字体的各个步距和原字形分组。
+    /// 参数说明: 无。
+    /// 返回：混排行采用的多步距表，同宽行及其它正文为空。
+    public var hanKanaMetrics: EastAsianGlyphMetrics? {
+        containsHanAndKana ? glyphDistances?.metrics : nil
     }
 
     /// 业务作用：保留物理行首对原生级联的决定权，裁剪视口不能以自己的首字代替。
@@ -302,15 +337,15 @@ public struct PlainHanLine: Sendable {
         return text.utf16Offset(byte: relative)
     }
 
-    /// 业务作用：原生行宽和窗口偏移使用实际已测字体距离，双步距假名使用已确认的原文字形计数。
+    /// 业务作用：原生行宽和窗口偏移使用实测字体距离，多步距行按原字形组整数计数。
     /// 参数说明:
     /// - character: 行首起算的真实 UTF-16 端点。
     /// - ascii: 已测的单个 ASCII 字形宽度。
     /// - han: 此行实际采用的全角字形步距。
     /// 返回：合法端点距完整行首的横坐标；无效端点或宽度为空。
     public func distance(through character: Int, ascii: Double, han: Double) -> Double? {
-        if let kanaDistances {
-            return kanaDistances.distance(through: character)
+        if let glyphDistances {
+            return glyphDistances.distance(through: character)
         }
         guard ascii.isFinite, han.isFinite,
             (0...4096).contains(ascii), (0...4096).contains(han), ascii > 0, han > 0,
@@ -328,8 +363,8 @@ public struct PlainHanLine: Sendable {
     /// - han: 此视图已测的全角字符的实测间距。
     /// 返回：不越过给定位置的实际 UTF-16 端点；未确认有效位置时为空。
     public func character(atOrBefore x: Double, ascii: Double, han: Double) -> Int? {
-        if let kanaDistances {
-            return kanaDistances.character(atOrBefore: x)
+        if let glyphDistances {
+            return glyphDistances.character(atOrBefore: x)
         }
         guard x.isFinite, x >= 0,
             let fullWidth = distance(through: characterCount, ascii: ascii, han: han), x <= fullWidth

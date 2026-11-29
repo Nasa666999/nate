@@ -228,7 +228,8 @@ final class LongLineWindow: LongLineProjection {
             let end = native.caret(at: upper)
             guard native.isSingleVisualLine, native.characterCount == upper,
                 abs(end.minX - start.minX - initialWidth) < 0.02,
-                abs(end.minY - start.minY) < 0.01
+                abs(end.minY - start.minY) < 0.01,
+                han?.provesHanKanaCarets(in: native) != false
             else {
                 return nil
             }
@@ -474,7 +475,8 @@ final class LongLineWindow: LongLineProjection {
                 context == 0 && !fullwidthKana || abs(end.minY - start.minY) < 0.01,
                 !fullwidthKana
                     || (candidate.characterCount == upper - lower
-                        && abs(candidate.height - native.height) < 0.02),
+                        && abs(candidate.height - native.height) < 0.02
+                        && han?.provesHanKanaCarets(in: candidate) != false),
                 combining == nil
                     || (candidate.characterCount == upper - lower
                         && abs(candidate.height - native.height) < 0.02)

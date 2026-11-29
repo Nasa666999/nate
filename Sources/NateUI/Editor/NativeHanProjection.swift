@@ -137,8 +137,11 @@ struct NativeHanProjection {
             source = .tabbed(tabbed)
         }
         else if let plain, let first = plain.firstHanKanaScalar {
-            // 未证明同一段首下汉字与假名共用步距时，不能用字符数换算原生远端位置。
-            guard let measured = NativeHanLineFont.hanAndKana(from: base, first: first) else {
+            // 背景步距及其所有字形分组必须对应当前段首和实际字体，旧配置不能换算远端位置。
+            guard let measured = NativeHanLineFont.hanAndKana(from: base, first: first),
+                let metrics = measured.hanKanaMetrics,
+                plain.hanKanaMetrics == (metrics.isUniform ? nil : metrics)
+            else {
                 return nil
             }
             source = .plain(plain, measured.advance)
@@ -216,6 +219,26 @@ struct NativeHanProjection {
             return line.containsOnlyFullwidthKana || line.containsHanAndKana
         }
         return false
+    }
+
+    /// 业务作用：验收混排视口的每个原生插入点，段末相同不能代替各个不同宽字形的位置。
+    /// 参数说明:
+    /// - layout: 已从同一原文裁剪的实际 TextKit 段落。
+    /// 返回：多步距混排的所有插入点一致，或当前正文没有该额外测量要求时为真。
+    func provesHanKanaCarets(in layout: LineLayout) -> Bool {
+        guard case .plain(let plain, _) = source, let metrics = plain.hanKanaMetrics else {
+            return true
+        }
+        guard let row = layout.nativeLines.first, row.lower == 0,
+            let positions = metrics.caretPositions(in: layout.content.rendered.string.utf16),
+            positions.count == row.upper + 1
+        else {
+            return false
+        }
+        let origin = row.caret(at: 0).minX
+        return positions.enumerated().allSatisfy { offset, position in
+            abs(row.caret(at: offset).minX - origin - position) < 0.04
+        }
     }
 
     /// 业务作用：裁剪进入相邻文字段时保留实际级联锚点，避免韩文或汉字的级联随视口发生变化。

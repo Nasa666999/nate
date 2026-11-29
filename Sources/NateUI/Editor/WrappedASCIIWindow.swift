@@ -147,7 +147,8 @@ final class WrappedASCIIWindow: LongLineProjection {
             // 视觉行必须继承实际物理行首的两种字形级联；同宽证据不足时不能沿用旧断点。
             guard wordIndex?.usesHanAndKanaFont == true, ideographs.range == range,
                 ideographs.matches(snapshot.text),
-                let measured = NativeHanLineFont.hanAndKana(from: actual, first: first)
+                let measured = NativeHanLineFont.hanAndKana(from: actual, first: first),
+                measured.hanKanaMetrics?.isUniform == true, ideographs.hanKanaMetrics == nil
             else {
                 return nil
             }
