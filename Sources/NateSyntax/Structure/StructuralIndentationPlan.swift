@@ -70,7 +70,7 @@ public struct StructuralIndentationPlan: Sendable {
                 || identifier == "tcl" || identifier == "verilog" || identifier == "erlang"
                 || identifier == "caml" || identifier == "haskell" || identifier == "gdscript"
                 || identifier == "visualprolog" || identifier == "baanc" || identifier == "oscript"
-                || identifier == "cobol"
+                || identifier == "cobol" || identifier == "vb"
                 || identifier == "postscript"
                 || fortran || lisp
                 || curly.contains(identifier))
@@ -188,6 +188,16 @@ public struct StructuralIndentationPlan: Sendable {
         }
         if identifier == "cobol" {
             actions = try COBOLIndentationPlan.actions(
+                snapshot: snapshot,
+                language: language,
+                ranges: ranges,
+                deadline: deadline,
+                permit: permit
+            )
+            return
+        }
+        if identifier == "vb" {
+            actions = try VisualBasicIndentationPlan.actions(
                 snapshot: snapshot,
                 language: language,
                 ranges: ranges,
