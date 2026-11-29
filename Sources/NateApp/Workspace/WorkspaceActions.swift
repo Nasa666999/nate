@@ -2,6 +2,7 @@ import AppKit
 import NateCore
 import NatePlatform
 import NateStorage
+import NateUI
 
 extension ApplicationController {
     /// 业务作用：批量关闭固定开始时的文档集合，逐个执行内容保护。
@@ -47,24 +48,69 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：按明确的逻辑行与字形列导航，软换行不改变真实位置。
+    /// 业务作用：原生跳转支持逻辑行列与原字节位置，确认时只使用打开表单时的真实文档和视图。
     /// 参数说明: 无。
-    /// 返回：将光标放到合法边界。
+    /// 返回：仅成功定位时登记宏动作；取消、范围无效或来源已改变时保留原选择。
     func gotoLine() {
-        guard let active, let value = SystemIntegration.prompt("跳转", "输入 行号 或 行号:列号（从 1 开始）", initial: "1")
+        // 候选先完整提交，才可固定原文、选择及实际正被编辑的窗口。
+        guard let window = mainWindow, window.editor.finishComposition(),
+            let (document, owner, editor) = quickFindContext(allowingStaleRectangle: true), owner === window
         else {
             return
         }
-        let parts = value.split(separator: ":").compactMap {
-            Int($0)
-        }
-        guard let requested = parts.first, requested > 0 else {
+        let revision = document.buffer.revision
+        let selection = editor.selectionGeneration
+        let recording = macroRecording ? macroRecordingGeneration : nil
+        let initial = String(document.buffer.text.lineNumber(at: editor.primarySelection?.head ?? 0) + 1)
+        guard
+            let value = SystemIntegration.prompt(
+                "跳转行或位置",
+                "输入行号或行号:列号，从 1 开始。输入 @ 后加数字可按 UTF-8 字节跳转，偏移从 0 开始。",
+                initial: initial
+            )
+        else {
             return
         }
-        let row = min(active.buffer.text.lineCount - 1, requested - 1)
-        let range = active.buffer.text.lineRange(row, includeEnding: false)
-        let prefix = active.buffer.text.text(in: range).prefix(max(0, (parts.count > 1 ? parts[1] : 1) - 1))
-        mainWindow?.editor.setCaret(range.lower + prefix.utf8.count)
+        // 模态期间后台或其它窗口可能已经改变源文档，旧位置不能沿同名标签或新修订继续。
+        guard !closing, active === document, mainWindow === window,
+            window.editor === editor, editor.document === document.buffer,
+            document.buffer.revision == revision, editor.selectionGeneration == selection
+        else {
+            return
+        }
+        do {
+            let destination = try DocumentJump(value)
+            if performDocumentJump(destination, in: editor), recording == macroRecordingGeneration {
+                appendRecordedMacroAction(.jump(destination))
+            }
+        }
+        catch {
+            window.status.stringValue = error.localizedDescription
+        }
+    }
+
+    /// 业务作用：直接跳转和宏播放共用同一真实编辑目标，计算完整后一次发布光标。
+    /// 参数说明:
+    /// - destination: 当前确认或播放的逻辑行列或实际字节位置。
+    /// - editor: 本次源文档的实际编辑视图。
+    /// 返回：成功取得真实位置及发布光标时为真；来源、编辑保护或位置无效时不改变选择。
+    func performDocumentJump(_ destination: DocumentJump, in editor: EditorView) -> Bool {
+        // 权限只来自当前窗口和正文实例，后台保护和未提交候选不允许被整行定位覆盖。
+        guard !closing, let window = mainWindow, window.editor === editor,
+            let document = active, editor.document === document.buffer,
+            !document.closing, !document.buffer.isEditingSuspended, !window.hasMarkedEditorInput
+        else {
+            return false
+        }
+        do {
+            let target = try destination.offset(in: document.buffer.text)
+            editor.setCaret(target)
+            return editor.primarySelection?.anchor == target && editor.primarySelection?.head == target
+        }
+        catch {
+            window.status.stringValue = error.localizedDescription
+            return false
+        }
     }
 
     /// 业务作用：统计用户当前全文及选区，不把字节与字符计数混为一项。

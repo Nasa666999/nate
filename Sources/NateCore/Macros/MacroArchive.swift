@@ -17,6 +17,7 @@ private struct LegacyMacroFields: Decodable {
     }
 
     let completion: Value<CompletionInputCommand>?
+    let jump: Value<DocumentJump>?
     let pairInput: Value<PairInputCommand>?
     let clipboardCopy: ClipboardCopy?
     let search: Value<MacroSearchAction>?
@@ -56,6 +57,17 @@ public enum MacroArchive {
             try budget.check()
             try action.validateSupport()
             switch action {
+            case .jump(let destination):
+                writer.unsigned(UInt8(9))
+                switch destination {
+                case .line(let row, let column):
+                    writer.unsigned(UInt8(0))
+                    writer.unsigned(UInt64(row))
+                    writer.unsigned(UInt64(column))
+                case .byteOffset(let offset):
+                    writer.unsigned(UInt8(1))
+                    writer.unsigned(UInt64(offset))
+                }
             case .completion(let command):
                 guard
                     command.prefix.utf8.count + command.replacement.utf8.count <= maximumBytes
@@ -189,6 +201,22 @@ public enum MacroArchive {
             try budget.check()
             let action: MacroAction
             switch try reader.unsigned(UInt8.self) {
+            case 9:
+                let kind = try reader.unsigned(UInt8.self)
+                guard let position = Int(exactly: try reader.unsigned(UInt64.self)) else {
+                    throw MacroArchiveError.unsupportedFormat
+                }
+                switch kind {
+                case 0:
+                    guard let column = Int(exactly: try reader.unsigned(UInt64.self)) else {
+                        throw MacroArchiveError.unsupportedFormat
+                    }
+                    action = .jump(.line(position, column: column))
+                case 1:
+                    action = .jump(.byteOffset(position))
+                default:
+                    throw MacroArchiveError.unsupportedFormat
+                }
             case 8:
                 let prefixSize = Int(try reader.unsigned(UInt32.self))
                 guard prefixSize <= CompletionInputCommand.maximumPrefixBytes,
@@ -322,6 +350,16 @@ public enum MacroArchive {
             let saved = decoded[index]
             let action: MacroAction
             switch kind {
+            case "jump":
+                guard Set(fields.keys) == ["_0"], let encoded = fields["_0"] as? [String: Any],
+                    encoded.count == 1, let (unit, parameters) = encoded.first,
+                    let position = parameters as? [String: Any], let jump = saved.jump,
+                    unit == "line" && Set(position.keys) == ["_0", "column"]
+                        || unit == "byteOffset" && Set(position.keys) == ["_0"]
+                else {
+                    throw MacroArchiveError.unsupportedFormat
+                }
+                action = .jump(jump._0)
             case "completion":
                 guard Set(fields.keys) == ["_0"], let command = fields["_0"] as? [String: Any],
                     Set(command.keys) == ["prefix", "replacement"], let literal = saved.completion

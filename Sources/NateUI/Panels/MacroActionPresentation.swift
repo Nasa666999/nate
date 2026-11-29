@@ -8,6 +8,13 @@ public enum MacroActionPresentation {
     /// 返回：用于列表的有界说明；完整内容另由详情读取。
     public static func summary(_ action: MacroAction) -> String {
         switch action {
+        case .jump(let destination):
+            switch destination {
+            case .line(let row, let column):
+                return "跳转至第 \(row) 行、第 \(column) 列"
+            case .byteOffset(let offset):
+                return "跳转至 UTF-8 字节偏移 \(offset)"
+            }
         case .completion(let command):
             let preview = String(String.UnicodeScalarView(command.replacement.unicodeScalars.prefix(60)))
             return "确认补全 · " + visible(preview)
@@ -61,6 +68,8 @@ public enum MacroActionPresentation {
     /// 返回：包含原始 Unicode、NUL 与换行身份的只读详情，不取得播放资格。
     public static func detail(_ action: MacroAction) -> String {
         switch action {
+        case .jump:
+            return summary(action) + "\n按播放时的当前正文计算位置。字节边界无效时停止后续动作。"
         case .completion(let command):
             return "确认补全\n使用播放时当前光标之前的相同原始前缀。\n\n前缀：\n" + visible(command.prefix)
                 + "\n\n确认原文：\n" + visible(command.replacement)

@@ -186,6 +186,11 @@ extension ApplicationController {
                     return
                 }
                 switch action {
+                case .jump(let destination):
+                    searchContinuation = nil
+                    guard performDocumentJump(destination, in: editor) else {
+                        return
+                    }
                 case .completion(let command):
                     searchContinuation = nil
                     guard editor.submitCompletion(command) else {

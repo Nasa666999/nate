@@ -10,6 +10,7 @@ public enum MacroAction: Codable, Sendable {
     case clipboardCopy(cutting: Bool, copyLineWithoutSelection: Bool)
     case pairInput(PairInputCommand)
     case completion(CompletionInputCommand)
+    case jump(DocumentJump)
 
     /// 业务作用：临时录制和命名宏统一估计原文及片段索引占用，空片段也必须计入保留容量。
     /// 参数说明: 无。
@@ -22,7 +23,7 @@ public enum MacroAction: Codable, Sendable {
             bytes +=
                 command.pair.opening.utf8.count + command.pair.closing.utf8.count + command.input.utf8.count
         case .input(let text), .command(let text): bytes += text.utf8.count
-        case .editor, .clipboardCopy: break
+        case .editor, .clipboardCopy, .jump: break
         case .search(let action):
             bytes += action.options.query.utf8.count + action.options.replacement.utf8.count
         case .lineSort(let options): bytes += options.localeIdentifier.utf8.count
@@ -43,6 +44,8 @@ public enum MacroAction: Codable, Sendable {
         switch self {
         case .search(let action):
             try action.validateSupport()
+        case .jump(let destination):
+            try destination.validate()
         case .input(let text):
             guard text.utf8.count <= 64 * 1024 * 1024 else {
                 throw NateError.message("宏输入超过单次 64 MiB 预算。")

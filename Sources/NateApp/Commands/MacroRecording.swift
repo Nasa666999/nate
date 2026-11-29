@@ -122,7 +122,7 @@ extension ApplicationController {
             return
         }
         let quiet: Set<String> = [
-            "recordMacro", "save", "saveAll", "saveAs", "saveCopy", "fileTasks",
+            "recordMacro", "save", "saveAll", "saveAs", "saveCopy", "fileTasks", "goto",
             "find", "replace", "findFiles", "findProjects", "findMark", "findNext", "findPrevious",
             "pasteAsPlainText", "clipboardHistory", "cancelClipboard", "macroLibrary",
             "pasteHTMLSource", "pasteRTFSource", "pasteBinary", "copyBinary", "cutBinary",
