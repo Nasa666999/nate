@@ -9,6 +9,14 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        // VHDL 的块注释和跨行字符证据只能随原词表和同一份固定正文传播。
+        guard state.vhdl.rules == nil || language.id == "vhdl" else {
+            state.diagnostic = "词法语言已改变，不能继续 VHDL 的原状态。"
+            return []
+        }
+        if language.id == "vhdl" {
+            return rowHighlight(text, base: base, rules: vhdlRules, cache: \.vhdl, state: &state)
+        }
         // 原生嵌套注释和跨行字面只属于当前 Nim 规则及同一份冻结正文。
         guard state.nim.rules == nil || language.id == "nim" else {
             state.diagnostic = "词法语言已改变，不能继续 Nim 的原状态。"
