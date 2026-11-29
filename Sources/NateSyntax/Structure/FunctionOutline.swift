@@ -170,9 +170,25 @@ private struct OutlineScanner {
         }
         var globals: [FunctionSymbol] = []
         if let rule = definition.functionRule {
-            globals = try functions(rule, within: full).filter {
-                symbol in
-                owner(of: symbol.range.lower, containers: containers, parents: parents) == nil
+            if definition.usesBundledPresentation, !containers.isEmpty {
+                // 随包混合规则只在顶层类之间搜索全局声明，避免类内匹配跨到下个作用域。
+                var start = full.lower
+                for (index, container) in containers.enumerated() where parents[index] == nil {
+                    try checkpoint()
+                    if start < container.body.lower {
+                        globals += try functions(rule, within: ByteRange(start, container.body.lower))
+                    }
+                    start = container.body.upper
+                }
+                if start < full.upper {
+                    globals += try functions(rule, within: ByteRange(start, full.upper))
+                }
+            }
+            else {
+                globals = try functions(rule, within: full).filter {
+                    symbol in
+                    owner(of: symbol.range.lower, containers: containers, parents: parents) == nil
+                }
             }
         }
         var roots = containers.indices.filter {
