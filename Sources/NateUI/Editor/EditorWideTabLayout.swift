@@ -390,6 +390,13 @@ extension EditorView {
                             permitsTablessMixedText: true,
                             deadline: deadline
                         )
+                            ?? (mixedTabGrid != nil
+                                ? HanTabColumns.mixedCombining(
+                                    text: snapshot.text,
+                                    range: key.range,
+                                    metrics: grid,
+                                    deadline: deadline
+                                ) : nil)
                     {
                         let wrapped: ASCIIWordWrapIndex?
                         if let mixed = wrappingColumns.mixedHan, tabs.hasFullWidthCharacters {

@@ -34,8 +34,13 @@ public struct HanTabColumns: Sendable {
         /// 参数说明:
         /// - units: 从视觉行首读取的有界原始 UTF-16 字符。
         /// - usesHangulFont: 第二字距采用当前索引证明的预组韩文步距时为真。
-        /// 返回：实际行首到行尾的距离；字形超出已支持的独立标量范围时为空。
-        public func visualWidth(of units: String.UTF16View, usesHangulFont: Bool = false) -> Double? {
+        /// - containsCombining: 视觉行来自已完整确认的窄字形与汉字混排，附标宽度由基字母承担。
+        /// 返回：实际行首到行尾的距离，出现超出同源字形资格的原文时为空。
+        public func visualWidth(
+            of units: String.UTF16View,
+            usesHangulFont: Bool = false,
+            containsCombining: Bool = false
+        ) -> Double? {
             guard units.count <= ASCIIWordWrapIndex.maximumRowBytes else {
                 return nil
             }
@@ -51,6 +56,9 @@ public struct HanTabColumns: Sendable {
                 else if usesHangulFont ? PlainHanLine.isHangulSyllable(unit) : PlainHanLine.usesHanFont(unit)
                 {
                     cursor.addHan()
+                }
+                else if containsCombining, !usesHangulFont, (0x0300...0x036F).contains(unit) {
+                    cursor.addCombiningMark()
                 }
                 else {
                     return nil

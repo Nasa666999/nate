@@ -39,13 +39,14 @@ extension ASCIIWordWrapIndex {
                 try requireMixedHanRowStart(at: start)
                 return try nextMixedHanRow(after: start, metrics: metrics)
             }
-            if case .mixedHanTabs(let metrics, let grid, let contentEnd, _) = script {
+            if case .mixedHanTabs(let metrics, let grid, let contentEnd, _, let containsCombining) = script {
                 try requireMixedHanRowStart(at: start)
                 return try nextMixedHanTabbedRow(
                     after: start,
                     metrics: metrics,
                     grid: grid,
-                    contentEnd: contentEnd
+                    contentEnd: contentEnd,
+                    containsCombining: containsCombining
                 )
             }
             if case .tabbed(let width, let contentEnd, let narrowLetters) = script {
@@ -554,18 +555,20 @@ extension ASCIIWordWrapIndex {
             return (end, Int((pixels / metrics.asciiAdvance).rounded(.up)))
         }
 
-        /// 业务作用：窄字和全角字形保留各自的实测距离，真实 Tab 按每条视觉行的原点停靠。
+        /// 业务作用：窄字和全角字形保留各自的实测距离，视觉行同时保留完整附标和实际 Tab。
         /// 参数说明:
         /// - start: 当前视觉行实际原字节起点。
         /// - metrics: 当前容器宽度及两种字体实测步距。
         /// - grid: 该语言采用的原生制表网格。
         /// - contentEnd: 完整逻辑行最后一个非空白的原字节端点。
+        /// - containsCombining: 当前原文具有完整窄组合字形时为真。
         /// 返回：视觉行的完整原字节终点及能覆盖实际宽度的列数。
         private mutating func nextMixedHanTabbedRow(
             after start: Int,
             metrics: MixedHanWrapMetrics,
             grid: HanTabColumns.Metrics,
-            contentEnd: Int
+            contentEnd: Int,
+            containsCombining: Bool
         ) throws -> (end: Int, cells: Int) {
             var cursor = HanTabColumns.Cursor()
             var lastBreak: HanTabColumns.Cursor?
@@ -578,18 +581,33 @@ extension ASCIIWordWrapIndex {
                 let leading = byte(at: position)
                 let glyph = leading == 9 ? (wide: false, blank: true) : try mixedHanGlyph(at: position)
                 var following = cursor
-                following.advance(leading, using: grid)
+                advanceMixedHanGlyph(
+                    after: start,
+                    in: &following,
+                    grid: grid,
+                    containsCombining: containsCombining
+                )
                 if following.distance(using: grid) > metrics.width {
                     if leading == 9 {
                         if position == start {
                             // 容器窄于一次制表停靠时，首个 Tab 仍占真实距离，后续视觉行重新起算。
-                            cursor = try mixedHanTabWhitespace(after: start, fitted: following, grid: grid)
+                            cursor = try mixedHanTabWhitespace(
+                                after: start,
+                                fitted: following,
+                                grid: grid,
+                                containsCombining: containsCombining
+                            )
                         }
                         break
                     }
                     if position > start {
                         if glyph.blank || punctuation != nil {
-                            cursor = try mixedHanTabWhitespace(after: start, fitted: cursor, grid: grid)
+                            cursor = try mixedHanTabWhitespace(
+                                after: start,
+                                fitted: cursor,
+                                grid: grid,
+                                containsCombining: containsCombining
+                            )
                         }
                         else if let lastBreak {
                             cursor = lastBreak
@@ -615,11 +633,13 @@ extension ASCIIWordWrapIndex {
         /// - start: 当前真实视觉行首。
         /// - fitted: 容器已接纳的字形；首个 Tab 大于容器时也包含其实际宽度。
         /// - grid: 该视觉行采用的实际制表停靠距离。
+        /// - containsCombining: 原文具有已验证的完整窄组合字形时为真。
         /// 返回：原生断点及同一段落上的完整像素前缀，缺少可靠断点时终止整行投影。
         private mutating func mixedHanTabWhitespace(
             after start: Int,
             fitted: HanTabColumns.Cursor,
-            grid: HanTabColumns.Metrics
+            grid: HanTabColumns.Metrics,
+            containsCombining: Bool
         ) throws -> HanTabColumns.Cursor {
             var trailing = fitted
             try appendMixedHanWhitespace(to: &trailing, lineStart: start, grid: grid)
@@ -635,9 +655,41 @@ extension ASCIIWordWrapIndex {
             // 回退到词间断点时，不能沿用其后的真实制表距离；从本行原点重放到最后已确认端点。
             var result = boundary < hard ? HanTabColumns.Cursor() : fitted
             while start + result.byte < boundary {
-                result.advance(byte(at: start + result.byte), using: grid)
+                advanceMixedHanGlyph(
+                    after: start,
+                    in: &result,
+                    grid: grid,
+                    containsCombining: containsCombining
+                )
+            }
+            // 原生分词回退必须落在同一个确认的字形端点，任何不完整端点均不得加入视觉行索引。
+            guard start + result.byte == boundary else {
+                throw Refusal.character
             }
             return result
+        }
+
+        /// 业务作用：计算候选字形占位时一次消费全部附标，使宽度断点和真实制表不切开原字形。
+        /// 参数说明:
+        /// - start: 当前视觉行原字节起点。
+        /// - cursor: 本行迄今确认的像素、字符和原字节前缀。
+        /// - grid: 两种已测字距及该语言实际制表宽度。
+        /// - containsCombining: 当前原文已确认附标归属时为真。
+        /// 返回：推进一个完整字形，附标只增加字符和原字节端点。
+        private mutating func advanceMixedHanGlyph(
+            after start: Int,
+            in cursor: inout HanTabColumns.Cursor,
+            grid: HanTabColumns.Metrics,
+            containsCombining: Bool
+        ) {
+            cursor.advance(byte(at: start + cursor.byte), using: grid)
+            if containsCombining {
+                while start + cursor.byte < range.upper,
+                    PlainCombiningLine.isMarkLead(byte(at: start + cursor.byte))
+                {
+                    cursor.addCombiningMark()
+                }
+            }
         }
 
         /// 业务作用：将可留在视觉行末的空白计入实际横向距离并保留原字节容量门禁。
@@ -684,7 +736,7 @@ extension ASCIIWordWrapIndex {
             }
             let usesHangulFont: Bool
             switch script {
-            case .mixedHan(let metrics), .mixedHanTabs(let metrics, _, _, _):
+            case .mixedHan(let metrics), .mixedHanTabs(let metrics, _, _, _, _):
                 usesHangulFont = metrics.usesHangulFont
             default:
                 usesHangulFont = false

@@ -149,8 +149,8 @@ extension LineLayout {
             return nil
         }
         let mixedGrid: HanTabColumns.Metrics?
-        if let mixedHan, tabWidth != nil || narrowLetters {
-            // 预组窄字母和全角字形的 UTF-8 长度不同，混排行须按标量确认字体。无 Tab 时网格不参与宽度。
+        if let mixedHan, tabWidth != nil || narrowLetters || combiningLetters {
+            // 窄字母与附标和汉字宽度分别计量，附标不改变基字母已占用的位置。
             guard
                 let grid = HanTabColumns.Metrics(
                     asciiAdvance: mixedHan.asciiAdvance,
@@ -226,13 +226,14 @@ extension LineLayout {
                     guard tabWidth != nil || !units.contains(9),
                         let distance = mixedGrid.visualWidth(
                             of: units,
-                            usesHangulFont: mixedHan.usesHangulFont
+                            usesHangulFont: mixedHan.usesHangulFont,
+                            containsCombining: combiningLetters
                         )
                     else {
                         return nil
                     }
                     hasHan =
-                        narrowLetters
+                        narrowLetters || combiningLetters
                         ? units.contains(where: PlainHanLine.usesHanFont) : indexed.count != count
                     rowWidth = CGFloat(distance)
                 }

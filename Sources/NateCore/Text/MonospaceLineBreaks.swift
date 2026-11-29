@@ -4,6 +4,7 @@ import Foundation
 struct MonospaceLineBreaks: Sendable {
     let range: ByteRange
     private let pageEnds: [Int]
+    private let protectsCombining: Bool
     private static let pageBytes = 32_768
     private static let boundarySearchBytes = 8192
 
@@ -14,6 +15,7 @@ struct MonospaceLineBreaks: Sendable {
     /// - allowsNarrowLetters: 正文已完整确认可含独立的两字节窄字母时为真。
     /// - allowsFullwidth: 同一正文已确认可含基本统一汉字和指定的全角标点时为真。
     /// - usesHangulFont: 已确认的全角字形属于预组韩文音节时为真，用实际音节边界选择分词页。
+    /// - protectsCombining: 原文含已验证的窄组合字形，分页须保留基字母和全部附标。
     /// - deadline: 本次完整断行工作共享的截止。
     /// 返回：所有页边均已确认时提供索引，缺少可靠页边时不发布部分证据。
     init?(
@@ -22,6 +24,7 @@ struct MonospaceLineBreaks: Sendable {
         allowsNarrowLetters: Bool,
         allowsFullwidth: Bool = false,
         usesHangulFont: Bool = false,
+        protectsCombining: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         var ends: [Int] = []
@@ -43,7 +46,8 @@ struct MonospaceLineBreaks: Sendable {
                     in: sample,
                     allowsNarrowLetters: allowsNarrowLetters,
                     allowsFullwidth: allowsFullwidth,
-                    usesHangulFont: usesHangulFont
+                    usesHangulFont: usesHangulFont,
+                    protectsCombining: protectsCombining
                 )
             else {
                 return nil
@@ -52,6 +56,7 @@ struct MonospaceLineBreaks: Sendable {
             ends.append(lower)
         }
         self.range = range
+        self.protectsCombining = protectsCombining
         pageEnds = ends
     }
 
@@ -61,14 +66,20 @@ struct MonospaceLineBreaks: Sendable {
     /// - allowsNarrowLetters: 范围已由同一原文确认两字节窄字母时为真。
     /// - allowsFullwidth: 原文已确认基本统一汉字可以和受支持的窄字形共同确定页边时为真。
     /// - usesHangulFont: 全角字形使用已确认的预组韩文音节身份。
+    /// - protectsCombining: 当前原文按完整组合字形确认分页范围时为真。
     /// 返回：从样本起点计的真实分页端点；缺少完整周边证据时为空。
     private static func stableBoundary(
         in sample: [UInt8],
         allowsNarrowLetters: Bool,
         allowsFullwidth: Bool,
-        usesHangulFont: Bool
+        usesHangulFont: Bool,
+        protectsCombining: Bool
     ) -> Int? {
         for current in stride(from: sample.count - 1, through: 2, by: -1) {
+            // 可用分页点必须在实际字形之间，不能把合法附标变成下一原生分词页的首字。
+            if protectsCombining, PlainCombiningLine.isMarkLead(sample[current]) {
+                continue
+            }
             if allowsFullwidth {
                 let previousIsHan = isFullwidthLetter(
                     in: sample,
@@ -105,6 +116,13 @@ struct MonospaceLineBreaks: Sendable {
             var previous = current - 1
             while previous > 0, sample[previous] == 32 || sample[previous] == 9 {
                 previous -= 1
+            }
+            if protectsCombining {
+                while previous >= 2, (128...191).contains(sample[previous]),
+                    PlainCombiningLine.isMarkLead(sample[previous - 1])
+                {
+                    previous -= 2
+                }
             }
             if allowsNarrowLetters, (128...191).contains(sample[previous]), previous > 0 {
                 // 样本可能从 UTF-8 中间开始，只有可见完整前驱才能证明分页端点。
@@ -231,7 +249,12 @@ struct MonospaceLineBreaks: Sendable {
                     throw NateError.message("等宽标点断行的原生范围与源正文不一致。")
                 }
                 consumed += span.length
-                accepted.append(page.lower + (byteOffsets.isEmpty ? consumed : byteOffsets[consumed]))
+                let boundary = page.lower + (byteOffsets.isEmpty ? consumed : byteOffsets[consumed])
+                if !source.protectsCombining || boundary == page.upper
+                    || text.byte(at: boundary).map(PlainCombiningLine.isMarkLead) != true
+                {
+                    accepted.append(boundary)
+                }
             }
             // 原生分词结果必须完整覆盖一页，缺少后继边界不能当成页面原有的可断行位置。
             guard consumed == unitCount else {

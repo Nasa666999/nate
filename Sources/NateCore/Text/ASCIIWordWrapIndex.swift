@@ -33,7 +33,13 @@ public struct ASCIIWordWrapIndex: Sendable {
         case narrow
         case han
         case mixedHan(MixedHanWrapMetrics)
-        case mixedHanTabs(MixedHanWrapMetrics, HanTabColumns.Metrics, contentEnd: Int, containsTab: Bool)
+        case mixedHanTabs(
+            MixedHanWrapMetrics,
+            HanTabColumns.Metrics,
+            contentEnd: Int,
+            containsTab: Bool,
+            containsCombining: Bool
+        )
         case tabbed(width: Int, contentEnd: Int, narrowLetters: Bool)
         case combining(width: Int?, contentEnd: Int)
         case hebrew(HebrewWrapMetrics, markLimit: Int)
@@ -62,7 +68,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         if case .tabbed(let width, _, _) = script {
             return width
         }
-        if case .mixedHanTabs(_, let metrics, _, true) = script {
+        if case .mixedHanTabs(_, let metrics, _, true, _) = script {
             return metrics.tabWidth
         }
         if case .combining(let width, _) = script {
@@ -728,7 +734,13 @@ public struct ASCIIWordWrapIndex: Sendable {
                     includesFullwidthSpace: true,
                     deadline: deadline
                 )
-                script = .mixedHanTabs(mixedHan, grid, contentEnd: end, containsTab: narrowTabs.containsTab)
+                script = .mixedHanTabs(
+                    mixedHan,
+                    grid,
+                    contentEnd: end,
+                    containsTab: narrowTabs.containsTab,
+                    containsCombining: narrowTabs.combiningLine != nil
+                )
             }
             else {
                 guard !narrowTabs.hasFullWidthCharacters, !narrowTabs.narrowScalars.isEmpty else {
@@ -744,6 +756,7 @@ public struct ASCIIWordWrapIndex: Sendable {
             }
             script = .ascii
         }
+        let clusters = combining ?? narrowTabs?.combiningLine
         let punctuation: MonospaceLineBreaks?
         let fullwidthPunctuation = mixedHan != nil && han?.containsFullwidthPunctuation == true
         if allowsPunctuation || fullwidthPunctuation {
@@ -751,9 +764,10 @@ public struct ASCIIWordWrapIndex: Sendable {
                 let pages = try MonospaceLineBreaks(
                     text: text,
                     range: range,
-                    allowsNarrowLetters: narrow != nil || narrowTabs != nil || combining != nil,
+                    allowsNarrowLetters: narrow != nil || narrowTabs != nil || clusters != nil,
                     allowsFullwidth: mixedHan != nil,
                     usesHangulFont: mixedHan?.usesHangulFont == true,
+                    protectsCombining: clusters != nil,
                     deadline: deadline
                 )
             else {
@@ -791,7 +805,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                         of: ByteRange(start, next.end),
                         in: text,
                         metrics: mixedHan,
-                        containsNarrowLetters: !narrowScalars.isEmpty
+                        containsNarrowLetters: !narrowScalars.isEmpty || clusters != nil
                     )
                 }
                 start = next.end
@@ -823,8 +837,8 @@ public struct ASCIIWordWrapIndex: Sendable {
             han?.characterCount ?? narrow?.characterCount ?? narrowTabs?.characterCount
             ?? combining?.characterCount ?? hebrewCharacters ?? range.count
         self.narrowScalars = narrowScalars
-        combiningPairs = combining?.combiningPairs ?? []
-        combiningTriples = combining?.combiningTriples ?? []
+        combiningPairs = clusters?.combiningPairs ?? []
+        combiningTriples = clusters?.combiningTriples ?? []
         usesFullWidthFont = script == .han
         containsExtendedIdeographs =
             han?.containsExtendedIdeographs == true || narrowTabs?.containsExtendedIdeographs == true
@@ -966,7 +980,8 @@ public struct ASCIIWordWrapIndex: Sendable {
                     of: ByteRange(start, next.end),
                     in: text,
                     metrics: mixedHanMetrics,
-                    containsNarrowLetters: !narrowScalars.isEmpty
+                    containsNarrowLetters: !narrowScalars.isEmpty || !combiningPairs.isEmpty
+                        || !combiningTriples.isEmpty
                 )
             else {
                 return nil
@@ -998,7 +1013,8 @@ public struct ASCIIWordWrapIndex: Sendable {
                     of: ByteRange(start, next.end),
                     in: text,
                     metrics: mixedHanMetrics,
-                    containsNarrowLetters: !narrowScalars.isEmpty
+                    containsNarrowLetters: !narrowScalars.isEmpty || !combiningPairs.isEmpty
+                        || !combiningTriples.isEmpty
                 )
             else {
                 return nil
@@ -1017,7 +1033,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// - row: 已完整确认的视觉行原字节范围。
     /// - text: 原不可变正文。
     /// - metrics: 同一容器和字体的真实度量。
-    /// - containsNarrowLetters: 完整逻辑行可包含独立的双字节窄字母时为真。
+    /// - containsNarrowLetters: 逻辑行含两字节窄字母或附标，需单独辨别真正的全角字形时为真。
     /// 返回：全为窄字形或含全角字形的真实行高，原端点无效时终止。
     private static func height(
         of row: ByteRange,
