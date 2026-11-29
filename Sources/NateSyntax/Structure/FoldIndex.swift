@@ -30,7 +30,7 @@ public struct FoldIndex: Sendable {
             "python", "ini", "props", "diff", "registry", "ihex", "tex", "latex", "yaml", "lua", "mssql",
             "sql", "toml", "cmake", "pascal", "asm", "fortran", "fortran77", "autoit", "bash", "xml", "html",
             "ruby", "escript", "rebol", "avs", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis",
-            "nim", "vhdl", "tcl", "verilog", "erlang",
+            "nim", "vhdl", "tcl", "verilog", "erlang", "postscript",
         ]
         .contains(
             language?.id ?? ""
@@ -112,6 +112,9 @@ public struct FoldIndex: Sendable {
         }
         else if let language, language.id == "erlang" {
             candidates = try ErlangFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
+        }
+        else if let language, language.id == "postscript" {
+            candidates = try PostScriptFolding.regions(snapshot: snapshot, language: language, deadline: deadline)
         }
         else if let language, language.id == "tcl" {
             candidates = try TclFolding.regions(snapshot: snapshot, language: language, deadline: deadline)

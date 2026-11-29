@@ -352,5 +352,13 @@
     "licenseFile": "Lexilla-LICENSE.txt",
     "authors": ["Luke Rasmussen"],
     "implementation": "SAS 词表、物理行注释、宏及字面识别的 Swift 适配"
+  },
+  "postScriptLexing": {
+    "project": "Lexilla",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9/lexilla/lexers/LexPS.cxx",
+    "license": "License for Lexilla, Scintilla, and SciTE",
+    "licenseFile": "Lexilla-LICENSE.txt",
+    "authors": ["Nigel Hathaway"],
+    "implementation": "PostScript 文档结构注释、名称、进制和字面的 Swift 适配"
   }
 }

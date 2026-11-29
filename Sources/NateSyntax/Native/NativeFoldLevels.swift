@@ -10,12 +10,14 @@ enum NativeFoldLevels {
     /// - metadata: 一个固定原始物理行对应一个原生层级及标志。
     /// - tree: 产生这些层级的同一不可变正文。
     /// - languageName: 已选且可在诊断中展示的内置语言名称。
+    /// - compact: 白空行参与折叠；遇到更低层级时让最后一个白空行保留在外层。
     /// - budget: 原生折叠和范围验证共享的额度。
     /// 返回：按行首排序的最多 65536 个范围；来源长度和工作配额不符时抛错。
     static func regions(
         metadata: [Int],
         tree: PieceTree,
         languageName: String,
+        compact: Bool = false,
         budget: inout ANSILexingBudget
     ) throws -> [FoldRegion] {
         guard metadata.count == tree.lineCount else {
@@ -26,9 +28,17 @@ enum NativeFoldLevels {
         for (line, entry) in metadata.enumerated() {
             try budget.consume()
             let level = entry & numberMask
-            while let previous = open.last, level <= metadata[previous] & numberMask {
-                ends[previous] = line - 1
-                open.removeLast()
+            if !compact || entry & whiteFlag == 0 {
+                while let previous = open.last, level <= metadata[previous] & numberMask {
+                    var end = line - 1
+                    if compact, level < metadata[previous] & numberMask, end > previous,
+                        metadata[end] & whiteFlag != 0
+                    {
+                        end -= 1
+                    }
+                    ends[previous] = end
+                    open.removeLast()
+                }
             }
             if entry & headerFlag != 0 {
                 open.append(line)
