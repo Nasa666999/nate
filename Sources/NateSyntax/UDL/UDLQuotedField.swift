@@ -105,7 +105,7 @@ struct UDLQuotedField {
     /// - input: 固定正文的有界原字节窗口。
     /// - ends: 明确前向规则的结束外观。
     /// - budget: 本行共同执行资格。
-    /// 返回：完整匹配的源字节长度，尚未取得终止证据时为空。
+    /// 返回：匹配后按原生标量步进发布的完整字节长度，尚未取得终止证据时为空。
     func match(bytes: [UInt8], offset: Int, input: UDLWordInput, ends: Set<UInt8>, budget: UDLScanBudget)
         throws -> Int?
     {
@@ -121,6 +121,7 @@ struct UDLQuotedField {
             return nil
         }
         var longest: Int?
+        var longestSource = 0
         for pattern in groups[group] {
             var position = 0
             var matched = true
@@ -170,6 +171,7 @@ struct UDLQuotedField {
             else {
                 continue
             }
+            var extendedUnicode = false
             if prefix, Self.whitespace(ending, mode: 11), let mode = pattern.separators.last {
                 var next = position
                 while let byte = try input.byte(at: next), Self.whitespace(byte, mode: mode) {
@@ -179,14 +181,23 @@ struct UDLQuotedField {
                 while let byte = try input.byte(at: next), !Self.whitespace(byte, mode: mode),
                     !ends.contains(byte)
                 {
+                    extendedUnicode = extendedUnicode || byte >= 128
                     next += 1
                 }
                 if next > wordStart {
                     position = next
                 }
             }
-            if longest == nil || position > (longest ?? 0) {
-                longest = position
+            if position > longestSource {
+                longestSource = position
+                let head = pattern.parts[0]
+                if extendedUnicode, head.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) {
+                    // 多词前缀在首个 ASCII 词后取得步数。原生读头按标量前进，不能在扩展词的原始字节中间发布。
+                    longest = try input.advanceScalars(position - head.count, from: head.count)
+                }
+                else {
+                    longest = position
+                }
             }
         }
         return longest

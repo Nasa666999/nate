@@ -61,4 +61,28 @@ final class UDLWordInput {
         }
         return following[position - available]
     }
+
+    /// 业务作用：原生短语的向前步数按字节确定，随后沿完整 UTF-8 标量推进到实际发布位置。
+    /// 参数说明:
+    /// - count: 来自已确认原生短语分隔点的前进步数。
+    /// - start: 第一个词结束后的原始标量边界，坐标相对短语起点。
+    /// 返回：同一正文中可安全发布的相对字节端点；达到真实末尾时停止，预算失效时抛错。
+    func advanceScalars(_ count: Int, from start: Int) throws -> Int {
+        var position = start
+        for _ in 0..<count {
+            guard let first = try byte(at: position) else {
+                break
+            }
+            if first < 128 {
+                position += 1
+            }
+            else if first < 224 {
+                position += 2
+            }
+            else {
+                position += first < 240 ? 3 : 4
+            }
+        }
+        return position
+    }
 }
