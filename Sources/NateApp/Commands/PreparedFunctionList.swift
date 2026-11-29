@@ -65,10 +65,12 @@ struct PreparedFunctionList: Sendable {
                 throw NateError.message("函数列表执行缺失已验证的表达式。")
             }
             do {
+                // 名称链和类内规则各自拥有实际目标终点，不能以随后正文替代本层断言的边界。
                 return try input.structureRanges(
                     pattern,
                     in: scope,
                     firstOnly: first,
+                    limitsContextToScope: true,
                     permit: { ContinuousClock.now < deadline }
                 )
             }

@@ -36,14 +36,16 @@ extension PreparedSearchInput {
     /// 业务作用：重复提取结构名称时复用同一已校验的表达式，只保留可回到原正文的非空字节范围。
     /// 参数说明:
     /// - pattern: 按结构规则格式编译的表达式。
-    /// - scope: 允许消费的字节范围，前向断言仍能读取同一正文。
+    /// - scope: 允许消费的真实原字节范围。
     /// - firstOnly: 是否在第一个有效命中后停止。
+    /// - limitsContextToScope: 目标范围同时是前向断言和终点锚的上界时为真。
     /// - permit: 整份函数列表继续执行的检查，所有规则共用同一截止。
     /// 返回：顺序稳定的完整可导航范围，代理项分割、超限或取消时整体失败。
     public func structureRanges(
         _ pattern: PreparedStructurePattern,
         in scope: ByteRange,
         firstOnly: Bool,
+        limitsContextToScope: Bool = false,
         permit: @escaping @Sendable () -> Bool = { true }
     ) throws -> [ByteRange] {
         var ranges: [ByteRange] = []
@@ -54,7 +56,7 @@ extension PreparedSearchInput {
             scope: scope,
             firstOnly: firstOnly,
             allowEmpty: false,
-            limitContextToScope: false,
+            limitContextToScope: limitsContextToScope,
             permit: permit,
             structurePattern: pattern
         ) {
