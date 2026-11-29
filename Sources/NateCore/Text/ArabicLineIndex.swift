@@ -71,7 +71,7 @@ public struct ArabicLineIndex: Sendable {
     /// - source: 以不可变正文保留真实 Unicode 标量的完整文档。
     /// - range: 排除实际物理换行的完整原字节范围。
     /// - deadline: 资格验证与全部整形衡量共同使用的截止。
-    /// - permitsLatinAndDigits: 允许横向窗口保留连续的 ASCII 文字与数字方向片段。
+    /// - permitsLatinAndDigits: 允许横向窗口保留拉丁字母及支持的数字方向片段。
     /// - measure: 原生字形工具，第二参数为复验接缝所在的逻辑 UTF-16 位置。
     /// 返回：所有分段与相邻位置均能复现时提供完整索引，未知方向、组合或字体时为空。
     public init?(
@@ -175,7 +175,13 @@ public struct ArabicLineIndex: Sendable {
                 }
                 else {
                     inWord = true
-                    includesArabic = includesArabic || bytes[position] == 216 || bytes[position] == 217
+                    if needsArabic, !includesArabic, (216...217).contains(bytes[position]) {
+                        let next = bytes.index(after: position)
+                        if next < bytes.endIndex {
+                            let scalar = UInt16(bytes[position] & 31) << 6 | UInt16(bytes[next] & 63)
+                            includesArabic = isStrongArabicLetter(scalar)
+                        }
+                    }
                 }
             }
         }
@@ -290,7 +296,7 @@ public struct ArabicLineIndex: Sendable {
     /// - source: 拥有完整当前物理行的固定正文。
     /// - range: 需要验证的完整原物理行。
     /// - deadline: 字节扫描和字体测量共用的实际截止。
-    /// - permitsLatinAndDigits: 是否允许有界的右到左及 ASCII 字母数字混排。
+    /// - permitsLatinAndDigits: 是否允许有界的右到左、ASCII 字母及阿拉伯数字混排。
     /// 返回：真实段落边界及混排状态，方向控制、未知标量或方向作用域超出证据时为空。
     public static func sourceSections(
         in source: PieceTree,
@@ -346,11 +352,21 @@ public struct ArabicLineIndex: Sendable {
                         offset += 1
                         continue
                     }
-                    guard offset + 1 < bytes.count, (216...217).contains(first) else {
+                    guard offset + 1 < bytes.count, (216...219).contains(first) else {
                         throw Refusal.unsupported
                     }
                     let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
-                    let letter = (0x0620...0x063F).contains(scalar) || (0x0640...0x064A).contains(scalar)
+                    if permitsLatinAndDigits,
+                        (0x0660...0x0669).contains(scalar) || (0x06F0...0x06F9).contains(scalar)
+                    {
+                        // 两种原生数字都需要实际双向上下文，自身不构成长行整形锚点。
+                        hasMixed = true
+                        acceptsMark = false
+                        word += 1
+                        offset += 2
+                        continue
+                    }
+                    let letter = isStrongArabicLetter(scalar)
                     let mark = (0x064B...0x065F).contains(scalar) || scalar == 0x0670
                     // 额外方向字符及孤立附标需要更长原生上下文；过大的整形词也不能在窗口边缘截断。
                     guard letter || mark && acceptsMark else {
@@ -398,6 +414,14 @@ public struct ArabicLineIndex: Sendable {
             result.append(Boundary(character: characters, byte: range.upper))
         }
         return (result, false)
+    }
+
+    /// 业务作用：在保留真实阿拉伯文上下文时，区分强方向字母、附标及数字。
+    /// 参数说明:
+    /// - scalar: 当前原文的 Unicode 标量。
+    /// 返回：已支持的强方向阿拉伯字母或伸展符为真。
+    public static func isStrongArabicLetter(_ scalar: UInt16) -> Bool {
+        (0x0620...0x064A).contains(scalar)
     }
 
     /// 业务作用：资格扫描和原生字形测量共享一次实际任务预算。

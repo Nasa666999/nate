@@ -221,7 +221,14 @@ struct ArabicSoftWrapIndex: Sendable {
         guard let byte = text.byteOffset(utf16: character), let first = text.byte(at: byte) else {
             return false
         }
-        return first == 216 || first == 217 || (65...90).contains(first) || (97...122).contains(first)
+        if (65...90).contains(first) || (97...122).contains(first) {
+            return true
+        }
+        guard (216...217).contains(first), let second = text.byte(at: byte + 1) else {
+            return false
+        }
+        let scalar = UInt16(first & 31) << 6 | UInt16(second & 63)
+        return ArabicLineIndex.isStrongArabicLetter(scalar)
     }
 
     /// 业务作用：仅用建立断点时的不可变正文解释视口。
