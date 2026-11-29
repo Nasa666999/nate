@@ -421,6 +421,36 @@ extension EditorView {
                             )
                         }
                     }
+                    if index == nil, let mixed = wrappingColumns.mixedHangul,
+                        let grid = HanTabColumns.Metrics(
+                            asciiAdvance: mixed.asciiAdvance,
+                            hanAdvance: mixed.hanAdvance,
+                            tabWidth: width
+                        ),
+                        let tabs = try HanTabColumns.hangul(
+                            text: snapshot.text,
+                            range: key.range,
+                            metrics: grid,
+                            deadline: deadline
+                        ),
+                        let wrapped = try ASCIIWordWrapIndex.withMixedHanTabs(
+                            text: snapshot.text,
+                            range: key.range,
+                            columns: wrappingColumns.narrow,
+                            source: tabs,
+                            metrics: mixed,
+                            deadline: deadline
+                        )
+                    {
+                        // 实际制表视觉距离从每一视觉行重新起算，编辑逻辑列继续沿完整原始行取证。
+                        return EditorWideTabLayout.Entry(
+                            columns: nil,
+                            han: nil,
+                            hanTabs: tabs,
+                            status: nil,
+                            wordWrap: wrapped
+                        )
+                    }
                     if index == nil,
                         let combining = try PlainCombiningLine(
                             text: snapshot.text,

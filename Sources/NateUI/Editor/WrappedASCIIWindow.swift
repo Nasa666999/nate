@@ -103,7 +103,8 @@ final class WrappedASCIIWindow: LongLineProjection {
         if let mixed {
             let script: NativeHanLineFont.Script = mixed.usesHangulFont ? .hangul : .han
             guard ideographs.map({ $0.range == range && $0.matches(snapshot.text) }) != false,
-                !mixed.usesHangulFont || ideographs?.containsHangulSyllables == true,
+                !mixed.usesHangulFont || ideographs?.containsHangulSyllables == true
+                    || wordIndex?.tabWidth != nil,
                 let resolved = NativeHanLineFont.resolve(from: actual, script: script)
             else {
                 return nil

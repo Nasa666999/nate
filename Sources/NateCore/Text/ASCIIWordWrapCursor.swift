@@ -674,7 +674,14 @@ extension ASCIIWordWrapIndex {
             if first == 32 || PieceNode.isASCIIAlphanumeric(first) {
                 return (false, first == 32)
             }
-            if case .mixedHan(let metrics) = script, metrics.usesHangulFont {
+            let usesHangulFont: Bool
+            switch script {
+            case .mixedHan(let metrics), .mixedHanTabs(let metrics, _, _, _):
+                usesHangulFont = metrics.usesHangulFont
+            default:
+                usesHangulFont = false
+            }
+            if usesHangulFont {
                 // 预组音节之间及与 ASCII 单词交界可以断开。其它字形尚无相同的原生断点证据。
                 guard (234...237).contains(first), PlainHanLine.isHangulSyllable(hanScalar(at: offset)) else {
                     throw Refusal.character

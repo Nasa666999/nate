@@ -552,9 +552,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         metrics: MixedHanWrapMetrics,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        // 断点与行高必须属于同一种原文字形。真实制表的韩文混排仍需自己的断点证据。
-        guard han.map({ $0.containsHangulSyllables == metrics.usesHangulFont }) != false,
-            tabs?.usesHangulFont != true, !metrics.usesHangulFont || tabs == nil
+        // 断点和行高必须绑定实际字形与制表来源，字体步距相近也不能混用两种文字资格。
+        guard (han?.containsHangulSyllables ?? tabs?.usesHangulFont) == metrics.usesHangulFont
         else {
             return nil
         }

@@ -224,7 +224,10 @@ extension LineLayout {
                 if let mixedGrid {
                     let units = content.snapshot.text.text(in: indexed).utf16
                     guard tabWidth != nil || !units.contains(9),
-                        let distance = mixedGrid.visualWidth(of: units)
+                        let distance = mixedGrid.visualWidth(
+                            of: units,
+                            usesHangulFont: mixedHan.usesHangulFont
+                        )
                     else {
                         return nil
                     }
