@@ -433,7 +433,7 @@ final class LongLineWindow: LongLineProjection {
         let limit = min(characterCount, lower + count)
         let upper = combining?.boundary(atOrBefore: limit) ?? limit
         if context > 0 {
-            // 左边保留实际级联首字，右边沿用已经为当前导航及可见范围选好的真实端点。
+            // 左边保留实际级联锚点，右边沿用已经为当前导航及可见范围选好的真实端点。
             lower = han?.projectionStart(at: lower) ?? lower
         }
         guard let begin = byte(at: lower), let end = byte(at: upper) else {

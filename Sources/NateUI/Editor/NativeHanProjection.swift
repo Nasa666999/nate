@@ -183,7 +183,7 @@ struct NativeHanProjection {
         return nil
     }
 
-    /// 业务作用：裁剪进入相邻文字段时保留原生首字，避免韩文或汉字的级联随视口发生变化。
+    /// 业务作用：裁剪进入相邻文字段时保留实际级联锚点，避免韩文或汉字的级联随视口发生变化。
     /// 参数说明: 无。
     /// 返回：当前原文必须为旧段前缀预留的最大独立 UTF-16 单元数。
     var adjacentContextCapacity: Int {
@@ -193,10 +193,10 @@ struct NativeHanProjection {
         return 0
     }
 
-    /// 业务作用：使有界原生段落从自己真实的首字级联开始，原正文仍是唯一坐标来源。
+    /// 业务作用：使有界原生段落从能复现首字级联的实际原字开始，原正文是唯一坐标来源。
     /// 参数说明:
     /// - character: 布局建议的完整行相对 UTF-16 起点。
-    /// 返回：如有必要回到已确认文字段的真实首字，其它情况下沿用建议位置。
+    /// 返回：如有必要回到已确认文字段的真实锚点，其它情况下沿用建议位置。
     func projectionStart(at character: Int) -> Int {
         if case .tabbed(let line) = source, line.adjacentScripts != nil {
             return line.projectionStart(at: character)

@@ -165,7 +165,7 @@ public struct HanTabColumns: Sendable {
         var ascii = 0
         var han = 0
         var hangul = 0
-        var scriptRunStart: Int?
+        var scriptAnchor: Int?
         var scriptRunStartsWithHangul = false
 
         /// 业务作用：像素从上一真实停靠位与各字形类别的数量求得，避免逐字加法在远端累积误差。
@@ -217,7 +217,7 @@ public struct HanTabColumns: Sendable {
                 return
             }
             if scalar == 9 {
-                scriptRunStart = nil
+                scriptAnchor = nil
                 character += 1
                 let relative = remainder(using: metrics) / metrics.interval
                 tabStop += ascii / metrics.tabWidth + Int(relative.rounded(.down)) + 1
@@ -237,7 +237,7 @@ public struct HanTabColumns: Sendable {
         /// - count: 当前已确认的连续 ASCII 数量。
         /// 返回：原字节、逻辑列与像素计数共享相同前缀。
         mutating func addASCII(_ count: Int) {
-            scriptRunStart = nil
+            scriptAnchor = nil
             character += count
             ascii += count
             byte += count
@@ -299,9 +299,11 @@ public struct HanTabColumns: Sendable {
                     | UInt16(bytes[index + 2] & 63)
                 let syllable = PlainHanLine.isHangulSyllable(value)
                 if let adjacent {
-                    if scriptRunStart == nil {
-                        scriptRunStart = character
+                    if scriptAnchor == nil {
                         scriptRunStartsWithHangul = syllable
+                    }
+                    if scriptRunStartsWithHangul == syllable {
+                        scriptAnchor = character
                     }
                     addHan(
                         measuredAsHangul: syllable
@@ -457,14 +459,14 @@ public struct HanTabColumns: Sendable {
         )
     }
 
-    /// 业务作用：按相邻文字段的首原字保持汉字与韩文的实际级联，远端原生窗口仍可重放同一文字段。
+    /// 业务作用：按相邻文字段的首原字保持汉字与韩文的实际级联，远端窗口可沿同类实际字形重放。
     /// 参数说明:
     /// - source: 包含完整原逻辑行的正文树。
     /// - range: 需要有界投影且排除真实行尾的完整原字节范围。
     /// - metrics: 原生基础字体、汉字与韩文的完整步距和实际制表属性。
     /// - coverage: 仅与该原生字体及实际汉字覆盖共同有效的级联证据。
     /// - deadline: 正文验证与绘制准备共用的截止。
-    /// 返回：相邻混排全部合法且连续段有界时提供原坐标，否则为空或终止。
+    /// 返回：相邻混排合法且每处均有有界级联锚点时提供原坐标，否则为空或终止。
     public static func adjacentHanAndHangul(
         text source: PieceTree,
         range: ByteRange,
@@ -687,10 +689,11 @@ public struct HanTabColumns: Sendable {
                         if usesSeparatedScripts {
                             let script: WideScript = hangul ? .hangul : .han
                             if let adjacent {
-                                // 裁剪时必须能取回完整原生首字；超过回溯能力的语境不能交付失真的光标位置。
+                                // 同一段内只有与实际首字同类的原字能独立重建级联；缺少有界锚点时不交付坐标。
                                 guard hangul || adjacent.containsIdeograph(scalar),
-                                    cursor.character - (cursor.scriptRunStart ?? cursor.character)
-                                        < Self.maximumAdjacentScriptContext
+                                    cursor.scriptAnchor == nil || cursor.scriptRunStartsWithHangul == hangul
+                                        || cursor.character - (cursor.scriptAnchor ?? cursor.character)
+                                            < Self.maximumAdjacentScriptContext
                                 else {
                                     throw UnsupportedText.scalar
                                 }
@@ -791,17 +794,22 @@ public struct HanTabColumns: Sendable {
         return (cursor.distance(using: metrics), cursor.phase(using: metrics))
     }
 
-    /// 业务作用：原生裁剪进入相邻全角段时必须保留实际首字，保持系统字形选择和源字符边界。
+    /// 业务作用：原生裁剪进入相邻全角段时保留与段首同一文字类别的真实锚点。
     /// 参数说明:
     /// - character: 新窗口期望使用的实际 UTF-16 起点。
-    /// 返回：同一已证实文字段的原始起点，其它位置沿用提议的起点。
+    /// 返回：能延续同一原生级联的最近真实字形，其它位置沿用提议的起点。
     public func projectionStart(at character: Int) -> Int {
-        guard adjacentScripts != nil, let first = cursor(at: character),
-            let byte = text.byte(at: first.byte), (224...239).contains(byte)
+        guard let adjacentScripts, let first = cursor(at: character),
+            let anchor = first.scriptAnchor,
+            let byte = text.byte(at: first.byte), (224...239).contains(byte),
+            first.byte + 3 <= text.byteCount
         else {
             return character
         }
-        return first.scriptRunStart ?? character
+        let bytes = text.bytes(in: ByteRange(first.byte, first.byte + 3))
+        var current = first
+        current.advance(in: bytes, at: 0, using: metrics, hebrew: false, adjacent: adjacentScripts)
+        return current.scriptAnchor ?? anchor
     }
 
     /// 业务作用：有界原生窗口需要把装饰和基字母一起取出，避免截取端点改变实际制表间距。
