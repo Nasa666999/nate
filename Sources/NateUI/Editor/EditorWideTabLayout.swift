@@ -305,7 +305,8 @@ extension EditorView {
                             range: key.range,
                             deadline: deadline,
                             allowsHalfwidthKana: true,
-                            allowsFullwidthKana: true
+                            allowsFullwidthKana: true,
+                            allowsHanAndKana: true
                         )
                     {
                         // 纯全角和混排行共享同一次原字节资格检查，给原生断行保留共同预算。
@@ -347,6 +348,21 @@ extension EditorView {
                                         deadline: deadline
                                     )
                                 }
+                                return EditorWideTabLayout.Entry(
+                                    columns: nil,
+                                    han: wrapped == nil ? nil : han,
+                                    status: nil,
+                                    wordWrap: wrapped
+                                )
+                            }
+                            if han.containsHanAndKana {
+                                let wrapped = try ASCIIWordWrapIndex.withHanAndKana(
+                                    text: snapshot.text,
+                                    range: key.range,
+                                    columns: fullWidth,
+                                    source: han,
+                                    deadline: deadline
+                                )
                                 return EditorWideTabLayout.Entry(
                                     columns: nil,
                                     han: wrapped == nil ? nil : han,
@@ -1043,6 +1059,21 @@ extension EditorView {
                 width: nativeBodyLayoutWidth,
                 appearance: effectiveAppearance,
                 hanFont: kana
+            )?.columns
+            return (fixed, nil)
+        }
+        else if snapshot.text.containsHanAndKana(in: range) {
+            let lead = snapshot.text.text(in: ByteRange(range.lower, range.lower + 3))
+            guard let first = lead.utf16.first,
+                let mix = NativeHanLineFont.hanAndKana(from: font, first: first)
+            else {
+                return (nil, nil)
+            }
+            let fixed = WrappedASCIIWindow.referenceGeometry(
+                font: font,
+                width: nativeBodyLayoutWidth,
+                appearance: effectiveAppearance,
+                hanFont: mix
             )?.columns
             return (fixed, nil)
         }

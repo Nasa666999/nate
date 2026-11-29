@@ -143,10 +143,17 @@ final class WrappedASCIIWindow: LongLineProjection {
             }
             han = kana
         }
-        else if let ideographs {
-            guard !ideographs.containsHanAndKana else {
+        else if let ideographs, let first = ideographs.firstHanKanaScalar {
+            // 视觉行必须继承实际物理行首的两种字形级联；同宽证据不足时不能沿用旧断点。
+            guard wordIndex?.usesHanAndKanaFont == true, ideographs.range == range,
+                ideographs.matches(snapshot.text),
+                let measured = NativeHanLineFont.hanAndKana(from: actual, first: first)
+            else {
                 return nil
             }
+            han = measured
+        }
+        else if let ideographs {
             let script: NativeHanLineFont.Script
             if ideographs.containsOnlyHalfwidthKana {
                 guard wordIndex?.usesHalfwidthKanaFont == true else {
@@ -173,7 +180,7 @@ final class WrappedASCIIWindow: LongLineProjection {
         }
         else {
             guard wordIndex?.usesFullWidthFont != true, wordIndex?.usesHalfwidthKanaFont != true,
-                wordIndex?.usesFullwidthKanaFont != true
+                wordIndex?.usesFullwidthKanaFont != true, wordIndex?.usesHanAndKanaFont != true
             else {
                 return nil
             }

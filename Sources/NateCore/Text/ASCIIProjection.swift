@@ -75,6 +75,19 @@ extension PieceTree {
             && containsOnly(in: range, cached: \.independentFullwidthKana, leafMatches: PieceNode.onlyFullwidthKana)
     }
 
+    /// 业务作用：在选择混排字体前读取共享正文的实际汉字和假名资格。
+    /// 参数说明:
+    /// - range: 排除真实结束符的完整物理行范围。
+    /// 返回：仅包含基本汉字与全角假名且两者均出现时为真。只需重新确认切片的边界叶片。
+    public func containsHanAndKana(in range: ByteRange) -> Bool {
+        guard range.lower >= 0, range.lower < range.upper, range.upper <= byteCount,
+            let slice = try? slicing(range)
+        else {
+            return false
+        }
+        return slice.root.hanKanaContent == [.han, .kana]
+    }
+
     /// 业务作用：验证查询只访问真实标量之间的原字节范围。
     /// 参数说明:
     /// - range: 调用方提供的绝对原字节范围。

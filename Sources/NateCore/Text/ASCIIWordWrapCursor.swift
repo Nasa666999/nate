@@ -43,7 +43,7 @@ extension ASCIIWordWrapIndex {
             if script == .han {
                 return try nextHanRow(after: start, columns: columns)
             }
-            if script == .halfwidthKana || script == .fullwidthKana {
+            if script == .halfwidthKana || script == .fullwidthKana || script == .hanAndKana {
                 return nextKanaRow(after: start, capacity: min(range.upper, start + columns * 3))
             }
             if case .variableFullwidthKana(let metrics) = script {

@@ -37,6 +37,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case halfwidthKana
         case fullwidthKana
         case variableFullwidthKana(FullwidthKanaWrapMetrics)
+        case hanAndKana
         case mixedHan(MixedHanWrapMetrics)
         case mixedHanTabs(
             MixedHanWrapMetrics,
@@ -67,6 +68,13 @@ public struct ASCIIWordWrapIndex: Sendable {
     private let anchors: [Anchor]
     private static let anchorDistance = 4096
     static let maximumRowBytes = 65_536
+
+    /// 业务作用：让原生视口按真实混排段首复验字体级联和已有日文断点。
+    /// 参数说明: 无。
+    /// 返回：当前索引只对应同宽的基本汉字与全角假名混排时为真。
+    public var usesHanAndKanaFont: Bool {
+        script == .hanAndKana
+    }
 
     /// 业务作用：原生视口使用后台选定的两种步距复验断点和每个插入点。
     /// 参数说明: 无。
@@ -513,6 +521,27 @@ public struct ASCIIWordWrapIndex: Sendable {
         )
     }
 
+    /// 业务作用：按实际同宽字形容量为基本汉字与全角假名记录日文行首约束。
+    /// 参数说明:
+    /// - text: 当前不可变的完整文档。
+    /// - range: 排除原始行尾的逻辑行范围。
+    /// - columns: 在当前字体和容器内实测的完整字形上限。
+    /// - source: 同一原文的完整混排证据。
+    /// - deadline: 当前测量使用的统一截止。
+    /// 返回：复验后的完整断点，来源或字形证据不足时为空。
+    public static func withHanAndKana(
+        text: PieceTree,
+        range: ByteRange,
+        columns: Int,
+        source: PlainHanLine,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard source.containsHanAndKana else {
+            return nil
+        }
+        return try Self(text: text, range: range, columns: columns, narrow: nil, han: source, deadline: deadline)
+    }
+
     /// 业务作用：为 ASCII 字母数字和真正的 Tab 保留每个视觉行的完整原始断点。
     /// 参数说明:
     /// - text: 当前提交的不可变正文。
@@ -859,6 +888,9 @@ public struct ASCIIWordWrapIndex: Sendable {
                 }
                 else if han.containsOnlyFullwidthKana {
                     script = variableKana.map(Script.variableFullwidthKana) ?? .fullwidthKana
+                }
+                else if han.containsHanAndKana {
+                    script = .hanAndKana
                 }
                 else {
                     script = .han
