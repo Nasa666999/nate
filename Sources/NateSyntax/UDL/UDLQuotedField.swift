@@ -104,11 +104,17 @@ struct UDLQuotedField {
     /// - offset: 本次候选的完整标量起点。
     /// - input: 固定正文的有界原字节窗口。
     /// - ends: 明确前向规则的结束外观。
+    /// - tracksFoldMovement: 本次需要按真实读头生成折叠边界时为真。
     /// - budget: 本行共同执行资格。
-    /// 返回：完整发布字节和原生 Unicode 短语已计入的行尾，缺少终止证据时为空。
-    func match(bytes: [UInt8], offset: Int, input: UDLWordInput, ends: Set<UInt8>, budget: UDLScanBudget)
-        throws -> (length: Int, foldCredits: Int?)?
-    {
+    /// 返回：完整发布字节和原生短语已计入的物理行尾，缺少终止证据时为空。
+    func match(
+        bytes: [UInt8],
+        offset: Int,
+        input: UDLWordInput,
+        ends: Set<UInt8>,
+        tracksFoldMovement: Bool,
+        budget: UDLScanBudget
+    ) throws -> (length: Int, foldCredits: Int?)? {
         guard !first.isEmpty,
             let group = try budget.longestIndex(
                 key: "quoted:first:" + name,
@@ -172,6 +178,7 @@ struct UDLQuotedField {
                 continue
             }
             var extendedUnicode = false
+            var inspectedEnding = position - 1
             if prefix, Self.whitespace(ending, mode: 11), let mode = pattern.separators.last {
                 var next = position
                 while let byte = try input.byte(at: next), Self.whitespace(byte, mode: mode) {
@@ -187,20 +194,25 @@ struct UDLQuotedField {
                 if next > wordStart {
                     position = next
                 }
+                inspectedEnding = next
             }
             if position > longestSource {
                 longestSource = position
                 let head = pattern.parts[0]
-                if extendedUnicode, head.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) {
+                let hasASCIIFirstWord = head.allSatisfy { (65...90).contains($0) || (97...122).contains($0) }
+                var end = position
+                if extendedUnicode, hasASCIIFirstWord {
                     // 多词前缀在首个 ASCII 词后取得步数。原生读头按标量前进，不能在扩展词的原始字节中间发布。
-                    longest = try (
-                        input.advanceScalars(position - head.count, from: head.count),
-                        input.physicalLineEndings(from: head.count, through: position)
-                    )
+                    end = try input.advanceScalars(position - head.count, from: head.count)
                 }
-                else {
-                    longest = (position, nil)
+                var credits: Int?
+                if tracksFoldMovement, hasASCIIFirstWord,
+                    extendedUnicode || pattern.separators.allSatisfy({ $0 == 11 })
+                {
+                    // 原生前缀即使在没有下一词时退回原终点，已观察的真实行尾仍会参与槽位结算。
+                    credits = try input.physicalLineEndings(from: head.count, through: inspectedEnding)
                 }
+                longest = (end, credits)
             }
         }
         return longest

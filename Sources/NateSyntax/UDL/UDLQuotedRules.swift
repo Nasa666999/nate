@@ -123,6 +123,7 @@ struct UDLQuotedRules {
     /// - snapshot: 可选的固定完整正文。
     /// - context: 当前实际注释或分隔符及其对应起止位置。
     /// - nesting: 当前允许的嵌套位。
+    /// - tracksFoldMovement: 此次匹配同时准备折叠槽位时为真。
     /// - budget: 词法扫描共同资格。
     /// 返回：最高优先级的完整整词或短语范围，前缀覆盖完整词；缺少证据或前向动作优先时为空。
     func match(
@@ -132,6 +133,7 @@ struct UDLQuotedRules {
         snapshot: DocumentSnapshot?,
         context: UDLContext?,
         nesting: UInt32,
+        tracksFoldMovement: Bool,
         budget: UDLScanBudget
     ) throws -> UDLQuotedMatch? {
         guard !fields.isEmpty else {
@@ -178,6 +180,7 @@ struct UDLQuotedRules {
                 offset: offset,
                 input: input,
                 ends: ends,
+                tracksFoldMovement: tracksFoldMovement,
                 budget: budget
             ) {
                 return UDLQuotedMatch(

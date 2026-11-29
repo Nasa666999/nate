@@ -484,6 +484,7 @@ public enum UDLLexer {
                     snapshot: source,
                     context: context,
                     nesting: nesting,
+                    tracksFoldMovement: state.repeatsFoldBoundary != nil,
                     budget: budget
                 )
             {

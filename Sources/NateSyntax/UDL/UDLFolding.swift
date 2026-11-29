@@ -19,7 +19,8 @@ enum UDLFolding {
         definition: UDLDefinition,
         deadline: ContinuousClock.Instant
     ) throws -> [FoldRegion] {
-        guard snapshot.text.byteCount <= 67_108_864, snapshot.text.lineCount <= 1_048_576 else {
+        let physicalCount = snapshot.text.lineCount
+        guard snapshot.text.byteCount <= 67_108_864, physicalCount <= 1_048_576 else {
             throw NateError.message("UDL 折叠超过 64 MiB 或一百万物理行。")
         }
         var state = UDLState()
@@ -33,7 +34,9 @@ enum UDLFolding {
         var previousComment = false
         var movement: UDLFoldMovement?
         var carried: Line?
-        for line in 0..<snapshot.text.lineCount {
+        // 额外保留一个正文之外的槽位，避免后续原生注释回写覆盖最后一个真实槽位。
+        let slotLimit = physicalCount + 1
+        for line in 0..<physicalCount {
             try check(deadline)
             let range = snapshot.text.lineRange(line)
             guard range.count <= 1_048_576 else {
@@ -124,15 +127,17 @@ enum UDLFolding {
                     commentBlock = true
                 }
             }
-            if let movement, movement.lineEndings > 0 {
+            if let movement, movement.lineEndings > 0, rows.count < slotLimit {
                 // 原生计入的短语行尾覆盖当前槽位，再留一个初始层级槽位给随后实际边界。
-                let count = min(movement.lineEndings, snapshot.text.lineCount)
+                let count = min(movement.lineEndings, slotLimit - rows.count)
                 rows.append(
                     contentsOf: repeatElement(Line(level: next, next: next, empty: false), count: count)
                 )
-                rows.append(Line(level: 0, next: 0, empty: false))
+                if rows.count < slotLimit {
+                    rows.append(Line(level: 0, next: 0, empty: false))
+                }
             }
-            else {
+            else if rows.count < slotLimit {
                 rows.append(
                     Line(
                         level: minimum,
@@ -150,18 +155,19 @@ enum UDLFolding {
                     rows[rows.count - 1].next = next
                     commentBlock = false
                 }
-                rows.append(
-                    Line(
-                        level: next,
-                        next: next,
-                        empty: true
+                if rows.count < slotLimit {
+                    rows.append(
+                        Line(
+                            level: next,
+                            next: next,
+                            empty: true
+                        )
                     )
-                )
+                }
             }
             previousComment = comment && !repeatBoundary
             level = next
         }
-        let physicalCount = snapshot.text.lineCount
         if rows.count < physicalCount {
             // 原生读头在真实 EOF 之后还会结算一次。只有前面跳过槽位时，这个结果才落在实际正文行内。
             rows.append(Line(level: level, next: level, empty: true))
