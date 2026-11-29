@@ -19,8 +19,13 @@ struct NativeIndentationRow<Lexer: NativeRowLexer> {
     /// 参数说明:
     /// - operation: 当前语言为真实运算符分配的样式。
     /// - budget: 与当前全部目标共享的分析额度。
+    /// - acceptsOpeningAt: 语言可能进一步限制已分类的开端字节位置。
     /// 返回：可分成内外两行的完整选区。注释、字面及跨行选区不会取得成对资格。
-    func expandablePairs(operation: Lexer.Style, budget: inout ANSILexingBudget) throws -> Set<ByteRange> {
+    func expandablePairs(
+        operation: Lexer.Style,
+        budget: inout ANSILexingBudget,
+        acceptsOpeningAt: (Int) -> Bool = { _ in true }
+    ) throws -> Set<ByteRange> {
         guard !targets.isEmpty else {
             return []
         }
@@ -35,7 +40,7 @@ struct NativeIndentationRow<Lexer: NativeRowLexer> {
             }
             if let left = previous, styles[left] == operation, styles[index] == operation,
                 (bytes[left] == 40 && byte == 41 || bytes[left] == 91 && byte == 93
-                    || bytes[left] == 123 && byte == 125)
+                    || bytes[left] == 123 && byte == 125), acceptsOpeningAt(left)
             {
                 let openingEnd = sourceOffset(left + 1)
                 let closingStart = sourceOffset(index)

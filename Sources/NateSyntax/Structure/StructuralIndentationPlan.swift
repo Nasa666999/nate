@@ -65,7 +65,9 @@ public struct StructuralIndentationPlan: Sendable {
             && (identifier == "python" || identifier == "lua" || identifier == "mssql" || identifier == "sql"
                 || identifier == "cmake" || identifier == "autoit" || prepareLogicalLines != nil
                 || identifier == "yaml" || identifier == "toml" || identifier == "html" || identifier == "xml"
-                || identifier == "pascal" || identifier == "nim" || identifier == "vhdl" || fortran || lisp
+                || identifier == "pascal" || identifier == "nim" || identifier == "vhdl"
+                || identifier == "tcl"
+                || fortran || lisp
                 || curly.contains(identifier))
         guard usesLanguageRules, let language else {
             actions = Dictionary(
@@ -111,6 +113,16 @@ public struct StructuralIndentationPlan: Sendable {
         }
         if identifier == "vhdl" {
             actions = try VHDLIndentationPlan.actions(
+                snapshot: snapshot,
+                language: language,
+                ranges: ranges,
+                deadline: deadline,
+                permit: permit
+            )
+            return
+        }
+        if identifier == "tcl" {
+            actions = try TclIndentationPlan.actions(
                 snapshot: snapshot,
                 language: language,
                 ranges: ranges,
