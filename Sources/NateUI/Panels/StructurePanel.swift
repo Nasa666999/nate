@@ -200,7 +200,7 @@ public final class StructurePanel: NSView, NSOutlineViewDataSource, NSOutlineVie
     /// - symbols: 当前层原始节点。
     /// - query: 名称筛选文本。
     /// - inherited: 父级已命中，子节点无需再次过滤。
-    /// 返回：保留源码顺序或按用户选择排序的节点。
+    /// 返回：按用户选择以实际原文位置或名称排序的节点。
     private func makeItems(_ symbols: [FunctionSymbol], query: String, inherited: Bool) -> [StructureItem] {
         var result: [StructureItem] = []
         for symbol in symbols {
@@ -213,6 +213,11 @@ public final class StructurePanel: NSView, NSOutlineViewDataSource, NSOutlineVie
         if order.selectedSegment == 1 {
             result.sort {
                 $0.symbol.name.localizedStandardCompare($1.symbol.name) == .orderedAscending
+            }
+        }
+        else {
+            result.sort {
+                $0.symbol.range.lower < $1.symbol.range.lower
             }
         }
         return result

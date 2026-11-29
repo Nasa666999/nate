@@ -54,7 +54,7 @@ private struct OutlineScanner {
 
     /// 业务作用：先识别注释和类边界，再归属函数，正文中的注释不成为可导航条目。
     /// 参数说明: 无。
-    /// 返回：完整结构快照，名称相同但位置不同的声明独立保留。
+    /// 返回：完整结构快照。同名方法保留各自位置，随包顶层分组按原始名称归并。
     mutating func analyze() throws -> FunctionOutline {
         let full = ByteRange(0, snapshot.text.byteCount)
         if let expression = definition.commentExpression {
@@ -182,11 +182,14 @@ private struct OutlineScanner {
             containerSymbols(index, containers: containers, childIndices: childIndices)
         }
         roots += globals
-        roots.sort {
-            $0.range.lower < $1.range.lower
-        }
         if definition.usesBundledPresentation {
+            // 随包结构先发布区段内产生的分组，再发布全局规则捕获的限定名。
             roots = try mergeRootGroups(roots)
+        }
+        else {
+            roots.sort {
+                $0.range.lower < $1.range.lower
+            }
         }
         return FunctionOutline(
             documentID: snapshot.id,
@@ -198,7 +201,7 @@ private struct OutlineScanner {
 
     /// 业务作用：把随包规则提取的同名顶层分组归到首个声明，分散声明的方法仍各自导航。
     /// 参数说明:
-    /// - symbols: 已按原文位置排序的根条目。
+    /// - symbols: 按原规则产出顺序排列的根条目。
     /// 返回：原始 UTF-8 同名分组合并后的条目。超出计算预算时抛错。
     mutating func mergeRootGroups(_ symbols: [FunctionSymbol]) throws -> [FunctionSymbol] {
         var firstIndex: [Data: Int] = [:]
@@ -212,7 +215,15 @@ private struct OutlineScanner {
                 // 保留规则捕获的字节身份，避免显示相似的两个限定名被错误合并。
                 let name = Data(symbol.name.utf8)
                 if let index = firstIndex[name] {
-                    additions[index, default: []].append(contentsOf: symbol.children)
+                    let first = result[index]
+                    // 组在规则树中的顺序与导航位置独立，跳转始终使用最早的原文声明。
+                    if symbol.range.lower < first.range.lower {
+                        result[index] = symbol
+                        additions[index, default: []].append(contentsOf: first.children)
+                    }
+                    else {
+                        additions[index, default: []].append(contentsOf: symbol.children)
+                    }
                     continue
                 }
                 firstIndex[name] = result.count
