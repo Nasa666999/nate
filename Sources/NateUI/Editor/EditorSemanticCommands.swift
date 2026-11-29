@@ -58,6 +58,12 @@ extension EditorView {
                 direction: command == .pageUp || command == .extendPageUp ? -1 : 1,
                 extend: command == .extendPageUp || command == .extendPageDown
             )
+        case .pageEdgeUp, .pageEdgeDown, .extendPageEdgeUp, .extendPageEdgeDown:
+            succeeded = movePage(
+                direction: command == .pageEdgeUp || command == .extendPageEdgeUp ? -1 : 1,
+                extend: command == .extendPageEdgeUp || command == .extendPageEdgeDown,
+                stoppingAtEdge: true
+            )
         case .documentStart, .documentEnd, .extendDocumentStart, .extendDocumentEnd:
             let end = command == .documentEnd || command == .extendDocumentEnd
             let extend = command == .extendDocumentStart || command == .extendDocumentEnd

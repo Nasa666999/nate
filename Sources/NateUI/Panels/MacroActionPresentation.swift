@@ -207,6 +207,10 @@ public enum MacroActionPresentation {
         case .pageDown: return "下移一页"
         case .extendPageUp: return "向上扩展一页"
         case .extendPageDown: return "向下扩展一页"
+        case .pageEdgeUp: return "向上移到页边或翻页"
+        case .pageEdgeDown: return "向下移到页边或翻页"
+        case .extendPageEdgeUp: return "向上扩展到页边或翻页"
+        case .extendPageEdgeDown: return "向下扩展到页边或翻页"
         case .selectAll: return "全选正文"
         case .collapseSelection: return "只保留主选区"
         }

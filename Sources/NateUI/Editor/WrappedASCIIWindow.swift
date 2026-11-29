@@ -669,7 +669,7 @@ final class WrappedASCIIWindow: LongLineProjection {
     /// 参数说明:
     /// - y: 相对完整逻辑行的原生纵坐标。
     /// 返回：合法范围内的视觉行号。
-    private func row(at y: CGFloat) -> Int {
+    func row(at y: CGFloat) -> Int {
         guard y.isFinite else {
             return 0
         }

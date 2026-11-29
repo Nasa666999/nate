@@ -218,6 +218,10 @@ extension ApplicationController: NSMenuItemValidation {
             add(search, title, id, key: occupied ? "" : key)
             search.items.last?.keyEquivalentModifierMask = extend ? [.control, .shift] : [.control]
         }
+        add(search, "向上移到页边或翻页", "pageEdge:pageEdgeUp")
+        add(search, "向下移到页边或翻页", "pageEdge:pageEdgeDown")
+        add(search, "向上扩展到页边或翻页", "pageEdge:extendPageEdgeUp")
+        add(search, "向下扩展到页边或翻页", "pageEdge:extendPageEdgeDown")
         search.addItem(.separator())
         for (title, id, key) in [
             ("查找…", "find", "f"), ("替换…", "replace", "H"), ("文件中查找…", "findFiles", "F"),

@@ -11,7 +11,7 @@ extension ApplicationController {
         guard let id = menuItem.representedObject as? String else {
             return true
         }
-        if id.hasPrefix("paragraph:") || id.hasPrefix("subword:") {
+        if id.hasPrefix("paragraph:") || id.hasPrefix("subword:") || id.hasPrefix("pageEdge:") {
             return quickFindContext() != nil
         }
         if id == "hideSelectedLines" || id == "showManuallyHiddenLines" {

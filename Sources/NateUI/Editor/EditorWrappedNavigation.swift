@@ -41,15 +41,28 @@ extension EditorView {
     /// 参数说明:
     /// - direction: 上一页为负，下一页为正。
     /// - extend: 为真时保留各原选择的固定端。
+    /// - stoppingAtEdge: 主光标未到本屏边界时先移到当前页边为真。
     /// 返回：页面和全部选择成功移动时为真，缺少真实窗口或字形证据时原位停止。
-    func movePage(direction: Int, extend: Bool) -> Bool {
-        guard let viewport = enclosingScrollView?.contentView.bounds.height,
-            viewport.isFinite, viewport > 0, lineHeight.isFinite, lineHeight > 0
+    func movePage(direction: Int, extend: Bool, stoppingAtEdge: Bool = false) -> Bool {
+        guard let viewport = enclosingScrollView?.contentView.bounds,
+            viewport.height.isFinite, viewport.height > 0, lineHeight.isFinite, lineHeight > 0
         else {
             onStatus?("当前编辑视口还没有可用于分页的高度。")
             return false
         }
-        let steps = Int(min(4096, max(1, (viewport / lineHeight).rounded(.down) - 1)))
+        let steps = Int(min(4096, max(1, (viewport.height / lineHeight).rounded(.down) - 1)))
+        if stoppingAtEdge {
+            let edge = direction < 0 ? viewport.minY + 1 : viewport.minY + CGFloat(steps) * lineHeight
+            do {
+                if let destination = try pageEdge(at: edge, direction: direction) {
+                    return moveWrappedVertical(direction: direction, extend: extend, destination: destination)
+                }
+            }
+            catch {
+                onStatus?(error.localizedDescription)
+                return false
+            }
+        }
         return moveWrappedVertical(
             direction: direction,
             extend: extend,
@@ -58,18 +71,50 @@ extension EditorView {
         )
     }
 
+    /// 业务作用：先确认页边和主光标所在的真实视觉行，页边已经到达时允许连续翻页。
+    /// 参数说明:
+    /// - y: 当前视口实际页边的纵坐标。
+    /// - direction: 向上页边为负，向下页边为正。
+    /// 返回：本屏仍可到达的页边行；已在该方向的边缘时为空，缺少原生证据时抛错。
+    private func pageEdge(at y: CGFloat, direction: Int) throws -> (line: Int, row: Int)? {
+        let text = document.text
+        guard let primary = primarySelection, let units = text.utf16Offset(byte: primary.head) else {
+            throw NateError.invalidRange
+        }
+        let line = text.lineNumber(at: primary.head)
+        let current = layoutLine(line)
+        let local = min(current.characterCount, units - current.originUTF16)
+        let edgeLine = projection.line(at: max(0, y - 8))
+        let edge = layoutLine(edgeLine)
+        // 页边必须具有完整可见几何，不能在占位行上重放导航或意外翻过当前范围。
+        guard
+            let activeRow = current.visualRow(
+                containing: local,
+                downstream: prefersWrappedCaretDownstream(at: primary.head)
+            ), let edgeRow = edge.visualRow(at: y - projection.y(of: edgeLine) - 8)
+        else {
+            throw NateError.message(current.unavailableReason ?? edge.unavailableReason ?? "当前页边缺少真实排版。")
+        }
+        if direction < 0 ? (edgeLine, edgeRow) < (line, activeRow) : (edgeLine, edgeRow) > (line, activeRow) {
+            return (edgeLine, edgeRow)
+        }
+        return nil
+    }
+
     /// 业务作用：纵向导航先移动实际视觉行，再跨越当前折叠投影中的逻辑行。
     /// 参数说明:
     /// - direction: 上移为负，下移为正。
     /// - extend: 键盘选择扩展时保留所有原固定端。
     /// - steps: 本次请求的可见视觉行数。
     /// - pageDistance: 需要随正文视口滚动时提供已测页距。
+    /// - destination: 先移动到当前页边时提供已证实的绝对视觉行。
     /// 返回：完整选择和亲和性一起发布；任一目标缺少排版或选择资格时保留所有原位置。
     func moveWrappedVertical(
         direction: Int,
         extend: Bool,
         steps: Int = 1,
-        pageDistance: CGFloat? = nil
+        pageDistance: CGFloat? = nil,
+        destination: (line: Int, row: Int)? = nil
     ) -> Bool {
         guard direction == -1 || direction == 1, (1...4096).contains(steps), let state = viewSelectionState,
             selectionStateRevision == document.revision
@@ -93,6 +138,7 @@ extension EditorView {
                     from: original.head,
                     direction: direction,
                     steps: steps,
+                    destination: destination,
                     preferred: preceding?.columns[entry.id],
                     text: snapshot.text
                 )
@@ -140,6 +186,7 @@ extension EditorView {
     /// - head: 当前选择活动端的原 UTF-8 字节。
     /// - direction: 已确认的纵向方向。
     /// - steps: 当前视图确认的视觉行步长。
+    /// - destination: 当前页内移动时的原生绝对目标。
     /// - preferred: 前一次同来源移动的实际横坐标与亲和性。
     /// - text: 本轮全部光标共用的已提交正文。
     /// 返回：当前实际目标原字节及视觉端点；未确认时抛错并禁止发布部分选择。
@@ -147,6 +194,7 @@ extension EditorView {
         from head: Int,
         direction: Int,
         steps: Int,
+        destination: (line: Int, row: Int)?,
         preferred: WrappedCaretColumn?,
         text: PieceTree
     ) throws -> (head: Int, column: WrappedCaretColumn) {
@@ -164,10 +212,10 @@ extension EditorView {
         if let reason = current.unavailableReason {
             throw NateError.message(reason)
         }
-        var targetLine = physical
-        var layout = current
-        var row = visual
-        var remaining = steps
+        var targetLine = destination?.line ?? physical
+        var layout = targetLine == physical ? current : layoutLine(targetLine)
+        var row = destination?.row ?? visual
+        var remaining = destination == nil ? steps : 0
         while remaining > 0 {
             if let reason = layout.unavailableReason {
                 throw NateError.message(reason)

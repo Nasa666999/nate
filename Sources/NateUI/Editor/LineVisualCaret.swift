@@ -16,6 +16,37 @@ extension LineLayout {
         return max(1, nativeLines.count)
     }
 
+    /// 业务作用：可见页边命中使用当前段落真实纵向断点，长行采用同一有界原生窗口。
+    /// 参数说明:
+    /// - y: 相对当前完整逻辑行的实际纵坐标。
+    /// 返回：包含该点或夹到段落边界的真实视觉行，缺少几何时为空。
+    func visualRow(at y: CGFloat) -> Int? {
+        guard y.isFinite, unavailableReason == nil else {
+            return nil
+        }
+        if let window = wideLine as? WrappedASCIIWindow {
+            return window.row(at: y)
+        }
+        if wideLine != nil || characterCount == 0 {
+            return 0
+        }
+        guard orderedHeights, !nativeLines.isEmpty else {
+            return nil
+        }
+        var lower = 0
+        var upper = nativeLines.count - 1
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if nativeLines[middle].bounds.maxY <= y {
+                lower = middle + 1
+            }
+            else {
+                upper = middle
+            }
+        }
+        return lower
+    }
+
     /// 业务作用：由原逻辑行的插入位置及当前亲和性确定所属真实视觉行。
     /// 参数说明:
     /// - local: 相对完整逻辑行的 UTF-16 位置。
