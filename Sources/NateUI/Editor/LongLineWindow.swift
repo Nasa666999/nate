@@ -50,7 +50,7 @@ final class LongLineWindow: LongLineProjection {
     /// - tabWidth: 当前来源视图的实际 Tab 停靠宽度。
     /// - tabs: 本行原文已经准备好的真实 Tab 列索引；纯可打印 ASCII 可省略。
     /// - hanLine: 合格的汉字或预组韩文与 ASCII 混排所使用的不可变行索引。
-    /// - hanTabLine: 含真实 Tab 且已绑定原文、字体及制表网格的证据。
+    /// - hanTabLine: 保留双字距、可用组合边界及真实 Tab 网格的同源证据。
     /// - narrowLine: 当前原文中使用同一基础字体的独立 Unicode 字母证据。
     /// - combiningLine: 同一原文中以实际基础字体复验的拉丁、希腊与西里尔组合字形坐标。
     /// 返回：符合安全条件时保留有界原生窗口，否则不授予安全坐标资格。
@@ -170,12 +170,13 @@ final class LongLineWindow: LongLineProjection {
         self.tabs = tabs
         self.han = han
         narrow = narrowLine
-        combining = combiningLine
+        let completeClusters = combiningLine ?? hanTabLine?.combiningLine
+        combining = completeClusters
         let count =
             han?.characterCount ?? narrowLine?.characterCount ?? combiningLine?.characterCount ?? range.count
         characterCount = count
         let candidateEnd = min(count, 8192)
-        let upper = combiningLine?.boundary(atOrBefore: candidateEnd) ?? candidateEnd
+        let upper = completeClusters?.boundary(atOrBefore: candidateEnd) ?? candidateEnd
         let initialByte: Int
         let initialWidth: CGFloat
         if let han {
@@ -418,8 +419,15 @@ final class LongLineWindow: LongLineProjection {
         if let combining {
             // 窗口切边必须落在组合字形两侧，独立布局才不会将方才的附标当作另一字形。
             lower = combining.boundary(atOrBefore: lower) ?? lower
+            let requiredEnd = combining.boundary(atOrAfter: column) ?? column
+            if lower + count < requiredEnd {
+                // 左端向前收束后仍要覆盖完整目标；行尾不能失去恢复到真实插入点的窗口。
+                let earliest = requiredEnd - count
+                lower = combining.boundary(atOrAfter: earliest) ?? earliest
+            }
         }
-        let upper = combining?.boundary(atOrBefore: lower + count) ?? lower + count
+        let limit = min(characterCount, lower + count)
+        let upper = combining?.boundary(atOrBefore: limit) ?? limit
         guard let begin = byte(at: lower), let end = byte(at: upper) else {
             return
         }

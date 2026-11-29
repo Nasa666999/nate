@@ -9,6 +9,7 @@ public struct PlainCombiningLine: Sendable {
     public let combiningTriples: [UInt64]
     public let tabWidth: Int?
     let containsASCIIPunctuation: Bool
+    let containsHan: Bool
 
     private struct Position: Sendable {
         var byte = 0
@@ -76,12 +77,14 @@ public struct PlainCombiningLine: Sendable {
     /// - source: 当前视图的固定原文。
     /// - range: 不含物理结束符的完整逻辑行。
     /// - tabWidth: 当前语言采用的实际制表间隔。
+    /// - requiresHan: 混排资格必须包含由第二种实测字体呈现的独立汉字时为真。
     /// - deadline: 此行原文及其它排版资格检查共用的截止。
     /// 返回：全部单元可定位且确实含组合字形时交付索引。未知组合或方向控制不取得资格。
     public init?(
         text source: PieceTree,
         range: ByteRange,
         tabWidth: Int = 4,
+        requiresHan: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.upper > range.lower, range.upper <= source.byteCount,
@@ -104,6 +107,7 @@ public struct PlainCombiningLine: Sendable {
         var glyphs = 0
         var containsTab = false
         var hasPunctuation = false
+        var foundHan = false
         do {
             try text.forEachChunk(maximumBytes: 65_536) { chunk in
                 try Self.check(deadline)
@@ -113,13 +117,22 @@ public struct PlainCombiningLine: Sendable {
                     let leading = bytes[offset]
                     let ascii = (32...126).contains(leading)
                     let tab = leading == 9
-                    let size = ascii || tab ? 1 : 2
-                    if size == 2, (!(194...223).contains(leading) || offset + 1 >= bytes.count) {
+                    let size = Self.scalarSize(leading)
+                    guard size > 0, offset + size <= bytes.count, size != 1 || ascii || tab else {
                         throw Qualification.unsupported
                     }
-                    let scalar =
-                        size == 1
-                        ? UInt16(leading) : UInt16(leading & 31) << 6 | UInt16(bytes[offset + 1] & 63)
+                    let scalar: UInt16
+                    switch size {
+                    case 1:
+                        scalar = UInt16(leading)
+                    case 2:
+                        scalar = UInt16(leading & 31) << 6 | UInt16(bytes[offset + 1] & 63)
+                    default:
+                        scalar =
+                            UInt16(leading & 15) << 12
+                            | UInt16(bytes[offset + 1] & 63) << 6
+                            | UInt16(bytes[offset + 2] & 63)
+                    }
                     if Self.isMarkLead(leading) {
                         // 分块可以落在任意两个标量间。取得下一个基字母或第二个附标后才确认完整组合。
                         if let pair = pendingPair {
@@ -152,6 +165,13 @@ public struct PlainCombiningLine: Sendable {
                             }
                             independent.insert(scalar)
                         }
+                        else if size == 3 {
+                            // 汉字只取得独立字形资格，附标只能依附通过规范组合验证的窄字母。
+                            guard requiresHan, PlainHanLine.usesHanFont(scalar) else {
+                                throw Qualification.unsupported
+                            }
+                            foundHan = true
+                        }
                         if glyphs > 0, glyphs.isMultiple(of: Self.interval) {
                             checkpoints.append(position)
                         }
@@ -165,7 +185,7 @@ public struct PlainCombiningLine: Sendable {
                             tabWidth: tabWidth
                         )
                         glyphs += 1
-                        precedingBase = scalar
+                        precedingBase = size == 3 ? nil : scalar
                     }
                     offset += size
                     position.byte += size
@@ -183,7 +203,7 @@ public struct PlainCombiningLine: Sendable {
             return nil
         }
         try Self.check(deadline)
-        guard !combinations.isEmpty || !doubleMarks.isEmpty else {
+        guard foundHan == requiresHan, !combinations.isEmpty || !doubleMarks.isEmpty else {
             return nil
         }
         checkpoints.append(position)
@@ -197,6 +217,7 @@ public struct PlainCombiningLine: Sendable {
         combiningTriples = doubleMarks.sorted()
         self.tabWidth = containsTab ? tabWidth : nil
         containsASCIIPunctuation = hasPunctuation
+        containsHan = foundHan
         self.checkpoints = checkpoints
     }
 
@@ -337,7 +358,7 @@ public struct PlainCombiningLine: Sendable {
         let bytes = text.bytes(in: ByteRange(base, end))
         while position.byte < end {
             let local = position.byte - base
-            var end = local + (bytes[local] < 128 ? 1 : 2)
+            var end = local + Self.scalarSize(bytes[local])
             var characters = 1
             while end < bytes.count, Self.isMarkLead(bytes[end]) {
                 end += 2
@@ -355,6 +376,23 @@ public struct PlainCombiningLine: Sendable {
             position = next
         }
         return (position, nil)
+    }
+
+    /// 业务作用：恢复已验证的 BMP 标量字节宽度，使完整组合端点不跨越后继汉字。
+    /// 参数说明:
+    /// - leading: 固定原文中的候选标量首字节。
+    /// 返回：可接受的 UTF-8 首字节宽度，超出当前资格范围时为零。
+    private static func scalarSize(_ leading: UInt8) -> Int {
+        if leading < 128 {
+            return 1
+        }
+        if (194...223).contains(leading) {
+            return 2
+        }
+        if (224...239).contains(leading) {
+            return 3
+        }
+        return 0
     }
 
     /// 业务作用：扫描取消或超过时限时撤销整行资格，局部证据不能授予远端排版。

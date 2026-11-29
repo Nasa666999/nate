@@ -262,7 +262,7 @@ extension ASCIIWordWrapIndex {
                 if byteCount > 2 {
                     // 像素制表依赖完整字形步距，附标与基字母一同跨过且只扩展原字节和 UTF-16 端点。
                     for _ in 0..<((byteCount - 2) / 2) {
-                        next.addHebrewMark()
+                        next.addCombiningMark()
                     }
                 }
                 if next.distance(using: grid) > metrics.width {

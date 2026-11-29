@@ -96,7 +96,7 @@ public struct HanTabColumns: Sendable {
                     cursor.addHan(byteCount: 2)
                     remaining = markLimit
                 case let mark where remaining > 0 && PlainHebrewLine.isMark(mark):
-                    cursor.addHebrewMark()
+                    cursor.addCombiningMark()
                     remaining -= 1
                 default:
                     return nil
@@ -199,7 +199,7 @@ public struct HanTabColumns: Sendable {
         /// 业务作用：在制表和像素坐标中保持附标与原基字母共享同一个完整字形簇。
         /// 参数说明: 无。
         /// 返回：推进原字节和 UTF-16 端点，逻辑列与像素距离沿用基字母。
-        mutating func addHebrewMark() {
+        mutating func addCombiningMark() {
             character += 1
             byte += 2
         }
@@ -210,12 +210,20 @@ public struct HanTabColumns: Sendable {
         /// - index: 块内的完整标量起点。
         /// - metrics: 当前语言和字体的真实制表度量。
         /// - hebrew: 当前索引是否用希伯来字形作为第二种宽度。
+        /// - mixedCombining: 当前原文已单独验证拉丁、希腊和西里尔附标时为真。
         /// 返回：推进一个真实字符；附标只推进原文端点。
-        mutating func advance(in bytes: [UInt8], at index: Int, using metrics: Metrics, hebrew: Bool) {
-            if hebrew, index + 1 < bytes.count,
-                PlainHebrewLine.mark(bytes[index], following: bytes[index + 1]) != nil
+        mutating func advance(
+            in bytes: [UInt8],
+            at index: Int,
+            using metrics: Metrics,
+            hebrew: Bool,
+            mixedCombining: Bool = false
+        ) {
+            if index + 1 < bytes.count,
+                hebrew && PlainHebrewLine.mark(bytes[index], following: bytes[index + 1]) != nil
+                    || mixedCombining && PlainCombiningLine.isMarkLead(bytes[index])
             {
-                addHebrewMark()
+                addCombiningMark()
             }
             else {
                 advance(bytes[index], using: metrics, hebrew: hebrew)
@@ -235,6 +243,7 @@ public struct HanTabColumns: Sendable {
     public let narrowScalars: [UInt16]
     public let hebrewMarkedPairs: [UInt32]
     public let hebrewMarkedDoubles: [UInt64]
+    public let combiningLine: PlainCombiningLine?
     private let sourceIdentity: UUID
     private let text: PieceTree
     private let checkpoints: [Cursor]
@@ -263,6 +272,42 @@ public struct HanTabColumns: Sendable {
             range: range,
             metrics: metrics,
             permitsFullWidthCharacters: true,
+            deadline: deadline
+        )
+    }
+
+    /// 业务作用：把同一原文中已确认的窄组合字形、汉字和真实 Tab 绑定到两种实测步距。
+    /// 参数说明:
+    /// - source: 当前视图绑定的固定正文。
+    /// - range: 完整逻辑行，不含原始结束符。
+    /// - metrics: 真实窄字距、汉字字距及制表规则。
+    /// - deadline: 原始组合和坐标建立共用的截止。
+    /// 返回：可按组合边界裁剪的完整混排行索引，缺少任一类别或出现不支持的组合时为空。
+    public static func mixedCombining(
+        text source: PieceTree,
+        range: ByteRange,
+        metrics: Metrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard
+            let combining = try PlainCombiningLine(
+                text: source,
+                range: range,
+                tabWidth: metrics.tabWidth,
+                requiresHan: true,
+                deadline: deadline
+            )
+        else {
+            return nil
+        }
+        return try Self(
+            text: source,
+            range: range,
+            metrics: metrics,
+            permitsFullWidthCharacters: true,
+            permitsTablessMixedText: true,
+            hebrewLetters: false,
+            combiningLine: combining,
             deadline: deadline
         )
     }
@@ -373,6 +418,7 @@ public struct HanTabColumns: Sendable {
     /// - permitsDoubleMarks: 希伯来文范围是否允许完整双附标组合。
     /// - permitsASCIIWords: 是否允许已知的希伯来文与 ASCII 字母数字混排。
     /// - permitsHangulSyllables: 第二字距是否绑定预组韩文音节，开启时只允许基础 ASCII 作为窄字形。
+    /// - combiningLine: 与当前真实行绑定的汉字与窄组合字形资格证据。
     /// - deadline: 本次资格检查共用的截止。
     /// 返回：整行已确认时提供索引。缺少字符、宽度或来源证据时为空。
     private init?(
@@ -386,10 +432,14 @@ public struct HanTabColumns: Sendable {
         permitsDoubleMarks: Bool = false,
         permitsASCIIWords: Bool = false,
         permitsHangulSyllables: Bool = false,
+        combiningLine: PlainCombiningLine? = nil,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.count <= ASCIITabColumns.maximumBytes,
-            source.isBoundary(range.lower), source.isBoundary(range.upper)
+            source.isBoundary(range.lower), source.isBoundary(range.upper),
+            combiningLine == nil
+                || (combiningLine?.containsHan == true && combiningLine?.range == range
+                    && combiningLine?.matches(source, tabWidth: metrics.tabWidth) == true)
         else {
             return nil
         }
@@ -454,11 +504,14 @@ public struct HanTabColumns: Sendable {
                     }
                     else if !permitsHangulSyllables, (194...223).contains(byte), index + 1 < bytes.count {
                         let scalar = UInt16(byte & 31) << 6 | UInt16(bytes[index + 1] & 63)
-                        guard PlainNarrowUnicodeLine.contains(scalar) else {
+                        if PlainNarrowUnicodeLine.contains(scalar) {
+                            narrow.insert(scalar)
+                        }
+                        else if combiningLine == nil || !PlainCombiningLine.isMarkLead(byte) {
+                            // 只有同一原文已经验证附着关系时，附标才能只推进字节和 UTF-16 坐标。
                             throw UnsupportedText.scalar
                         }
                         size = 2
-                        narrow.insert(scalar)
                     }
                     else {
                         // 字体步距绑定西文之外的唯一字形类别，不能用已有汉字网格估算预组韩文。
@@ -482,7 +535,13 @@ public struct HanTabColumns: Sendable {
                         containsExtendedIdeographs =
                             containsExtendedIdeographs || (0x3400...0x4DBF).contains(scalar)
                     }
-                    cursor.advance(in: bytes, at: index, using: metrics, hebrew: hebrewLetters)
+                    cursor.advance(
+                        in: bytes,
+                        at: index,
+                        using: metrics,
+                        hebrew: hebrewLetters,
+                        mixedCombining: combiningLine != nil
+                    )
                     if cursor.character.isMultiple(of: Self.interval) {
                         checkpoints.append(cursor)
                     }
@@ -494,9 +553,10 @@ public struct HanTabColumns: Sendable {
             return nil
         }
         try Self.requireTime(until: deadline)
-        // 无 Tab 时仅接纳需要两种字体步距的预组字母混排；其它文本保留原有索引入口。
+        // 无 Tab 时也必须有两种字体证据，普通单宽字形沿用原有索引入口。
         guard foundSecondWidth || !narrow.isEmpty,
-            foundTab || (permitsTablessMixedText && foundSecondWidth && !narrow.isEmpty)
+            foundTab
+                || (permitsTablessMixedText && foundSecondWidth && (!narrow.isEmpty || combiningLine != nil))
         else {
             return nil
         }
@@ -512,6 +572,7 @@ public struct HanTabColumns: Sendable {
         narrowScalars = narrow.sorted()
         hebrewMarkedPairs = clusters.pairs.sorted()
         hebrewMarkedDoubles = clusters.doubles.sorted()
+        self.combiningLine = combiningLine
         sourceIdentity = source.root.identity
         text = slice
         self.checkpoints = checkpoints
@@ -611,7 +672,13 @@ public struct HanTabColumns: Sendable {
         let start = cursor.byte
         let bytes = text.bytes(in: ByteRange(start, end))
         while cursor.byte < end {
-            cursor.advance(in: bytes, at: cursor.byte - start, using: metrics, hebrew: hebrewLetters)
+            cursor.advance(
+                in: bytes,
+                at: cursor.byte - start,
+                using: metrics,
+                hebrew: hebrewLetters,
+                mixedCombining: combiningLine != nil
+            )
         }
         return cursor
     }
@@ -638,7 +705,13 @@ public struct HanTabColumns: Sendable {
         let bytes = text.bytes(in: ByteRange(start, end))
         while cursor.byte < end {
             var next = cursor
-            next.advance(in: bytes, at: cursor.byte - start, using: metrics, hebrew: hebrewLetters)
+            next.advance(
+                in: bytes,
+                at: cursor.byte - start,
+                using: metrics,
+                hebrew: hebrewLetters,
+                mixedCombining: combiningLine != nil
+            )
             guard value(next) <= target else {
                 break
             }

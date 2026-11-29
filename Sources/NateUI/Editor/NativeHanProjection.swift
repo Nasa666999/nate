@@ -44,7 +44,7 @@ struct NativeHanProjection {
                 guard let fullWidth = NativeHanLineFont.resolve(from: base, script: script),
                     tabbed.metrics.hanAdvance == fullWidth.advance,
                     !tabbed.containsExtendedIdeographs || fullWidth.permitsExtensionA,
-                    !tabbed.usesHangulFont
+                    (!tabbed.usesHangulFont && tabbed.combiningLine == nil) || !tabbed.containsTab
                         || Self.tabGrid(
                             base: base,
                             ascii: ascii,
@@ -53,6 +53,17 @@ struct NativeHanProjection {
                             script: script
                         ) == tabbed.metrics
                 else {
+                    return nil
+                }
+                if let combining = tabbed.combiningLine,
+                    !Self.provesCombining(
+                        combining,
+                        grid: tabbed.metrics,
+                        font: base,
+                        han: fullWidth,
+                        appearance: appearance
+                    )
+                {
                     return nil
                 }
                 font = fullWidth
@@ -124,7 +135,7 @@ struct NativeHanProjection {
     /// 返回：实际原生制表宽度；直接汉字窗口为空。
     var tabWidth: Int? {
         if case .tabbed(let line) = source {
-            return line.metrics.tabWidth
+            return line.containsTab ? line.metrics.tabWidth : nil
         }
         return nil
     }
@@ -152,7 +163,7 @@ struct NativeHanProjection {
             }
         case .tabbed(let line):
             return line.geometry(at: character).map {
-                ($0.distance, $0.phase)
+                ($0.distance, line.containsTab ? $0.phase : 0)
             }
         }
     }
@@ -166,6 +177,93 @@ struct NativeHanProjection {
         case .plain(let line, let font): line.character(atOrBefore: x, ascii: ascii, han: font.advance)
         case .tabbed(let line): line.character(atOrBefore: x)
         }
+    }
+
+    /// 业务作用：混排前缀只能沿真实字体的字形、附标插入点和制表相位复用。
+    /// 参数说明:
+    /// - source: 当前整行原文验证得到的全部单附标和双附标组合。
+    /// - grid: 当前真实两种字距与制表列宽。
+    /// - font: 正文实际基础字体。
+    /// - han: 当前使用的真实汉字级联字体。
+    /// - appearance: 当前原生窗口外观。
+    /// 返回：所有混排及独立邻接样本的原生插入点吻合时为真。
+    private static func provesCombining(
+        _ source: PlainCombiningLine,
+        grid: HanTabColumns.Metrics,
+        font: NSFont,
+        han: NativeHanLineFont,
+        appearance: NSAppearance
+    ) -> Bool {
+        guard
+            NativeNarrowUnicodeFont.provesCombining(
+                source.combiningPairs,
+                triples: source.combiningTriples,
+                font: font,
+                advance: grid.asciiAdvance,
+                appearance: appearance,
+                tabWidth: source.tabWidth
+            )
+        else {
+            return false
+        }
+        let single = source.combiningPairs.map { [UInt16($0 >> 16), UInt16(truncatingIfNeeded: $0)] }
+        let double = source.combiningTriples.map {
+            [UInt16($0 >> 32), UInt16(truncatingIfNeeded: $0 >> 16), UInt16(truncatingIfNeeded: $0)]
+        }
+        let groups = single + double
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        for start in stride(from: 0, to: groups.count, by: 24) {
+            var units: [UInt16] = []
+            for group in groups[start..<min(start + 24, groups.count)] {
+                units += [0x4E2D] + group + [0x6587, 65] + group + [0xFF01]
+                if source.tabWidth != nil {
+                    units += [9, 0x6F22] + group + [9]
+                }
+            }
+            let text = PieceTree(String(decoding: units, as: UTF16.self))
+            let range = ByteRange(0, text.byteCount)
+            guard
+                let index = try? HanTabColumns.mixedCombining(
+                    text: text,
+                    range: range,
+                    metrics: grid,
+                    deadline: deadline
+                )
+            else {
+                return false
+            }
+            let layout = LineLayout(
+                snapshot: DocumentSnapshot(
+                    id: UUID(),
+                    revision: 0,
+                    text: text
+                ),
+                range: range,
+                font: font,
+                width: index.width + 64,
+                tokens: [],
+                rtl: false,
+                appearance: appearance,
+                nativeASCII: true,
+                nativeHanFont: han,
+                tabWidth: grid.tabWidth
+            )
+            let origin = layout.caret(at: 0)
+            // 样本包含两种字体的前后交界；任何簇内坐标或相位改变都会拒绝整行远端投影。
+            guard layout.isSingleVisualLine, layout.characterCount == units.count,
+                (0...units.count).allSatisfy({ character in
+                    guard let expected = index.geometry(at: character) else {
+                        return false
+                    }
+                    let point = layout.caret(at: character)
+                    return abs(point.minX - origin.minX - expected.distance) < 0.02
+                        && abs(point.minY - origin.minY) < 0.01
+                }), ContinuousClock.now < deadline
+            else {
+                return false
+            }
+        }
+        return true
     }
 
     /// 业务作用：先使用两种真实字体及有偏移的独立 TextKit 2 段落复验制表网格，后续后台索引沿同一真实字形公开。

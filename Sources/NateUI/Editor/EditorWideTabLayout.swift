@@ -643,13 +643,13 @@ extension EditorView {
         }
     }
 
-    /// 业务作用：依据当前原文和实测字体分别验证真实 Tab 的汉字或预组韩文长行。
+    /// 业务作用：依据当前原文和实测字体验证汉字、窄组合字形或预组韩文混排的有界窗口。
     /// 参数说明:
     /// - snapshot: 当前编辑器的完整不可变快照。
     /// - key: 文档、修订、范围与当前显示代次。
     /// - width: 语言配置的实际制表宽度。
     /// - deadline: 两种字体和后继发布共用的截止。
-    /// 返回：第一个完整适用的制表索引；视图代次改变或两种原文资格均不成立时为空。
+    /// 返回：真实字符步距及制表坐标的完整索引；视图代次改变或没有相符原文时为空。
     private func measureWideHanTabs(
         snapshot: DocumentSnapshot,
         key: EditorWideTabLayout.Key,
@@ -665,18 +665,29 @@ extension EditorView {
             guard let grid = wideHanTabMetrics(width: width, script: script) else {
                 continue
             }
-            let worker = Task.detached(priority: .userInitiated) {
+            let worker = Task.detached(priority: .userInitiated) { () throws -> HanTabColumns? in
                 switch script {
                 case .han:
-                    try HanTabColumns(
+                    if let direct = try HanTabColumns(
                         text: snapshot.text,
                         range: key.range,
                         metrics: grid.metrics,
                         permitsFullWidthCharacters: grid.permitsFullWidth,
                         deadline: deadline
+                    ) {
+                        return direct
+                    }
+                    guard grid.permitsFullWidth else {
+                        return nil
+                    }
+                    return try HanTabColumns.mixedCombining(
+                        text: snapshot.text,
+                        range: key.range,
+                        metrics: grid.metrics,
+                        deadline: deadline
                     )
                 case .hangul:
-                    try HanTabColumns.hangul(
+                    return try HanTabColumns.hangul(
                         text: snapshot.text,
                         range: key.range,
                         metrics: grid.metrics,
