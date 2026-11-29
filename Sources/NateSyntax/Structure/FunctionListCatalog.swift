@@ -42,7 +42,9 @@ public struct FunctionListCatalog: Sendable {
                 guard definitions[key] == nil else {
                     throw NateError.message("函数列表规则文件名存在重复。")
                 }
-                definitions[key] = try FunctionListDefinition(data: data, usesBundledPresentation: true)
+                // Swift 与 Markdown 的规则定义原生结构入口，文末声明和标题仍应可导航。
+                let usesBundledPresentation = key != "swift" && key != "markdown"
+                definitions[key] = try FunctionListDefinition(data: data, usesBundledPresentation: usesBundledPresentation)
             }
         }
         guard map?.ruleFilenames.keys.allSatisfy({ definitions[$0] != nil }) != false else {

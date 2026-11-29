@@ -3,7 +3,7 @@
   <functionList>
     <parser id="nate_swift" displayName="Swift" commentExpr="(?s:/\*.*?\*/)|(?m-s://.*$)">
       <function mainExpr="^\h*(?:(?:public|private|fileprivate|internal|open|static|class|final|override|mutating|nonmutating|nonisolated|distributed)\s+)*(?:func|class|struct|enum|protocol|actor|extension)\h+[^\r\n{]+">
-        <functionName><nameExpr expr="(?:func|class|struct|enum|protocol|actor|extension)\h+\K[^\r\n{]+" /></functionName>
+        <functionName><nameExpr expr="(?:func|class|struct|enum|protocol|actor|extension)\h+\K[^\r\n{]*[^\s{]" /></functionName>
       </function>
     </parser>
   </functionList>

@@ -3,7 +3,7 @@
   <functionList>
     <parser id="nate_markdown" displayName="Markdown" commentExpr="(?s:```.*?```)|(?s:~~~.*?~~~)|(?s:&lt;!--.*?--&gt;)">
       <function mainExpr="^\h*#{1,6}\h+[^\r\n]+">
-        <functionName><nameExpr expr="#{1,6}\h+\K[^\r\n]+" /></functionName>
+        <functionName><nameExpr expr="#{1,6}\h+\K[^\r\n]*\S" /></functionName>
       </function>
     </parser>
   </functionList>

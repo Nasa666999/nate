@@ -38,7 +38,7 @@ public struct FunctionListDefinition: Sendable {
     /// 业务作用：载入函数列表规则，同时固定随包展示约定与用户模板的各自来源。
     /// 参数说明:
     /// - data: 不含外部实体的完整规则 XML。
-    /// - usesBundledPresentation: 规则实际来自随包目录时为真，采用标准结构分组。
+    /// - usesBundledPresentation: 随包兼容规则为真，按其解析目标边界和结构分组展示。
     /// 返回：保留原 XML 的不可变规则，结构不完整时抛错。
     init(data: Data, usesBundledPresentation: Bool) throws {
         self.usesBundledPresentation = usesBundledPresentation

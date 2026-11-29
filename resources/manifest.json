@@ -462,7 +462,7 @@
     },
     {
       "path" : "function-list\/markdown.xml",
-      "sha256" : "581310e67f9cf6d2e6abd18c0dbf2996a17c07dfcbd50f97c893a87803de0560"
+      "sha256" : "9d61ec08aa30ec9b4c9573f548b94954b70b3a453525185c2a72224c329571be"
     },
     {
       "path" : "function-list\/nim.xml",
@@ -526,7 +526,7 @@
     },
     {
       "path" : "function-list\/swift.xml",
-      "sha256" : "adf42590b4f1d34da5f4b0f8932b5c29b248692b0e657895e8ca40009f75b542"
+      "sha256" : "b1a8fef875d9f5ff50552418127bfe653fc1a0e3726b44f91444876ac5753132"
     },
     {
       "path" : "function-list\/tex.xml",
