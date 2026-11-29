@@ -7,6 +7,7 @@ struct NativeHanLineFont {
     enum Script: Hashable, Sendable {
         case han
         case hangul
+        case halfwidthKana
     }
 
     private struct Proof: Hashable {
@@ -39,7 +40,9 @@ struct NativeHanLineFont {
         case .han:
             result = measureHan(from: base)
         case .hangul:
-            result = measureHangul(from: base)
+            result = measureUniformScript(from: base, script: script, points: 0xAC00...0xD7A3)
+        case .halfwidthKana:
+            result = measureUniformScript(from: base, script: script, points: 0xFF66...0xFF9D)
         }
         guard let result else {
             if rejected.count >= 32 {
@@ -78,12 +81,14 @@ struct NativeHanLineFont {
         )
     }
 
-    /// 业务作用：用当前基础字体实际整形全部预组音节，防止单个样本选出的字体冒用到其它音节。
+    /// 业务作用：用当前基础字体实际整形整个许可区间，保证裁剪后的独立字形采用已验证的步距。
     /// 参数说明:
     /// - base: 当前原生编辑视图的实际基础字体。
-    /// 返回：全部音节使用同一实际字体、独立字形和固定步距时提供度量，否则为空。
-    private static func measureHangul(from base: NSFont) -> Self? {
-        let characters = Array(UInt16(0xAC00)...UInt16(0xD7A3))
+    /// - script: 实际已限定为独立标量的文字类别。
+    /// - points: 当前模式接受的完整 BMP 标量区间。
+    /// 返回：全部字形使用同一实际字体、独立字形和固定步距时提供度量，否则为空。
+    private static func measureUniformScript(from base: NSFont, script: Script, points: ClosedRange<UInt16>) -> Self? {
+        let characters = Array(points)
         let value = String(decoding: characters, as: UTF16.self)
         let line = CTLineCreateWithAttributedString(
             NSAttributedString(string: value, attributes: [.font: base])
@@ -120,7 +125,7 @@ struct NativeHanLineFont {
         guard covered == characters.count else {
             return nil
         }
-        return Self(font: fallback, advance: advance, permitsExtensionA: false, script: .hangul)
+        return Self(font: fallback, advance: advance, permitsExtensionA: false, script: script)
     }
 
     /// 业务作用：对完整字形集合复验可见字形、水平等宽和实际有效步距。
@@ -154,15 +159,19 @@ struct NativeHanLineFont {
     /// 参数说明: 无。
     /// 返回：当前文字在原生容器中参与实际断行的独立音节或字形。
     var wrapSample: String {
-        script == .han ? "中" : "가"
+        switch script {
+        case .han: "中"
+        case .hangul: "가"
+        case .halfwidthKana: "ｶ"
+        }
     }
 
-    /// 业务作用：为有界窗口固定需要显式级联的汉字字体，纯韩文仍沿原生段落使用基础字体和级联。
+    /// 业务作用：为有界窗口固定需要显式级联的汉字字体，独立韩文与半角假名保留原生级联。
     /// 参数说明:
     /// - value: 已读取的单个有界窗口属性字符串，其 UTF-16 坐标对应完整原字节。
-    /// 返回：仅改变连续汉字及已确认标点的字体属性，纯韩文保留基础字体带来的真实段落行高。
+    /// 返回：为连续汉字及已确认标点指定字体，其它合格文字保留基础字体带来的原生段落行高。
     func apply(to value: NSMutableAttributedString) {
-        if script == .hangul {
+        if script != .han {
             // 级联字距已由实际字形片段确认，显式替换基础字体会去掉原生段落的行高下限。
             return
         }

@@ -5,6 +5,7 @@ public struct PlainHanLine: Sendable {
     public let characterCount: Int
     public let containsOnlyUnifiedIdeographs: Bool
     public let containsOnlyHangulSyllables: Bool
+    public let containsOnlyHalfwidthKana: Bool
     public let containsHangulSyllables: Bool
     public let containsExtendedIdeographs: Bool
     let containsFullwidthPunctuation: Bool
@@ -19,16 +20,18 @@ public struct PlainHanLine: Sendable {
         case scalar
     }
 
-    /// 业务作用：为合格的汉字或预组韩文及 ASCII 建立有界原字节索引。
+    /// 业务作用：为合格的东亚文字及 ASCII 建立有界原字节索引。
     /// 参数说明:
     /// - source: 当前文档的不可变正文。
     /// - range: 逻辑行正文的 UTF-8 范围，排除物理行尾。
     /// - deadline: 此行测量的共同截止。
+    /// - allowsHalfwidthKana: 当前使用非换行视口时可以单独复验纯半角假名。
     /// 返回：独立标量与有界最远查找证据；方向控制、组合字符、其它字符或超限不能取得此布局资格。
     public init?(
         text source: PieceTree,
         range: ByteRange,
-        deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(5))
+        deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(5)),
+        allowsHalfwidthKana: Bool = false
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             source.isBoundary(range.lower), source.isBoundary(range.upper),
@@ -42,7 +45,8 @@ public struct PlainHanLine: Sendable {
         }
         let onlyIdeographs = source.containsOnlyUnifiedIdeographs(in: range)
         let onlyHangul = slice.root.hangulSyllables
-        if onlyIdeographs || onlyHangul {
+        let onlyKana = allowsHalfwidthKana && slice.root.independentHalfwidthKana
+        if onlyIdeographs || onlyHangul || onlyKana {
             // 固定三字节宽度已由不可变节点确认，可跳过逐块构建检查点，仍保留同一正文和时限门禁。
             try Self.requireTime(until: deadline)
             self.range = range
@@ -51,6 +55,7 @@ public struct PlainHanLine: Sendable {
             characterCount = range.count / 3
             containsOnlyUnifiedIdeographs = onlyIdeographs
             containsOnlyHangulSyllables = onlyHangul
+            containsOnlyHalfwidthKana = onlyKana
             containsHangulSyllables = onlyHangul
             containsExtendedIdeographs = slice.root.extendedIdeographs
             containsFullwidthPunctuation = false
@@ -142,6 +147,7 @@ public struct PlainHanLine: Sendable {
         self.characterCount = characters
         containsOnlyUnifiedIdeographs = false
         containsOnlyHangulSyllables = false
+        containsOnlyHalfwidthKana = false
         containsHangulSyllables = needsHangulFont
         self.containsExtendedIdeographs = containsExtendedIdeographs
         self.containsFullwidthPunctuation = containsFullwidthPunctuation
@@ -150,9 +156,9 @@ public struct PlainHanLine: Sendable {
 
     /// 业务作用：为已确认同一字形类别的纯正文复用原字节比例与固定断点。
     /// 参数说明: 无。
-    /// 返回：纯统一汉字或纯预组韩文音节可以按固定三字节字符位置直接定位。
+    /// 返回：纯统一汉字、预组韩文或已允许的纯半角假名可以按固定三字节位置定位。
     public var hasFixedByteStride: Bool {
-        containsOnlyUnifiedIdeographs || containsOnlyHangulSyllables
+        containsOnlyUnifiedIdeographs || containsOnlyHangulSyllables || containsOnlyHalfwidthKana
     }
 
     /// 业务作用：原字节索引和原生属性使用同一全角字符集合，窗口不能采用索引未覆盖的字体度量。

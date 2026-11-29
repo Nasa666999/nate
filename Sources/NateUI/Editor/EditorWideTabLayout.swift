@@ -504,7 +504,9 @@ extension EditorView {
                 ) {
                     return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil, narrow: narrow)
                 }
-                let han = try PlainHanLine(text: snapshot.text, range: key.range, deadline: deadline)
+                let han = try PlainHanLine(
+                    text: snapshot.text, range: key.range, deadline: deadline, allowsHalfwidthKana: true
+                )
                 let combining =
                     han == nil
                     ? try PlainCombiningLine(
@@ -724,6 +726,9 @@ extension EditorView {
                         metrics: grid.metrics,
                         deadline: deadline
                     )
+                case .halfwidthKana:
+                    // 半角假名只验证了独立字形。含制表的停靠和鼠标定位仍需取得完整证据。
+                    return nil
                 }
             }
             let index = try await withTaskCancellationHandler(

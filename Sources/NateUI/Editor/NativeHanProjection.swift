@@ -136,13 +136,19 @@ struct NativeHanProjection {
             }
             source = .tabbed(tabbed)
         }
-        else if let plain,
-            let fullWidth = NativeHanLineFont.resolve(
-                from: base,
-                script: plain.containsHangulSyllables ? .hangul : .han
-            ),
-            !plain.containsExtendedIdeographs || fullWidth.permitsExtensionA
-        {
+        else if let plain {
+            let script: NativeHanLineFont.Script
+            if plain.containsOnlyHalfwidthKana {
+                script = .halfwidthKana
+            }
+            else {
+                script = plain.containsHangulSyllables ? .hangul : .han
+            }
+            guard let fullWidth = NativeHanLineFont.resolve(from: base, script: script),
+                !plain.containsExtendedIdeographs || fullWidth.permitsExtensionA
+            else {
+                return nil
+            }
             source = .plain(plain, fullWidth)
             font = fullWidth
         }
@@ -345,7 +351,8 @@ struct NativeHanProjection {
         appearance: NSAppearance,
         script: NativeHanLineFont.Script = .han
     ) -> HanTabColumns.Metrics? {
-        guard let han = NativeHanLineFont.resolve(from: base, script: script),
+        // 半角假名尚无制表的原生停靠证据，不能沿其它文字的样本发布坐标。
+        guard script != .halfwidthKana, let han = NativeHanLineFont.resolve(from: base, script: script),
             let metrics = HanTabColumns.Metrics(asciiAdvance: ascii, hanAdvance: han.advance, tabWidth: width)
         else {
             return nil
@@ -358,13 +365,10 @@ struct NativeHanProjection {
         let text = PieceTree(value)
         let snapshot = DocumentSnapshot(id: UUID(), revision: 0, text: text)
         let range = ByteRange(0, text.byteCount)
-        let qualified: HanTabColumns?
-        switch script {
-        case .han:
-            qualified = try? HanTabColumns(text: text, range: range, metrics: metrics)
-        case .hangul:
-            qualified = try? HanTabColumns.hangul(text: text, range: range, metrics: metrics)
-        }
+        let qualified =
+            script == .han
+            ? try? HanTabColumns(text: text, range: range, metrics: metrics)
+            : try? HanTabColumns.hangul(text: text, range: range, metrics: metrics)
         guard let index = qualified else {
             return nil
         }

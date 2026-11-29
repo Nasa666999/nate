@@ -19,6 +19,7 @@ final class PieceNode: Sendable {
     let unifiedIdeographs: Bool
     let extendedIdeographs: Bool
     let hangulSyllables: Bool
+    let independentHalfwidthKana: Bool
     let horizontalASCIIWhitespace: Bool
     let onlyASCIITabs: Bool
 
@@ -59,6 +60,7 @@ final class PieceNode: Sendable {
         unifiedIdeographs = ideographs != nil
         extendedIdeographs = ideographs == true
         hangulSyllables = mayHaveThreeByteStride && ideographs == nil && Self.onlyHangulSyllables(bytes[...])
+        independentHalfwidthKana = mayHaveThreeByteStride && bytes.first == 239 && Self.onlyHalfwidthKana(bytes[...])
         horizontalASCIIWhitespace = bytes.allSatisfy { $0 == 9 || $0 == 32 }
         onlyASCIITabs = horizontalASCIIWhitespace && bytes.allSatisfy { $0 == 9 }
     }
@@ -85,6 +87,7 @@ final class PieceNode: Sendable {
         unifiedIdeographs = left.unifiedIdeographs && right.unifiedIdeographs
         extendedIdeographs = unifiedIdeographs && (left.extendedIdeographs || right.extendedIdeographs)
         hangulSyllables = left.hangulSyllables && right.hangulSyllables
+        independentHalfwidthKana = left.independentHalfwidthKana && right.independentHalfwidthKana
         horizontalASCIIWhitespace = left.horizontalASCIIWhitespace && right.horizontalASCIIWhitespace
         onlyASCIITabs = left.onlyASCIITabs && right.onlyASCIITabs
     }
@@ -115,6 +118,24 @@ final class PieceNode: Sendable {
             case 237 where second == 158 && bytes[position + 2] <= 163:
                 continue
             default:
+                return false
+            }
+        }
+        return true
+    }
+
+    /// 业务作用：从共享正文缓存能以单独字形排版的半角假名，浊音与半浊音组合须另行确认。
+    /// 参数说明:
+    /// - bytes: 在 UTF-8 标量边界截取的合法叶片原文。
+    /// 返回：每个标量都在 U+FF66 至 U+FF9D 的独立字形范围时为真。
+    private static func onlyHalfwidthKana(_ bytes: ArraySlice<UInt8>) -> Bool {
+        guard !bytes.isEmpty, bytes.count.isMultiple(of: 3) else {
+            return false
+        }
+        for position in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
+            let second = bytes[position + 1]
+            let third = bytes[position + 2]
+            guard bytes[position] == 239, second == 189 && third >= 166 || second == 190 && third <= 157 else {
                 return false
             }
         }
