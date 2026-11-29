@@ -5,22 +5,26 @@ public struct HanTabColumns: Sendable {
         public let asciiAdvance: Double
         public let hanAdvance: Double
         public let tabWidth: Int
+        public let hangulAdvance: Double?
 
-        /// 业务作用：测量两种字形宽度与真实 Tab 的同一原生字体和停靠间隔，不从原字节数估计像素。
+        /// 业务作用：把同一字体配置下的实际窄字距、全角步距和真实 Tab 网格绑定到完整原文。
         /// 参数说明:
         /// - asciiAdvance: 当前字体实测的一个普通 ASCII 的横向距离。
         /// - hanAdvance: 当前级联字体实测的一个全角字形或希伯来字母横向距离。
         /// - tabWidth: 当前语言实际配置的 Tab 列数。
-        /// 返回：两种距离、制表间隔均有限并适合最大正文时建立度量。
-        public init?(asciiAdvance: Double, hanAdvance: Double, tabWidth: Int) {
+        /// - hangulAdvance: 只有汉字和韩文均取得独立实际字体资格时提供的预组韩文步距。
+        /// 返回：全部实际步距与制表间隔均有限且适合最大正文时建立度量。
+        public init?(asciiAdvance: Double, hanAdvance: Double, tabWidth: Int, hangulAdvance: Double? = nil) {
             guard (0.015625...4096).contains(asciiAdvance), (0.015625...4096).contains(hanAdvance),
-                (1...32).contains(tabWidth)
+                (1...32).contains(tabWidth),
+                hangulAdvance.map({ (0.015625...4096).contains($0) }) ?? true
             else {
                 return nil
             }
             self.asciiAdvance = asciiAdvance
             self.hanAdvance = hanAdvance
             self.tabWidth = tabWidth
+            self.hangulAdvance = hangulAdvance
         }
 
         /// 业务作用：原生窗口满足当前语言制表停靠的同一完整坐标格。
@@ -41,7 +45,7 @@ public struct HanTabColumns: Sendable {
             usesHangulFont: Bool = false,
             containsCombining: Bool = false
         ) -> Double? {
-            guard units.count <= ASCIIWordWrapIndex.maximumRowBytes else {
+            guard hangulAdvance == nil, units.count <= ASCIIWordWrapIndex.maximumRowBytes else {
                 return nil
             }
             var cursor = Cursor()
@@ -121,14 +125,16 @@ public struct HanTabColumns: Sendable {
         var tabStop = 0
         var ascii = 0
         var han = 0
+        var hangul = 0
 
-        /// 业务作用：像素从上一真实停靠位与连续两类字形求得，避免逐字加法在远端累积误差。
+        /// 业务作用：像素从上一真实停靠位与各字形类别的数量求得，避免逐字加法在远端累积误差。
         /// 参数说明:
         /// - metrics: 当前索引及 TextKit 2 共用的已确认度量。
         /// 返回：正文行首到实际字符端点的横向距离。
         func distance(using metrics: Metrics) -> Double {
             Double(tabStop) * metrics.interval
                 + Double(ascii) * metrics.asciiAdvance + Double(han) * metrics.hanAdvance
+                + Double(hangul) * (metrics.hangulAdvance ?? 0)
         }
 
         /// 业务作用：有界窗口能沿同一整个物理行的网格继续排版，保留开始位置相对上一停靠位的偏量。
@@ -141,10 +147,11 @@ public struct HanTabColumns: Sendable {
 
         /// 业务作用：取得最后完整 ASCII 制表组之后的实际剩余宽度，纯 ASCII 整数列不会受浮点整除影响。
         /// 参数说明:
-        /// - metrics: 当前有效的两类字形宽度及 Tab 间隔。
+        /// - metrics: 当前有效的实际字形宽度及 Tab 间隔。
         /// 返回：不含已确认整组 ASCII 距离的原始宽度。
         private func remainder(using metrics: Metrics) -> Double {
             Double(ascii % metrics.tabWidth) * metrics.asciiAdvance + Double(han) * metrics.hanAdvance
+                + Double(hangul) * (metrics.hangulAdvance ?? 0)
         }
 
         /// 业务作用：Tab 分别使用实际原生像素间距和抽象逻辑列，保持所有正文位置与原字节相互关联。
@@ -174,6 +181,7 @@ public struct HanTabColumns: Sendable {
                 tabStop += ascii / metrics.tabWidth + Int(relative.rounded(.down)) + 1
                 ascii = 0
                 han = 0
+                hangul = 0
                 byte += 1
                 logical += metrics.tabWidth - logical % metrics.tabWidth
             }
@@ -193,13 +201,19 @@ public struct HanTabColumns: Sendable {
             logical += count
         }
 
-        /// 业务作用：使用第二种实测宽度的独立字形只占一个逻辑列，分别保留实际编码长度。
+        /// 业务作用：宽字形只占一个逻辑列，同时按已经验证的字体独立累计实际距离。
         /// 参数说明:
         /// - byteCount: 当前字形的完整原始 UTF-8 字节数。
+        /// - measuredAsHangul: 当前混排行内已经被确认为采用独立韩文字距的预组音节。
         /// 返回：随后续真实 Tab 共同参与计算的横坐标前缀。
-        mutating func addHan(byteCount: Int = 3) {
+        mutating func addHan(byteCount: Int = 3, measuredAsHangul: Bool = false) {
             character += 1
-            han += 1
+            if measuredAsHangul {
+                hangul += 1
+            }
+            else {
+                han += 1
+            }
             byte += byteCount
             logical += 1
         }
@@ -233,6 +247,14 @@ public struct HanTabColumns: Sendable {
             {
                 addCombiningMark()
             }
+            else if metrics.hangulAdvance != nil, (234...237).contains(bytes[index]), index + 2 < bytes.count,
+                PlainHanLine.isHangulSyllable(
+                    UInt16(bytes[index] & 15) << 12 | UInt16(bytes[index + 1] & 63) << 6
+                        | UInt16(bytes[index + 2] & 63)
+                )
+            {
+                addHan(measuredAsHangul: true)
+            }
             else {
                 advance(bytes[index], using: metrics, hebrew: hebrew)
             }
@@ -260,6 +282,11 @@ public struct HanTabColumns: Sendable {
 
     private enum UnsupportedText: Error {
         case scalar
+    }
+
+    private enum WideScript: Equatable {
+        case han
+        case hangul
     }
 
     /// 业务作用：在源可证、字体实测时为混合真实 Tab 的长行准备稀疏字节、像素与逻辑制表坐标。
@@ -345,6 +372,33 @@ public struct HanTabColumns: Sendable {
         )
     }
 
+    /// 业务作用：为由可打印 ASCII 或真实 Tab 分隔的汉字和预组韩文建立独立字体度量。
+    /// 参数说明:
+    /// - source: 当前固定正文树。
+    /// - range: 完整的不换行原文，排除真实行尾。
+    /// - metrics: 基础字体、汉字级联和韩文级联使用的三种实测宽度及独立制表规则。
+    /// - deadline: 完整正文与可见原生窗口的共同截止。
+    /// 返回：两种全角文字均存在并分属独立连续段时提供坐标；原文字形上下文不足时为空。
+    public static func separatedHanAndHangul(
+        text source: PieceTree,
+        range: ByteRange,
+        metrics: Metrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard metrics.hangulAdvance != nil else {
+            return nil
+        }
+        return try Self(
+            text: source,
+            range: range,
+            metrics: metrics,
+            permitsFullWidthCharacters: true,
+            permitsTablessMixedText: true,
+            hebrewLetters: false,
+            deadline: deadline
+        )
+    }
+
     /// 业务作用：在确认全角字体后为混排行建立原字节、逻辑列与原生宽度证据。
     /// 参数说明:
     /// - source: 当前完整不可变正文。
@@ -418,7 +472,7 @@ public struct HanTabColumns: Sendable {
     /// 参数说明:
     /// - source: 当前固定正文树。
     /// - range: 不含物理换行符的完整行范围。
-    /// - metrics: 同一字体与制表设置下的两种步距和实际列宽。
+    /// - metrics: 同一字体与制表设置下已实测的字形宽度和实际列宽。
     /// - permitsFullWidthCharacters: 是否允许采用第二种步距的全角候选。
     /// - permitsTablessMixedText: 是否允许软换行下已证明的全角和窄字母无 Tab 混排。
     /// - hebrewLetters: 是否采用独立的希伯来文及空格资格规则。
@@ -445,6 +499,7 @@ public struct HanTabColumns: Sendable {
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.count <= ASCIITabColumns.maximumBytes,
             source.isBoundary(range.lower), source.isBoundary(range.upper),
+            metrics.hangulAdvance == nil || !hebrewLetters && !permitsHangulSyllables && combiningLine == nil,
             combiningLine == nil
                 || (combiningLine?.containsHan == true && combiningLine?.range == range
                     && combiningLine?.matches(source, tabWidth: metrics.tabWidth) == true)
@@ -458,6 +513,9 @@ public struct HanTabColumns: Sendable {
         var cursor = Cursor()
         var checkpoints = [cursor]
         var foundSecondWidth = false
+        let usesSeparatedScripts = metrics.hangulAdvance != nil
+        var foundHangul = false
+        var scriptInRun: WideScript?
         var containsExtendedIdeographs = false
         var foundTab = false
         var narrow: Set<UInt16> = []
@@ -468,6 +526,7 @@ public struct HanTabColumns: Sendable {
             try slice.forEachChunk(maximumBytes: 65_536) { chunk in
                 try Self.requireTime(until: deadline)
                 if !hebrewLetters, chunk.tree.isPrintableASCII(in: ByteRange(0, chunk.byteCount)) {
+                    scriptInRun = nil
                     var remaining = chunk.byteCount
                     while remaining > 0 {
                         let count = min(remaining, Self.interval - cursor.character % Self.interval)
@@ -490,6 +549,7 @@ public struct HanTabColumns: Sendable {
                         size = 1
                         foundTab = foundTab || byte == 9
                         clusters.begin(nil)
+                        scriptInRun = nil
                     }
                     else if hebrewLetters {
                         guard index + 1 < bytes.count else {
@@ -510,7 +570,9 @@ public struct HanTabColumns: Sendable {
                         }
                         size = 2
                     }
-                    else if !permitsHangulSyllables, (194...223).contains(byte), index + 1 < bytes.count {
+                    else if !permitsHangulSyllables, !usesSeparatedScripts,
+                        (194...223).contains(byte), index + 1 < bytes.count
+                    {
                         let scalar = UInt16(byte & 31) << 6 | UInt16(bytes[index + 1] & 63)
                         if PlainNarrowUnicodeLine.contains(scalar) {
                             narrow.insert(scalar)
@@ -522,7 +584,7 @@ public struct HanTabColumns: Sendable {
                         size = 2
                     }
                     else {
-                        // 字体步距绑定西文之外的唯一字形类别，不能用已有汉字网格估算预组韩文。
+                        // 先确认实际独立标量，否则不能以代理宽度解释同一原字节范围。
                         guard permitsFullWidthCharacters, (224...239).contains(byte),
                             index + 2 < bytes.count
                         else {
@@ -531,15 +593,26 @@ public struct HanTabColumns: Sendable {
                         let scalar =
                             (UInt16(byte & 15) << 12)
                             | (UInt16(bytes[index + 1] & 63) << 6) | UInt16(bytes[index + 2] & 63)
-                        let supported =
-                            permitsHangulSyllables
-                            ? PlainHanLine.isHangulSyllable(scalar)
-                            : PlainHanLine.usesHanFont(scalar)
-                        guard supported else {
-                            throw UnsupportedText.scalar
+                        let hangul = PlainHanLine.isHangulSyllable(scalar)
+                        if usesSeparatedScripts {
+                            let script: WideScript = hangul ? .hangul : .han
+                            // 相邻汉字与韩文可能改变真实级联。只有 ASCII 或 Tab 隔开的文字段可以共享独立度量。
+                            guard hangul || PlainHanLine.usesHanFont(scalar),
+                                scriptInRun == nil || scriptInRun == script
+                            else {
+                                throw UnsupportedText.scalar
+                            }
+                            scriptInRun = script
+                            foundHangul = foundHangul || hangul
+                            foundSecondWidth = foundSecondWidth || !hangul
+                        }
+                        else {
+                            guard permitsHangulSyllables ? hangul : PlainHanLine.usesHanFont(scalar) else {
+                                throw UnsupportedText.scalar
+                            }
+                            foundSecondWidth = true
                         }
                         size = 3
-                        foundSecondWidth = true
                         containsExtendedIdeographs =
                             containsExtendedIdeographs || (0x3400...0x4DBF).contains(scalar)
                     }
@@ -563,7 +636,8 @@ public struct HanTabColumns: Sendable {
         try Self.requireTime(until: deadline)
         // 无 Tab 时也必须有两种字体证据，普通单宽字形沿用原有索引入口。
         guard foundSecondWidth || !narrow.isEmpty,
-            foundTab
+            !usesSeparatedScripts || foundSecondWidth && foundHangul,
+            foundTab || usesSeparatedScripts
                 || (permitsTablessMixedText && foundSecondWidth && (!narrow.isEmpty || combiningLine != nil))
         else {
             return nil

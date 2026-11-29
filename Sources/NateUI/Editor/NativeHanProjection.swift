@@ -14,10 +14,22 @@ struct NativeHanProjection {
         let script: NativeHanLineFont.Script
     }
 
+    struct MixedGrid {
+        let metrics: HanTabColumns.Metrics
+        let lineHeight: CGFloat
+    }
+
+    private enum MixedProof {
+        case accepted(MixedGrid)
+        case rejected
+    }
+
     private let source: Source
     let font: NativeHanLineFont?
+    private(set) var lineHeightFloor: CGFloat = 0
     private let ascii: CGFloat
     private static var verified: [Proof: Bool] = [:]
+    private static var verifiedMixed: [Proof: MixedProof] = [:]
 
     /// 业务作用：原文字体和制表步距与背景索引一致时，才向可见窗口交付完整几何。
     /// 参数说明:
@@ -39,7 +51,24 @@ struct NativeHanProjection {
                 return nil
             }
             // 混排索引的原文字形只有在本视图可复现已确认步距时才可用于光标和矩形编辑。
-            if tabbed.hasFullWidthCharacters {
+            if tabbed.metrics.hangulAdvance != nil {
+                guard
+                    let grid = Self.separatedGrid(
+                        base: base,
+                        ascii: ascii,
+                        width: tabbed.metrics.tabWidth,
+                        appearance: appearance
+                    ), grid.metrics == tabbed.metrics,
+                    let han = NativeHanLineFont.resolve(from: base, script: .han),
+                    !tabbed.containsExtendedIdeographs || han.permitsExtensionA
+                else {
+                    return nil
+                }
+                // 已由 ASCII 分隔的两种文字保留原生级联，局部显式替换字体会改变某些基础字体的原生行高。
+                font = nil
+                lineHeightFloor = grid.lineHeight
+            }
+            else if tabbed.hasFullWidthCharacters {
                 let script: NativeHanLineFont.Script = tabbed.usesHangulFont ? .hangul : .han
                 guard let fullWidth = NativeHanLineFont.resolve(from: base, script: script),
                     tabbed.metrics.hanAdvance == fullWidth.advance,
@@ -339,5 +368,113 @@ struct NativeHanProjection {
         }
         verified[key] = valid
         return valid ? metrics : nil
+    }
+
+    /// 业务作用：核对由 ASCII 或真实 Tab 分隔的汉字与韩文是否保持完整原生字体和局部坐标。
+    /// 参数说明:
+    /// - base: 当前主题、语言和缩放实际使用的基础字体。
+    /// - ascii: 同一基础字体已经确认的 ASCII 步距。
+    /// - width: 当前实际制表列数。
+    /// - appearance: 源视图实际外观。
+    /// 返回：三种实测宽度和原生完整行高。完整原文或任何裁剪段不能重现时为空。
+    static func separatedGrid(
+        base: NSFont,
+        ascii: CGFloat,
+        width: Int,
+        appearance: NSAppearance
+    ) -> MixedGrid? {
+        let key = Proof(font: base, width: width, script: .han)
+        if let cached = verifiedMixed[key] {
+            switch cached {
+            case .accepted(let value):
+                return value.metrics.asciiAdvance == ascii ? value : nil
+            case .rejected:
+                return nil
+            }
+        }
+        let grid = measureSeparatedGrid(base: base, ascii: ascii, width: width, appearance: appearance)
+        if verifiedMixed.count >= 32 {
+            verifiedMixed.removeAll()
+        }
+        verifiedMixed[key] = grid.map(MixedProof.accepted) ?? .rejected
+        return grid
+    }
+
+    /// 业务作用：先用真实完整段落检验级联及行高，再复验采用同一停靠点的远处切片。
+    /// 参数说明:
+    /// - base: 当前实际基础字体。
+    /// - ascii: 与原生测试共同使用的基础步距。
+    /// - width: 源语言实际制表宽度。
+    /// - appearance: 当前编辑视图的真实外观。
+    /// 返回：只交回完整通过的真实字体网格及行高，不交回坐标部分一致的候选。
+    private static func measureSeparatedGrid(
+        base: NSFont,
+        ascii: CGFloat,
+        width: Int,
+        appearance: NSAppearance
+    ) -> MixedGrid? {
+        guard let han = NativeHanLineFont.resolve(from: base, script: .han),
+            let hangul = NativeHanLineFont.resolve(from: base, script: .hangul),
+            let metrics = HanTabColumns.Metrics(
+                asciiAdvance: ascii,
+                hanAdvance: han.advance,
+                tabWidth: width,
+                hangulAdvance: hangul.advance
+            )
+        else {
+            return nil
+        }
+        let text = PieceTree("가나 X中\t한글\t国文!?Z\t힣넓글 漢\tE")
+        let snapshot = DocumentSnapshot(id: UUID(), revision: 0, text: text)
+        let range = ByteRange(0, text.byteCount)
+        guard
+            let index = try? HanTabColumns.separatedHanAndHangul(
+                text: text,
+                range: range,
+                metrics: metrics,
+                deadline: .now.advanced(by: .milliseconds(250))
+            )
+        else {
+            return nil
+        }
+        var fullHeight: CGFloat = 0
+        for beginning in [0, 1, 4, 7, 10, 16] {
+            guard let byte = index.byte(at: beginning), let point = index.geometry(at: beginning) else {
+                return nil
+            }
+            let line = LineLayout(
+                snapshot: snapshot,
+                range: ByteRange(byte, range.upper),
+                font: base,
+                width: index.width - point.distance + point.phase + 64,
+                tokens: [],
+                rtl: false,
+                appearance: appearance,
+                nativeASCII: true,
+                tabWidth: width,
+                nativeTabPhase: point.phase
+            )
+            if beginning == 0 {
+                fullHeight = line.height
+            }
+            guard line.isSingleVisualLine, line.height <= fullHeight + 0.01,
+                line.characterCount == index.characterCount - beginning
+            else {
+                return nil
+            }
+            let origin = line.caret(at: 0)
+            // 同一原字节在完整段落和实际裁剪里的真实插入点都必须落在一套坐标上。
+            for character in beginning...index.characterCount {
+                guard let expected = index.geometry(at: character) else {
+                    return nil
+                }
+                let caret = line.caret(at: character - beginning)
+                let translated = caret.minX + point.distance - point.phase
+                guard abs(translated - expected.distance) < 0.02, abs(caret.minY - origin.minY) < 0.01 else {
+                    return nil
+                }
+            }
+        }
+        return MixedGrid(metrics: metrics, lineHeight: fullHeight)
     }
 }

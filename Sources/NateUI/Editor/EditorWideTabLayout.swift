@@ -655,7 +655,7 @@ extension EditorView {
     /// - snapshot: 当前编辑器的完整不可变快照。
     /// - key: 文档、修订、范围与当前显示代次。
     /// - width: 语言配置的实际制表宽度。
-    /// - deadline: 两种字体和后继发布共用的截止。
+    /// - deadline: 所有实际字体测量和后继发布共用的截止。
     /// 返回：真实字符步距及制表坐标的完整索引；视图代次改变或没有相符原文时为空。
     private func measureWideHanTabs(
         snapshot: DocumentSnapshot,
@@ -663,13 +663,24 @@ extension EditorView {
         width: Int,
         deadline: ContinuousClock.Instant
     ) async throws -> HanTabColumns? {
+        let actual = EditorThemePresentation.baseFont(
+            font,
+            theme: editorTheme?.definition,
+            language: language?.id,
+            adjustment: fontZoomAdjustment
+        )
+        guard let ascii = NativeMonospaceGeometry.uniformAdvance(actual, appearance: effectiveAppearance)
+        else {
+            return nil
+        }
         for script in [NativeHanLineFont.Script.han, .hangul] {
             try Task.checkCancellation()
             // 上一后台尝试返回时，字体、逻辑行或语言设置可能已变更，旧窗口不得取得第二次授权。
             guard wideTabKey(key.range) == key, composition == nil, !wrapLines, !rtl else {
                 return nil
             }
-            guard let grid = wideHanTabMetrics(width: width, script: script) else {
+            guard let grid = wideHanTabMetrics(width: width, script: script, actual: actual, ascii: ascii)
+            else {
                 continue
             }
             let worker = Task.detached(priority: .userInitiated) { () throws -> HanTabColumns? in
@@ -711,7 +722,30 @@ extension EditorView {
                 return index
             }
         }
-        return nil
+        // 先前尝试返回后重新确认视图代次，只有真实字形和来源都仍一致才准备混合脚本索引。
+        guard wideTabKey(key.range) == key, composition == nil, !wrapLines, !rtl,
+            let grid = NativeHanProjection.separatedGrid(
+                base: actual,
+                ascii: ascii,
+                width: width,
+                appearance: effectiveAppearance
+            )
+        else {
+            return nil
+        }
+        let metrics = grid.metrics
+        let worker = Task.detached(priority: .userInitiated) {
+            try HanTabColumns.separatedHanAndHangul(
+                text: snapshot.text,
+                range: key.range,
+                metrics: metrics,
+                deadline: deadline
+            )
+        }
+        return try await withTaskCancellationHandler(
+            operation: { try await worker.value },
+            onCancel: { worker.cancel() }
+        )
     }
 
     /// 业务作用：源长度符合全角范围时测量级联字体的软换行容量，后台仍须确认每个原标量。
@@ -787,21 +821,15 @@ extension EditorView {
     /// 参数说明:
     /// - width: 当前语言已经确认的制表列数。
     /// - script: 当前真实制表段落使用的全角文字类别。
+    /// - actual: 主题、语言和缩放确定的真实基础字体。
+    /// - ascii: 同一字体已确认的基础步距。
     /// 返回：具备实测步距与原生局部段落证明时提供度量，否则原段落保留明确暂停状态。
     private func wideHanTabMetrics(
         width: Int,
-        script: NativeHanLineFont.Script
+        script: NativeHanLineFont.Script,
+        actual: NSFont,
+        ascii: CGFloat
     ) -> (metrics: HanTabColumns.Metrics, permitsFullWidth: Bool)? {
-        let actual = EditorThemePresentation.baseFont(
-            font,
-            theme: editorTheme?.definition,
-            language: language?.id,
-            adjustment: fontZoomAdjustment
-        )
-        guard let ascii = NativeMonospaceGeometry.uniformAdvance(actual, appearance: effectiveAppearance)
-        else {
-            return nil
-        }
         if let full = NativeHanProjection.tabGrid(
             base: actual,
             ascii: ascii,

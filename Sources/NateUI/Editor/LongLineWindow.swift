@@ -32,7 +32,7 @@ final class LongLineWindow: LongLineProjection {
         native.manager
     }
     var height: CGFloat {
-        native.height
+        max(native.height, han?.lineHeightFloor ?? 0)
     }
     var width: CGFloat {
         han?.width ?? distance(through: characterCount)
@@ -50,7 +50,7 @@ final class LongLineWindow: LongLineProjection {
     /// - tabWidth: 当前来源视图的实际 Tab 停靠宽度。
     /// - tabs: 本行原文已经准备好的真实 Tab 列索引；纯可打印 ASCII 可省略。
     /// - hanLine: 合格的汉字或预组韩文与 ASCII 混排所使用的不可变行索引。
-    /// - hanTabLine: 保留双字距、可用组合边界及真实 Tab 网格的同源证据。
+    /// - hanTabLine: 保留已实测的宽度、可用组合边界及真实 Tab 网格的同源证据。
     /// - narrowLine: 当前原文中使用同一基础字体的独立 Unicode 字母证据。
     /// - combiningLine: 同一原文中以实际基础字体复验的拉丁、希腊与西里尔组合字形坐标。
     /// 返回：符合安全条件时保留有界原生窗口，否则不授予安全坐标资格。
