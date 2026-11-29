@@ -31,6 +31,8 @@ enum UDLFolding {
         var level = 0
         var commentBlock = false
         var previousComment = false
+        var movement: UDLFoldMovement?
+        var carried: Line?
         for line in 0..<snapshot.text.lineCount {
             try check(deadline)
             let range = snapshot.text.lineRange(line)
@@ -56,7 +58,8 @@ enum UDLFolding {
                 // 缺少后续词法证据时不能把余下原文当成普通代码隐藏，保留全部行可见。
                 throw NateError.message(diagnostic)
             }
-            var minimum = level, next = level
+            var minimum = carried?.level ?? level
+            var next = carried?.next ?? level
             for token in tokens {
                 if let action = token.foldMarker?.action {
                     switch action {
@@ -78,15 +81,31 @@ enum UDLFolding {
                     }
                 }
             }
-            // 续行必须经真实行尾继续传播才可加入分组；无结束符的末行保留注释颜色，缺少独立折叠资格。
             let ending = text.utf8.last
+            let hasEnding = ending == 10 || ending == 13
+            if let advance = state.foldMovement {
+                movement = UDLFoldMovement(
+                    end: advance.end,
+                    lineEndings: advance.lineEndings + (movement?.lineEndings ?? 0)
+                )
+            }
+            if let movement, hasEnding, movement.end >= range.upper {
+                // 短语读头已经越过本行真实结束符；保留结构动作，等待能够结算的实际边界。
+                carried = Line(level: minimum, next: next, empty: state.foldWhite && (carried?.empty ?? true))
+                continue
+            }
+            let repeatBoundary =
+                state.repeatsFoldBoundary == true || hasEnding && movement?.end == range.upper - 1
+            let priorEmpty = carried?.empty ?? true
+            carried = nil
+            // 续行必须经真实行尾继续传播才可加入分组；无结束符的末行保留注释颜色，缺少独立折叠资格。
             let commentEligible =
                 !continuedLine
-                || ((ending == 10 || ending == 13) && state.contexts.last?.style == "LINE COMMENTS")
+                || (hasEnding && state.contexts.last?.style == "LINE COMMENTS")
             let coverage = state.foldCommentCoverage
             let comment =
                 (coverage?.hasComment == true || emptyBlockTail) && coverage?.hasCode == false
-                && level == next && commentEligible
+                && priorEmpty && level == next && commentEligible
             if definition.allowFoldOfComments {
                 if commentBlock, !comment, previousComment {
                     next -= 1
@@ -105,15 +124,26 @@ enum UDLFolding {
                     commentBlock = true
                 }
             }
-            rows.append(
-                Line(
-                    level: minimum,
-                    next: next,
-                    // 行注释最后的显式续行保留实际注释端点，不把缺少正文的后继附进紧凑折叠。
-                    empty: state.foldWhite && !emptyLineContinuation
+            if let movement, movement.lineEndings > 0 {
+                // 原生计入的短语行尾覆盖当前槽位，再留一个初始层级槽位给随后实际边界。
+                let count = min(movement.lineEndings, snapshot.text.lineCount)
+                rows.append(
+                    contentsOf: repeatElement(Line(level: next, next: next, empty: false), count: count)
                 )
-            )
-            if state.repeatsFoldBoundary == true {
+                rows.append(Line(level: 0, next: 0, empty: false))
+            }
+            else {
+                rows.append(
+                    Line(
+                        level: minimum,
+                        next: next,
+                        // 行注释最后的显式续行保留实际注释端点，不把缺少正文的后继附进紧凑折叠。
+                        empty: priorEmpty && state.foldWhite && !emptyLineContinuation
+                    )
+                )
+            }
+            movement = nil
+            if repeatBoundary {
                 // 同一行尾再次结算时已离开注释。需要先收束刚形成的注释组，再推进空白槽位。
                 if commentBlock, comment {
                     next -= 1
@@ -128,12 +158,19 @@ enum UDLFolding {
                     )
                 )
             }
-            previousComment = comment && state.repeatsFoldBoundary != true
+            previousComment = comment && !repeatBoundary
             level = next
         }
-        if rows.count > snapshot.text.lineCount {
+        let physicalCount = snapshot.text.lineCount
+        if rows.count < physicalCount {
+            // 原生读头在真实 EOF 之后还会结算一次。只有前面跳过槽位时，这个结果才落在实际正文行内。
+            rows.append(Line(level: level, next: level, empty: true))
+            let missing = physicalCount - rows.count
+            rows.append(contentsOf: repeatElement(Line(level: 0, next: 0, empty: false), count: missing))
+        }
+        if rows.count > physicalCount {
             // 重复结算可推进原生折叠槽位，实际正文以外的槽位没有可隐藏的物理行。
-            rows.removeSubrange(snapshot.text.lineCount...)
+            rows.removeSubrange(physicalCount...)
         }
         return try convert(rows, snapshot: snapshot, compact: definition.foldCompact, deadline: deadline)
     }

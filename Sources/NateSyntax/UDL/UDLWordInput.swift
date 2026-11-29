@@ -85,4 +85,25 @@ final class UDLWordInput {
         }
         return position
     }
+
+    /// 业务作用：记录原生短语前瞻已经计入的物理行尾，为实际折叠槽位保留跳过的来源信息。
+    /// 参数说明:
+    /// - start: 首个已识别词之后的相对字节边界。
+    /// - terminator: 此次原生短语扩展停止比较的实际相对位置。
+    /// 返回：完整匹配中计入的真实物理行尾数，CRLF 只在 LF 处计入。
+    func physicalLineEndings(from start: Int, through terminator: Int) throws -> Int {
+        var count = 0
+        for position in start...terminator {
+            guard let byte = try byte(at: position) else {
+                break
+            }
+            if byte == 10 {
+                count += 1
+            }
+            else if byte == 13, try self.byte(at: position + 1) != 10 {
+                count += 1
+            }
+        }
+        return count
+    }
 }

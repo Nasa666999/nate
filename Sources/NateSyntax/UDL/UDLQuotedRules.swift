@@ -5,6 +5,7 @@ struct UDLQuotedMatch {
     let length: Int
     let style: String
     let action: SyntaxFoldAction?
+    let foldCredits: Int?
 }
 
 struct UDLQuotedRules {
@@ -172,7 +173,7 @@ struct UDLQuotedRules {
         var wordEnd: Int?
         var checkedEnd = false
         for field in fields where mask & field.mask != 0 {
-            if let length = try field.match(
+            if let match = try field.match(
                 bytes: bytes,
                 offset: offset,
                 input: input,
@@ -180,9 +181,10 @@ struct UDLQuotedRules {
                 budget: budget
             ) {
                 return UDLQuotedMatch(
-                    length: length,
+                    length: match.length,
                     style: field.style,
-                    action: field.action
+                    action: field.action,
+                    foldCredits: match.foldCredits
                 )
             }
             if !field.literals.isEmpty,
@@ -227,7 +229,8 @@ struct UDLQuotedRules {
                     return UDLQuotedMatch(
                         length: field.prefix ? end - offset : literal.utf8.count,
                         style: field.style,
-                        action: field.action
+                        action: field.action,
+                        foldCredits: nil
                     )
                 }
             }

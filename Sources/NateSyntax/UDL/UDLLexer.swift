@@ -23,6 +23,11 @@ struct UDLFoldCommentCoverage: Sendable, Equatable {
     var hasCode = false
 }
 
+struct UDLFoldMovement: Sendable, Equatable {
+    let end: Int
+    let lineEndings: Int
+}
+
 public struct UDLState: Sendable, Equatable {
     var contexts: [UDLContext] = []
     var ruleGeneration: UUID?
@@ -31,6 +36,7 @@ public struct UDLState: Sendable, Equatable {
     var foldWhite = true
     var foldCommentCoverage: UDLFoldCommentCoverage?
     var repeatsFoldBoundary: Bool?
+    var foldMovement: UDLFoldMovement?
     var wordContinuation: UDLWordContinuation?
     public fileprivate(set) var diagnostic: String?
 
@@ -144,6 +150,7 @@ public enum UDLLexer {
         }
         if state.repeatsFoldBoundary != nil {
             state.repeatsFoldBoundary = false
+            state.foldMovement = nil
         }
         try budget.consume(bytes.count)
         let commentRules = try UDLForwardRules(

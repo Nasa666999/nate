@@ -105,9 +105,9 @@ struct UDLQuotedField {
     /// - input: 固定正文的有界原字节窗口。
     /// - ends: 明确前向规则的结束外观。
     /// - budget: 本行共同执行资格。
-    /// 返回：匹配后按原生标量步进发布的完整字节长度，尚未取得终止证据时为空。
+    /// 返回：完整发布字节和原生 Unicode 短语已计入的行尾，缺少终止证据时为空。
     func match(bytes: [UInt8], offset: Int, input: UDLWordInput, ends: Set<UInt8>, budget: UDLScanBudget)
-        throws -> Int?
+        throws -> (length: Int, foldCredits: Int?)?
     {
         guard !first.isEmpty,
             let group = try budget.longestIndex(
@@ -120,7 +120,7 @@ struct UDLQuotedField {
         else {
             return nil
         }
-        var longest: Int?
+        var longest: (length: Int, foldCredits: Int?)?
         var longestSource = 0
         for pattern in groups[group] {
             var position = 0
@@ -193,10 +193,13 @@ struct UDLQuotedField {
                 let head = pattern.parts[0]
                 if extendedUnicode, head.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) {
                     // 多词前缀在首个 ASCII 词后取得步数。原生读头按标量前进，不能在扩展词的原始字节中间发布。
-                    longest = try input.advanceScalars(position - head.count, from: head.count)
+                    longest = try (
+                        input.advanceScalars(position - head.count, from: head.count),
+                        input.physicalLineEndings(from: head.count, through: position)
+                    )
                 }
                 else {
-                    longest = position
+                    longest = (position, nil)
                 }
             }
         }
