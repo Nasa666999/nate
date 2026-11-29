@@ -66,6 +66,15 @@ extension PieceTree {
                                        leafMatches: PieceNode.onlyHalfwidthKana)
     }
 
+    /// 业务作用：在选择原生行宽和断点模型前复用纯全角假名的不可变正文证据。
+    /// 参数说明:
+    /// - range: 排除物理行尾的完整原字节范围。
+    /// 返回：完整非空范围内的标量均属于受支持的平假名、片假名和长音符时为真。
+    public func containsOnlyFullwidthKana(in range: ByteRange) -> Bool {
+        !range.isEmpty
+            && containsOnly(in: range, cached: \.independentFullwidthKana, leafMatches: PieceNode.onlyFullwidthKana)
+    }
+
     /// 业务作用：验证查询只访问真实标量之间的原字节范围。
     /// 参数说明:
     /// - range: 调用方提供的绝对原字节范围。

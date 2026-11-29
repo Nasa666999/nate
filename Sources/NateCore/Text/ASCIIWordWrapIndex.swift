@@ -11,6 +11,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     public let combiningTriples: [UInt64]
     public let usesFullWidthFont: Bool
     public let usesHalfwidthKanaFont: Bool
+    public let usesFullwidthKanaFont: Bool
     public let containsExtendedIdeographs: Bool
     public let mixedHanMetrics: MixedHanWrapMetrics?
     public let hebrewMarkedPairs: [UInt32]
@@ -34,6 +35,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         case narrow
         case han
         case halfwidthKana
+        case fullwidthKana
         case mixedHan(MixedHanWrapMetrics)
         case mixedHanTabs(
             MixedHanWrapMetrics,
@@ -420,8 +422,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         fullWidth han: PlainHanLine,
         deadline: ContinuousClock.Instant
     ) throws {
-        // 混合韩文没有汉字断点资格；纯韩文行由单独确认的原生固定网格处理。
-        guard !han.containsHangulSyllables, !han.containsOnlyHalfwidthKana else {
+        // 韩文和假名有各自的字体与断行条件，不能沿用汉字的标点模型。
+        guard !han.containsHangulSyllables, !han.containsOnlyHalfwidthKana, !han.containsOnlyFullwidthKana else {
             return nil
         }
         try self.init(text: text, range: range, columns: columns, narrow: nil, han: han, deadline: deadline)
@@ -443,6 +445,27 @@ public struct ASCIIWordWrapIndex: Sendable {
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
         guard source.containsOnlyHalfwidthKana else {
+            return nil
+        }
+        return try Self(text: text, range: range, columns: columns, narrow: nil, han: source, deadline: deadline)
+    }
+
+    /// 业务作用：为实际原生等步距的纯全角假名建立带日文行首约束的完整断点。
+    /// 参数说明:
+    /// - text: 当前已提交的完整不可变正文。
+    /// - range: 排除实际结束符后的原字节行范围。
+    /// - columns: 当前字体与原生容器确认可容纳的完整字形数。
+    /// - source: 已证明与当前行同源的独立全角假名。
+    /// - deadline: 本次布局所有准备共用的截止。
+    /// 返回：完整的实际原字节断点。来源失配或不具备等步距资格时为空。
+    public static func withFullwidthKana(
+        text: PieceTree,
+        range: ByteRange,
+        columns: Int,
+        source: PlainHanLine,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard source.containsOnlyFullwidthKana, source.fullwidthKanaMetrics == nil else {
             return nil
         }
         return try Self(text: text, range: range, columns: columns, narrow: nil, han: source, deadline: deadline)
@@ -788,7 +811,15 @@ public struct ASCIIWordWrapIndex: Sendable {
                 script = .mixedHan(mixedHan)
             }
             else if mixedHan == nil, han.characterCount * 3 == range.count {
-                script = han.containsOnlyHalfwidthKana ? .halfwidthKana : .han
+                if han.containsOnlyHalfwidthKana {
+                    script = .halfwidthKana
+                }
+                else if han.containsOnlyFullwidthKana {
+                    script = .fullwidthKana
+                }
+                else {
+                    script = .han
+                }
             }
             else {
                 return nil
@@ -943,6 +974,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         combiningTriples = clusters?.combiningTriples ?? []
         usesFullWidthFont = script == .han
         usesHalfwidthKanaFont = script == .halfwidthKana
+        usesFullwidthKanaFont = script == .fullwidthKana
         containsExtendedIdeographs =
             han?.containsExtendedIdeographs == true || narrowTabs?.containsExtendedIdeographs == true
         mixedHanMetrics = mixedHan

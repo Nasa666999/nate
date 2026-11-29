@@ -9,6 +9,7 @@ extension ASCIIWordWrapIndex {
         private var punctuation: MonospaceLineBreaks.Cursor?
         private var pageStart = 0
         private var page: [UInt8] = []
+        private static let cannotStartFullwidthKana = Set("ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶー".utf16)
 
         /// 业务作用：视觉行只从固定的原文树读取已确认范围，查找相邻字节不会整体复制逻辑行。
         /// 参数说明:
@@ -42,8 +43,8 @@ extension ASCIIWordWrapIndex {
             if script == .han {
                 return try nextHanRow(after: start, columns: columns)
             }
-            if script == .halfwidthKana {
-                return nextHalfwidthKanaRow(after: start, columns: columns)
+            if script == .halfwidthKana || script == .fullwidthKana {
+                return nextKanaRow(after: start, columns: columns)
             }
             if case .mixedHan(let metrics) = script {
                 try requireMixedHanRowStart(at: start)
@@ -934,15 +935,23 @@ extension ASCIIWordWrapIndex {
         /// 业务作用：在完整字形容量以内尽量避免让小假名和长音符成为下一视觉行的首字形。
         /// 参数说明:
         /// - start: 上一视觉行已经确认的原字节端点。
-        /// - columns: 当前字体和真实视口可容纳的完整半角字形数。
+        /// - columns: 当前假名字体和真实视口可容纳的完整字形数。
         /// 返回：最近可靠断点及字符数。没有允许的内部断点时保留原生紧急断行的完整字形端点。
-        private mutating func nextHalfwidthKanaRow(after start: Int, columns: Int) -> (end: Int, cells: Int) {
+        private mutating func nextKanaRow(after start: Int, columns: Int) -> (end: Int, cells: Int) {
             let maximum = min(range.upper, start + columns * 3)
             guard maximum < range.upper else {
                 return (maximum, (maximum - start) / 3)
             }
             var end = maximum
-            while end > start, (0xFF67...0xFF70).contains(hanScalar(at: end)) {
+            while end > start {
+                let scalar = hanScalar(at: end)
+                let forbidden =
+                    script == .halfwidthKana
+                    ? (0xFF67...0xFF70).contains(scalar)
+                    : Self.cannotStartFullwidthKana.contains(scalar)
+                guard forbidden else {
+                    break
+                }
                 end -= 3
             }
             // 连续禁入字形可能填满整个视口，此时必须仍能按完整字形向前推进。

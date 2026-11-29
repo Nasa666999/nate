@@ -304,7 +304,8 @@ extension EditorView {
                             text: snapshot.text,
                             range: key.range,
                             deadline: deadline,
-                            allowsHalfwidthKana: true
+                            allowsHalfwidthKana: true,
+                            allowsFullwidthKana: true
                         )
                     {
                         // 纯全角和混排行共享同一次原字节资格检查，给原生断行保留共同预算。
@@ -313,6 +314,21 @@ extension EditorView {
                         {
                             if han.containsOnlyHalfwidthKana {
                                 let wrapped = try ASCIIWordWrapIndex.withHalfwidthKana(
+                                    text: snapshot.text,
+                                    range: key.range,
+                                    columns: fullWidth,
+                                    source: han,
+                                    deadline: deadline
+                                )
+                                return EditorWideTabLayout.Entry(
+                                    columns: nil,
+                                    han: wrapped == nil ? nil : han,
+                                    status: nil,
+                                    wordWrap: wrapped
+                                )
+                            }
+                            if han.containsOnlyFullwidthKana {
+                                let wrapped = try ASCIIWordWrapIndex.withFullwidthKana(
                                     text: snapshot.text,
                                     range: key.range,
                                     columns: fullWidth,
@@ -985,6 +1001,9 @@ extension EditorView {
         let script: NativeHanLineFont.Script
         if snapshot.text.containsOnlyHalfwidthKana(in: range) {
             script = .halfwidthKana
+        }
+        else if snapshot.text.containsOnlyFullwidthKana(in: range) {
+            script = .fullwidthKana
         }
         else {
             script = snapshot.text.containsOnlyHangulSyllables(in: range) ? .hangul : .han

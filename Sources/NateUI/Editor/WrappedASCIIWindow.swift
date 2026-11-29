@@ -135,6 +135,12 @@ final class WrappedASCIIWindow: LongLineProjection {
                 }
                 script = .halfwidthKana
             }
+            else if ideographs.containsOnlyFullwidthKana {
+                guard wordIndex?.usesFullwidthKanaFont == true else {
+                    return nil
+                }
+                script = .fullwidthKana
+            }
             else {
                 guard (wordIndex == nil && ideographs.hasFixedByteStride)
                     || (wordIndex?.usesFullWidthFont == true && !ideographs.containsHangulSyllables)
@@ -143,7 +149,7 @@ final class WrappedASCIIWindow: LongLineProjection {
                 }
                 script = ideographs.containsOnlyHangulSyllables ? .hangul : .han
             }
-            // 原断点和当前容器的字体必须属于同一字形类别，不能把半角的容量用于其它原文。
+            // 原断点和当前容器的字体必须属于同一字形类别，行首条件也必须与原文一致。
             guard ideographs.range == range, ideographs.matches(snapshot.text),
                 ideographs.characterCount * 3 == range.count,
                 let resolved = NativeHanLineFont.resolve(from: actual, script: script)
@@ -153,7 +159,9 @@ final class WrappedASCIIWindow: LongLineProjection {
             han = resolved
         }
         else {
-            guard wordIndex?.usesFullWidthFont != true, wordIndex?.usesHalfwidthKanaFont != true else {
+            guard wordIndex?.usesFullWidthFont != true, wordIndex?.usesHalfwidthKanaFont != true,
+                wordIndex?.usesFullwidthKanaFont != true
+            else {
                 return nil
             }
             han = nil
