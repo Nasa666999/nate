@@ -177,6 +177,37 @@ extension ApplicationController {
         }
     }
 
+    /// 业务作用：合并周期观察、唤醒和重新激活，并保留已经要求的完整磁盘复验。
+    /// 参数说明:
+    /// - force: 需要复验全部原字节，即使轻量时间戳没有变化时为真。
+    /// 返回：至多一个后台观察任务；在途观察结束后处理期间收到的完整复验请求。
+    func scheduleExternalObservation(force: Bool = false) {
+        guard !closing else {
+            return
+        }
+        externalObservationNeedsDigest = externalObservationNeedsDigest || force
+        guard externalObservationTask == nil else {
+            return
+        }
+        externalObservationTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+            defer {
+                externalObservationTask = nil
+            }
+            while !closing && !Task.isCancelled {
+                let completeRead = externalObservationNeedsDigest
+                externalObservationNeedsDigest = false
+                await inspectExternalChanges(force: completeRead)
+                // 周期请求已被当前观察覆盖。唤醒期间收到的完整复验需要在旧观察后执行一次。
+                guard externalObservationNeedsDigest else {
+                    break
+                }
+            }
+        }
+    }
+
     /// 业务作用：外部变化以身份和内容复验判定，非活动标签同样受保护。
     /// 参数说明:
     /// - force: 激活检查忽略轻量标记，周期观察只在元数据变化时读取摘要。

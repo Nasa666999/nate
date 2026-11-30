@@ -9,6 +9,19 @@ extension ApplicationController {
     /// 参数说明: 无。
     /// 返回：只有一个有效调度任务；睡眠错过的周期合并处理。
     func startAutosave() {
+        if fileWakeObserver == nil {
+            let workspace = NSWorkspace.shared
+            // 设备唤醒后轻量时间戳不足以证明原文件未变，安排一次完整原字节复验。
+            fileWakeObserver = workspace.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: workspace,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.scheduleExternalObservation(force: true)
+                }
+            }
+        }
         autosaveTask?.cancel()
         autosaveTask = Task {
             [weak self] in
@@ -25,18 +38,7 @@ extension ApplicationController {
                     break
                 }
                 self.scheduleInstanceRequests()
-                if !self.closing && self.externalObservationTask == nil {
-                    self.externalObservationTask = Task {
-                        [weak self] in
-                        guard let self else {
-                            return
-                        }
-                        defer {
-                            self.externalObservationTask = nil
-                        }
-                        await self.inspectExternalChanges(force: false)
-                    }
-                }
+                self.scheduleExternalObservation()
                 if self.autosaveEnabled && !self.closing {
                     for document in self.documents
                     where !document.buffer.isReadOnly && document.url != nil && !document.conflict {

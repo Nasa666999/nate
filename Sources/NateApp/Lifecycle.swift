@@ -230,6 +230,10 @@ extension ApplicationController {
             autosaveTask?.cancel()
             DistributedNotificationCenter.default().removeObserver(self)
             externalObservationTask?.cancel()
+            if let fileWakeObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(fileWakeObserver)
+                self.fileWakeObserver = nil
+            }
             instanceRequestTask?.cancel()
             searchTask?.cancel()
             resultNavigationTask?.cancel()
@@ -268,8 +272,6 @@ extension ApplicationController {
         guard initialized else {
             return
         }
-        Task {
-            await inspectExternalChanges()
-        }
+        scheduleExternalObservation(force: true)
     }
 }

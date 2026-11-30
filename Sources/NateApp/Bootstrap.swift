@@ -128,6 +128,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
     var searchNavigationEvidence: SearchNavigationEvidence?
     var searchNavigationGeneration = UUID()
     var externalObservationTask: Task<Void, Never>?
+    var externalObservationNeedsDigest = false
+    var fileWakeObserver: NSObjectProtocol?
     var externalStamps: [UUID: FileStamp] = [:]
     var targetReservations: [Data: WorkspaceFileReservation] = [:]
     var queryGeneration = UUID()
