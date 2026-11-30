@@ -31,6 +31,18 @@ extension ApplicationController {
             refreshUI()
             return
         }
+        let revision = document.buffer.revision
+        let generation = document.targetGeneration
+        let baseline = document.baseline
+        let stillOwnsBinding = {
+            document.url == url && document.targetGeneration == generation
+                && self.documents.contains { $0 === document }
+        }
+        let stillOwnsChoice = {
+            !self.closing && !document.closing && self.active === document && document.conflict
+                && stillOwnsBinding() && document.baseline == baseline && document.buffer.revision == revision
+        }
+        let staleChoice = "当前文档、正文或原路径已变化，请重新处理保存冲突。"
         let expected = try? await readIO.readCancellable {
             token in
             try self.fileAccess.baseline(
@@ -40,17 +52,24 @@ extension ApplicationController {
                 }
             )
         }
-        let revision = document.buffer.revision
+        // 后台磁盘确认期间可能打开了别的文档。只有最初所选的同一修订和绑定才能打开确认面板。
+        guard stillOwnsChoice(), !document.bindingChange else {
+            mainWindow?.status.stringValue = staleChoice
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "外部文件与本地缓冲区冲突"
-        alert.informativeText = (document.failure ?? "磁盘内容已经变化。") + "\n保留本地仅授权覆盖本次检查的磁盘内容；后续外部变化仍会暂停自动覆盖。"
+        alert.informativeText =
+            document.name + "\n" + (document.failure ?? "磁盘内容已经变化。")
+            + "\n保留本地仅授权覆盖本次检查的磁盘内容；后续外部变化仍会暂停自动覆盖。"
         alert.addButton(withTitle: "比较磁盘与本地")
         alert.addButton(withTitle: "保留本地并写回")
         alert.addButton(withTitle: "载入外部内容")
         alert.addButton(withTitle: "取消")
         let choice = alert.runModal()
-        guard document.buffer.revision == revision else {
-            SystemIntegration.alert("文档已变化", "请基于当前内容重新处理冲突。")
+        // 同一路径往返后仍需新的确认。模态面板返回的旧选择不能给新绑定授权。
+        guard stillOwnsChoice(), !document.bindingChange else {
+            mainWindow?.status.stringValue = staleChoice
             return
         }
         if choice == .alertFirstButtonReturn {
@@ -72,12 +91,10 @@ extension ApplicationController {
             return
         }
         // 恢复等待期间可以发生关闭、只读切换或其他目标动作，旧确认不能跨越这些边界。
-        guard !closing, !document.closing, !document.bindingChange, !document.buffer.isReadOnly,
-            !document.buffer.isEditingSuspended,
-            documents.contains(where: {
-                $0 === document
-            })
+        guard stillOwnsChoice(), !document.bindingChange, !document.buffer.isReadOnly,
+            !document.buffer.isEditingSuspended
         else {
+            mainWindow?.status.stringValue = staleChoice
             return
         }
         document.bindingChange = true
@@ -88,10 +105,10 @@ extension ApplicationController {
             return
         }
         // 恢复落盘与在途写入均可挂起，授权只属于用户刚刚审阅的正文。
-        guard document.buffer.revision == revision, document.url == url,
+        guard stillOwnsChoice(),
             !document.buffer.isReadOnly, !document.buffer.isEditingSuspended
         else {
-            SystemIntegration.alert("文档已变化", "请基于当前正文与路径重新处理冲突。")
+            mainWindow?.status.stringValue = staleChoice
             return
         }
         let snapshot = document.buffer.snapshot
@@ -104,7 +121,7 @@ extension ApplicationController {
             target: url,
             documentID: snapshot.id,
             revision: snapshot.revision,
-            targetGeneration: document.targetGeneration,
+            targetGeneration: generation,
             permission: permit
         )
         document.savePermit = permit
@@ -137,6 +154,10 @@ extension ApplicationController {
                     )
                 }
             }
+            // 写入结果只更新它实际持久化的绑定。仍在该文件中的后继输入继续由保存点判断是否已落盘。
+            guard stillOwnsBinding() else {
+                return
+            }
             document.baseline = result
             document.savedText = snapshot.text
             document.savedEncoding = encoding
@@ -150,11 +171,17 @@ extension ApplicationController {
         }
         catch is CancellationError {
             fileOperations.complete(request, error: CancellationError())
+            guard stillOwnsBinding() else {
+                return
+            }
             document.state = "本次写回已取消"
             refreshUI()
         }
         catch {
             fileOperations.complete(request, error: error)
+            guard stillOwnsBinding() else {
+                return
+            }
             document.failure = error.localizedDescription
             refreshUI()
         }
