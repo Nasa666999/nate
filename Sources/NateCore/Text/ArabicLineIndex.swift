@@ -119,7 +119,7 @@ public struct ArabicLineIndex: Sendable {
     /// - deadline: 资格验证与全部整形衡量共同使用的截止。
     /// - permitsLatinAndDigits: 允许横向窗口保留拉丁字母、数字及支持的数字标点。
     /// - permitsDirectionalIsolates: 调用方会按真实原文恢复完整隔离及其外部方向时为真。
-    /// - permitsDirectionalEmbeddings: 调用方会保留以 PDF 闭合的嵌入和覆盖范围时为真。
+    /// - permitsDirectionalEmbeddings: 调用方会保留由 PDF 或所属隔离的 PDI 闭合的嵌入与覆盖时为真。
     /// - tabs: 当前字体的实际制表间距，以及可复验完整制表或显式方向上下文的测量器。
     /// - measureIndependentContexts: 可选的原生批量测量器，只接收不依赖制表相位的原文。
     /// - measure: 原生字形工具，第二参数为复验接缝所在的逻辑 UTF-16 位置。
@@ -707,7 +707,7 @@ public struct ArabicLineIndex: Sendable {
     /// - permitsPairedPunctuation: 调用方能保留完整括号对时为真。
     /// - permitsTabs: 调用方采用实际 Tab 停靠时为真。
     /// - permitsDirectionalIsolates: 调用方会保留完整原文隔离范围时为真。
-    /// - permitsDirectionalEmbeddings: 调用方会保留以 PDF 闭合的原文嵌入与覆盖时为真。
+    /// - permitsDirectionalEmbeddings: 调用方会保留由 PDF 或所属隔离的 PDI 闭合的嵌入与覆盖时为真。
     /// 返回：源端点、混排与实际成对范围的证据；原文不足以支持安全续排时为空。
     public static func sourceSections(
         in source: PieceTree,
@@ -835,13 +835,30 @@ public struct ArabicLineIndex: Sendable {
                         )
                     {
                         if control.closes {
-                            // PDF 不能穿过隔离边界。括号也必须在原方向范围中闭合，切片才可复验其字形。
-                            guard let scope = directionScopes.last, scope.isolates == control.isolates,
-                                scope.bracketDepth == closingBrackets.count
+                            let closingIndex: Int
+                            if control.isolates {
+                                // PDI 还会结束所属隔离内尚未关闭的嵌入。必须保留所有这些范围的原文字节。
+                                guard let isolate = directionScopes.lastIndex(where: { $0.isolates }) else {
+                                    throw Refusal.unsupported
+                                }
+                                closingIndex = isolate
+                            }
+                            else {
+                                // PDF 只结束当前嵌入，并且不能越过隔离边界。
+                                guard directionScopes.last?.isolates == false else {
+                                    throw Refusal.unsupported
+                                }
+                                closingIndex = directionScopes.count - 1
+                            }
+                            // 跨方向范围的括号需要更大的上下文才能确定方向，不能交给当前切片。
+                            guard
+                                directionScopes[closingIndex...].allSatisfy({
+                                    $0.bracketDepth == closingBrackets.count
+                                })
                             else {
                                 throw Refusal.unsupported
                             }
-                            directionScopes.removeLast()
+                            directionScopes.removeSubrange(closingIndex...)
                         }
                         else {
                             // 同向控制符每次最多增加两级。右到左基级用同一深度限制保留最大 125 级的预算。

@@ -27,6 +27,30 @@ struct ArabicSoftWrapIndex: Sendable {
     private let identity: UUID
     private static let maximumRows = 1_048_576
 
+    private struct DirectionalDepth {
+        private(set) var value = 0
+        private var isolates: [Int] = []
+
+        /// 业务作用：沿已确认的原文方向范围恢复每个实际断点仍需保留的外部上下文。
+        /// 参数说明:
+        /// - unit: 同一范围的一个原始 UTF-16 单元。
+        /// 返回：更新当前层级，PDI 结束其隔离及该隔离内尚未关闭的嵌入。
+        mutating func advance(_ unit: UInt16) {
+            switch ArabicLineIndex.directionalIsolateDepthChange(unit) {
+            case 1:
+                isolates.append(value)
+                value += 1
+            case -1:
+                // 回到对应隔离前的层级，外层嵌入仍限制断点可以从哪里续排。
+                if let parent = isolates.popLast() {
+                    value = parent
+                }
+            default:
+                value += ArabicLineIndex.directionalEmbeddingDepthChange(unit)
+            }
+        }
+    }
+
     /// 业务作用：从实际 TextKit 布局发布超长阿拉伯文的完整软换行索引，照顾连写、附标和尾随空格。
     /// 参数说明:
     /// - snapshot: 当前不可变正文及修订。
@@ -35,7 +59,7 @@ struct ArabicSoftWrapIndex: Sendable {
     /// - hasMixedDirection: 原物理行包含经确认的拉丁字串和数字。
     /// - protectsPairedPunctuation: 原文含完整括号对，裁剪不能拆开原配对的作用域。
     /// - protectsDirectionalIsolates: 原文允许完整 Unicode 隔离范围，原生切片不能从内部接续。
-    /// - protectsDirectionalEmbeddings: 原文允许以 PDF 闭合的嵌入与覆盖，切片要保留完整显式方向。
+    /// - protectsDirectionalEmbeddings: 原文允许完整嵌入与覆盖，切片要保留 PDF 或 PDI 所闭合的范围。
     /// - deadline: 原文确认、原生排版与接缝复验共用的截止。
     /// - layout: 使用当前字体、方向和容器排版有界窗口的实际 TextKit 调用。
     /// 返回：完整视觉行及原文定位；原文、时间及接缝证据不足时不交付部分索引。
@@ -288,16 +312,15 @@ struct ArabicSoftWrapIndex: Sendable {
     private static func openScopes(after rows: [NativeLineGeometry], text: String) -> [Bool] {
         var source = text.utf16.makeIterator()
         var position = 0
-        var depth = 0
+        var brackets = 0
+        var direction = DirectionalDepth()
         return rows.map { row in
             while position < row.upper, let unit = source.next() {
-                depth +=
-                    ArabicLineIndex.pairedPunctuationDepthChange(unit)
-                    + ArabicLineIndex.directionalIsolateDepthChange(unit)
-                    + ArabicLineIndex.directionalEmbeddingDepthChange(unit)
+                brackets += ArabicLineIndex.pairedPunctuationDepthChange(unit)
+                direction.advance(unit)
                 position += 1
             }
-            return depth != 0
+            return brackets != 0 || direction.value != 0
         }
     }
 
@@ -358,12 +381,10 @@ struct ArabicSoftWrapIndex: Sendable {
     /// - units: 开始于完整方向范围之外的实际 UTF-16 字串。
     /// 返回：有可见外部强方向证据时为真。
     private static func hasStrongLetterOutsideScopes(_ units: ArraySlice<UInt16>) -> Bool {
-        var depth = 0
+        var direction = DirectionalDepth()
         for unit in units {
-            depth +=
-                ArabicLineIndex.directionalIsolateDepthChange(unit)
-                + ArabicLineIndex.directionalEmbeddingDepthChange(unit)
-            if depth == 0,
+            direction.advance(unit)
+            if direction.value == 0,
                 (65...90).contains(unit) || (97...122).contains(unit)
                     || ArabicLineIndex.isStrongArabicLetter(unit)
             {
