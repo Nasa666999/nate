@@ -6,7 +6,7 @@ struct ArabicSoftWrapIndex: Sendable {
         let upper: Int
         let leading: CGFloat
         let trailing: CGFloat
-        let openPairAfter: Bool
+        let openScopeAfter: Bool
     }
 
     struct MeasuredSegment: Sendable {
@@ -34,6 +34,7 @@ struct ArabicSoftWrapIndex: Sendable {
     /// - boundaries: 同一正文中经确认的原文空格边界。
     /// - hasMixedDirection: 原物理行包含经确认的拉丁字串和数字。
     /// - protectsPairedPunctuation: 原文含完整括号对，裁剪不能拆开原配对的作用域。
+    /// - protectsDirectionalIsolates: 原文允许完整 Unicode 隔离范围，原生切片不能从内部接续。
     /// - deadline: 原文确认、原生排版与接缝复验共用的截止。
     /// - layout: 使用当前字体、方向和容器排版有界窗口的实际 TextKit 调用。
     /// 返回：完整视觉行及原文定位；原文、时间及接缝证据不足时不交付部分索引。
@@ -44,6 +45,7 @@ struct ArabicSoftWrapIndex: Sendable {
         boundaries: [ArabicLineIndex.Boundary],
         hasMixedDirection: Bool = false,
         protectsPairedPunctuation: Bool = false,
+        protectsDirectionalIsolates: Bool = false,
         deadline: ContinuousClock.Instant,
         layout: (ByteRange) -> LineLayout
     ) async throws -> Self? {
@@ -61,7 +63,7 @@ struct ArabicSoftWrapIndex: Sendable {
         var overlap = 0
         var previous: LineLayout?
         var previousStart = 0
-        var measurements: [Data: (layout: LineLayout, preservesWords: Bool, openPairs: [Bool])] = [:]
+        var measurements: [Data: (layout: LineLayout, preservesWords: Bool, openScopes: [Bool])] = [:]
         var continuationStarts: [Data: Int] = [:]
         var cachedCharacters = 0
         while before < end.character {
@@ -80,7 +82,7 @@ struct ArabicSoftWrapIndex: Sendable {
                 return nil
             }
             let source = ByteRange(a, cut.byte)
-            let measurement: (layout: LineLayout, preservesWords: Bool, openPairs: [Bool])
+            let measurement: (layout: LineLayout, preservesWords: Bool, openScopes: [Bool])
             let key = Data(snapshot.text.text(in: source).utf8)
             if let cached = measurements[key] {
                 measurement = cached
@@ -89,11 +91,18 @@ struct ArabicSoftWrapIndex: Sendable {
                 let native = autoreleasepool {
                     layout(source)
                 }
+                let text = native.content.rendered.string
+                let hasScope =
+                    protectsPairedPunctuation
+                    || protectsDirectionalIsolates
+                        && text.utf16.contains(where: {
+                            ArabicLineIndex.directionalIsolateDepthChange($0) != 0
+                        })
                 measurement = (
                     native,
                     !hasMixedDirection || Self.preservesNumericWords(native),
-                    protectsPairedPunctuation
-                        ? Self.openPairs(after: native.nativeLines, text: native.content.rendered.string)
+                    hasScope
+                        ? Self.openScopes(after: native.nativeLines, text: text)
                         : Array(repeating: false, count: native.nativeLines.count)
                 )
                 let length = cut.character - before
@@ -124,9 +133,9 @@ struct ArabicSoftWrapIndex: Sendable {
             var nextStart = 0
             if !terminal {
                 nextStart = max(0, complete - 2)
-                // 连写词和括号作用域可能跨越多条视觉行。只从原文方向明确且没有悬空括号的断点续排。
+                // 连写词、括号和隔离范围可以跨多条视觉行。只从原文方向明确且全部作用域已闭合的断点续排。
                 while nextStart > 0,
-                    measurement.openPairs[nextStart - 1]
+                    measurement.openScopes[nextStart - 1]
                         || !Self.hasStableStart(
                             in: snapshot.text,
                             at: origin + before + native.nativeLines[nextStart].lower,
@@ -143,7 +152,7 @@ struct ArabicSoftWrapIndex: Sendable {
                         nextStart = try Self.confirmBeginning(
                             native,
                             count: complete,
-                            openPairs: measurement.openPairs,
+                            openScopes: measurement.openScopes,
                             cut: cut.byte,
                             text: snapshot.text,
                             origin: origin + before,
@@ -205,7 +214,8 @@ struct ArabicSoftWrapIndex: Sendable {
                     guard let previous, previous.nativeLines.indices.contains(previousStart + index),
                         Self.sameInsertions(previous.nativeLines[previousStart + index], row),
                         records[records.count - overlap + index].upper == before + row.upper,
-                        records[records.count - overlap + index].openPairAfter == measurement.openPairs[index]
+                        records[records.count - overlap + index].openScopeAfter
+                            == measurement.openScopes[index]
                     else {
                         return nil
                     }
@@ -216,7 +226,7 @@ struct ArabicSoftWrapIndex: Sendable {
                             upper: before + row.upper,
                             leading: leading,
                             trailing: trailing,
-                            openPairAfter: measurement.openPairs[index]
+                            openScopeAfter: measurement.openScopes[index]
                         )
                     )
                 }
@@ -266,19 +276,21 @@ struct ArabicSoftWrapIndex: Sendable {
         )
     }
 
-    /// 业务作用：保存每个实际软换行位置尚未闭合的原文括号证据。
+    /// 业务作用：保存每个真实软换行位置尚未退出的括号或方向隔离证据。
     /// 参数说明:
     /// - rows: 同一有界原文的 TextKit 视觉行。
-    /// - text: 已确认从配对作用域之外开始的实际原文。
-    /// 返回：对应各视觉行末端的配对状态，供原生窗口恢复完整方向。
+    /// - text: 已确认从全部方向作用域之外开始的实际原文。
+    /// 返回：对应各视觉行末端的作用域状态，供原生窗口恢复完整方向。
     @MainActor
-    private static func openPairs(after rows: [NativeLineGeometry], text: String) -> [Bool] {
+    private static func openScopes(after rows: [NativeLineGeometry], text: String) -> [Bool] {
         var source = text.utf16.makeIterator()
         var position = 0
         var depth = 0
         return rows.map { row in
             while position < row.upper, let unit = source.next() {
-                depth += ArabicLineIndex.pairedPunctuationDepthChange(unit)
+                depth +=
+                    ArabicLineIndex.pairedPunctuationDepthChange(unit)
+                    + ArabicLineIndex.directionalIsolateDepthChange(unit)
                 position += 1
             }
             return depth != 0
@@ -289,7 +301,7 @@ struct ArabicSoftWrapIndex: Sendable {
     /// 参数说明:
     /// - native: 当前已知原文的真实 TextKit 布局。
     /// - count: 当前可比较的完整视觉行数。
-    /// - openPairs: 每个原生断点仍需保留的括号配对状态。
+    /// - openScopes: 每个原生断点仍需保留的方向作用域状态。
     /// - cut: 当前已排列片段的实际字节终点。
     /// - text: 所有原始文字所属的不可变正文。
     /// - origin: 当前片段原文的绝对 UTF-16 起点。
@@ -300,7 +312,7 @@ struct ArabicSoftWrapIndex: Sendable {
     private static func confirmBeginning(
         _ native: LineLayout,
         count: Int,
-        openPairs: [Bool],
+        openScopes: [Bool],
         cut: Int,
         text: PieceTree,
         origin: Int,
@@ -315,13 +327,10 @@ struct ArabicSoftWrapIndex: Sendable {
             }
             let start = native.nativeLines[first].lower
             let end = native.nativeLines[count - 1].upper
-            // 开括号在候选区间外时，局部插入点吻合也不能保证后续镜像方向。
-            guard !openPairs[first - 1], start > 0, start < end, end <= units.count,
+            // 如果开括号或隔离起点落在候选区间外，局部坐标不能证明作用域内的原始方向。
+            guard !openScopes[first - 1], start > 0, start < end, end <= units.count,
                 units[start - 1] == 32 || units[start - 1] == 9,
-                units[start..<end].contains(where: {
-                    (65...90).contains($0) || (97...122).contains($0)
-                        || ArabicLineIndex.isStrongArabicLetter($0)
-                }),
+                Self.hasStrongLetterOutsideIsolates(units[start..<end]),
                 let byte = text.byteOffset(utf16: origin + start)
             else {
                 continue
@@ -338,6 +347,24 @@ struct ArabicSoftWrapIndex: Sendable {
             }
         }
         return 0
+    }
+
+    /// 业务作用：弱起点只有得到原作用域之外的实际强字母后，才可继续验证外部数字和标点方向。
+    /// 参数说明:
+    /// - units: 开始于完整隔离范围之外的实际 UTF-16 字串。
+    /// 返回：有可见外部强方向证据时为真。
+    private static func hasStrongLetterOutsideIsolates(_ units: ArraySlice<UInt16>) -> Bool {
+        var depth = 0
+        for unit in units {
+            depth += ArabicLineIndex.directionalIsolateDepthChange(unit)
+            if depth == 0,
+                (65...90).contains(unit) || (97...122).contains(unit)
+                    || ArabicLineIndex.isStrongArabicLetter(unit)
+            {
+                return true
+            }
+        }
+        return false
     }
 
     /// 业务作用：确认含数字标点的原文词仍完整落在同一实际视觉行。

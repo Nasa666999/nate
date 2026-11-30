@@ -98,6 +98,7 @@ public struct ArabicLineIndex: Sendable {
     private static let targetTabbedCharacters = 256
     private static let contextWords = 3
     private static let maximumMixedSectionCharacters = 8192
+    private static let maximumIsolateDepth = 62
     private static let asciiNumericPunctuation = Set("%+,-./:".utf8)
     private static let asciiBracketPairs = Dictionary(uniqueKeysWithValues: zip("([{".utf8, ")]}".utf8))
     private static let asciiBracketClosers = Set(")]}".utf8)
@@ -128,6 +129,7 @@ public struct ArabicLineIndex: Sendable {
                 permitsNumericPunctuation: permitsLatinAndDigits,
                 permitsPairedPunctuation: permitsLatinAndDigits,
                 permitsTabs: tabs != nil,
+                permitsDirectionalIsolates: false,
                 tabAnchorCharacters: Self.targetTabbedCharacters
             )
         else {
@@ -536,6 +538,7 @@ public struct ArabicLineIndex: Sendable {
     /// - permitsNumericPunctuation: 调用方会复验当前排版中的数字标点时为真。
     /// - permitsPairedPunctuation: 当前排版会复验保留完整配对的 ASCII 括号时为真。
     /// - permitsTabs: 当前排版会按实际视觉行复验真实制表位时为真。
+    /// - permitsDirectionalIsolates: 调用方会保留原文完整双向隔离范围时为真。
     /// 返回：已确认的原字节边界、混排状态及括号证据；方向或配对超出证据时为空。
     public static func sourceSections(
         in source: PieceTree,
@@ -544,7 +547,8 @@ public struct ArabicLineIndex: Sendable {
         permitsLatinAndDigits: Bool,
         permitsNumericPunctuation: Bool = false,
         permitsPairedPunctuation: Bool = false,
-        permitsTabs: Bool = false
+        permitsTabs: Bool = false,
+        permitsDirectionalIsolates: Bool = false
     ) throws -> (boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool)? {
         guard
             let evidence = try scanSections(
@@ -555,6 +559,7 @@ public struct ArabicLineIndex: Sendable {
                 permitsNumericPunctuation: permitsNumericPunctuation,
                 permitsPairedPunctuation: permitsPairedPunctuation,
                 permitsTabs: permitsTabs,
+                permitsDirectionalIsolates: permitsDirectionalIsolates,
                 tabAnchorCharacters: targetCharacters
             )
         else {
@@ -572,6 +577,7 @@ public struct ArabicLineIndex: Sendable {
     /// - permitsNumericPunctuation: 调用方可以整体处理数字标点时为真。
     /// - permitsPairedPunctuation: 调用方会保留整个括号作用域时为真。
     /// - permitsTabs: 调用方可复验真实制表位置时为真。
+    /// - permitsDirectionalIsolates: 调用方能按原文复验完整隔离范围时为真。
     /// - tabAnchorCharacters: 发现真实制表符后，各段实际方向证据的目标字符数。
     /// 返回：已确认的边界与行末制表证据；任意原文片段缺少资格时为空。
     private static func scanSections(
@@ -582,6 +588,7 @@ public struct ArabicLineIndex: Sendable {
         permitsNumericPunctuation: Bool,
         permitsPairedPunctuation: Bool,
         permitsTabs: Bool,
+        permitsDirectionalIsolates: Bool,
         tabAnchorCharacters: Int
     ) throws -> (
         boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool, tabbed: Bool, trailingTabs: Bool
@@ -608,6 +615,7 @@ public struct ArabicLineIndex: Sendable {
         var trailingTabs = false
         var previousStrongWord: (character: Int, byte: Int)?
         var closingBrackets: [UInt8] = []
+        var isolateBracketDepths: [Int] = []
         do {
             try text.forEachChunk(maximumBytes: 65_536) { chunk in
                 try requireTime(until: deadline)
@@ -634,6 +642,30 @@ public struct ArabicLineIndex: Sendable {
                     guard word < targetCharacters else {
                         throw Refusal.unsupported
                     }
+                    if permitsLatinAndDigits, permitsDirectionalIsolates, first == 0xE2,
+                        bytes.count - offset >= 3, bytes[offset + 1] == 0x81,
+                        (0xA6...0xA9).contains(bytes[offset + 2])
+                    {
+                        if bytes[offset + 2] == 0xA9 {
+                            // 括号配对依赖所在的隔离范围，缺少原始闭合证据时不能靠片段默认方向接续。
+                            guard let depth = isolateBracketDepths.popLast(), depth == closingBrackets.count
+                            else {
+                                throw Refusal.unsupported
+                            }
+                        }
+                        else {
+                            // 在右到左段落中，连续同向隔离按两级增加，最多到 Unicode 允许的第 125 级。
+                            guard isolateBracketDepths.count < maximumIsolateDepth else {
+                                throw Refusal.unsupported
+                            }
+                            isolateBracketDepths.append(closingBrackets.count)
+                        }
+                        hasMixed = true
+                        acceptsMark = false
+                        word += 1
+                        offset += 3
+                        continue
+                    }
                     if permitsLatinAndDigits, permitsPairedPunctuation,
                         asciiBracketPairs[first] != nil || asciiBracketClosers.contains(first)
                     {
@@ -646,7 +678,9 @@ public struct ArabicLineIndex: Sendable {
                             closingBrackets.append(expected)
                         }
                         else {
-                            guard closingBrackets.popLast() == first else {
+                            guard closingBrackets.count > (isolateBracketDepths.last ?? 0),
+                                closingBrackets.popLast() == first
+                            else {
                                 throw Refusal.unsupported
                             }
                         }
@@ -700,7 +734,9 @@ public struct ArabicLineIndex: Sendable {
                     guard letter || mark && acceptsMark else {
                         throw Refusal.unsupported
                     }
-                    if permitsLatinAndDigits, letter, word == 0, closingBrackets.isEmpty {
+                    if permitsLatinAndDigits, letter, word == 0, closingBrackets.isEmpty,
+                        isolateBracketDepths.isEmpty
+                    {
                         let here = (character: characters - 1, byte: chunkStart + offset)
                         if here.character - mixedStart >= (hasTabs ? tabAnchorCharacters : targetCharacters) {
                             let context = previousStrongWord.flatMap { word in
@@ -725,7 +761,7 @@ public struct ArabicLineIndex: Sendable {
         catch Refusal.unsupported {
             return nil
         }
-        guard hasArabic, closingBrackets.isEmpty else {
+        guard hasArabic, closingBrackets.isEmpty, isolateBracketDepths.isEmpty else {
             return nil
         }
         if hasMixed {
@@ -768,6 +804,17 @@ public struct ArabicLineIndex: Sendable {
             return 1
         }
         return asciiBracketClosers.contains(byte) ? -1 : 0
+    }
+
+    /// 业务作用：使软换行视口能够沿完整 Unicode 隔离范围还原原文字形和方向。
+    /// 参数说明:
+    /// - scalar: 当前已确认原文中的实际 UTF-16 单元。
+    /// 返回：LRI、RLI、FSI 提高一层，PDI 降低一层，其它字符不改变隔离边界。
+    public static func directionalIsolateDepthChange(_ scalar: UInt16) -> Int {
+        if (0x2066...0x2068).contains(scalar) {
+            return 1
+        }
+        return scalar == 0x2069 ? -1 : 0
     }
 
     /// 业务作用：在保留真实阿拉伯文上下文时，区分强方向字母、附标及数字。

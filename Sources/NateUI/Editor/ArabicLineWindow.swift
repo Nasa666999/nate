@@ -603,9 +603,9 @@ final class ArabicLineWindow: VisualLineProjection {
         var lowerRow = requested.lowerBound
         var upperRow = requested.upperBound
         let original = index.measuredContext(for: requested)
-        // 视觉行可能落在连写词或括号对内部。向两侧保留原词和整对括号，让实际连写与镜像继续使用原方向。
+        // 视觉行可能落在连写词、括号或隔离范围内部。让实际连写与镜像继续使用完整原文的方向。
         while lowerRow > original.rows.lowerBound,
-            index.rows[lowerRow - 1].openPairAfter
+            index.rows[lowerRow - 1].openScopeAfter
                 || !ArabicSoftWrapIndex.hasStableStart(
                     in: snapshot.text,
                     at: originUTF16 + index.rows[lowerRow - 1].upper,
@@ -615,7 +615,7 @@ final class ArabicLineWindow: VisualLineProjection {
             lowerRow -= 1
         }
         while upperRow < index.rows.count - 1,
-            index.rows[upperRow].openPairAfter
+            index.rows[upperRow].openScopeAfter
                 || !ArabicSoftWrapIndex.followsWordSeparator(
                     in: snapshot.text,
                     at: originUTF16 + index.rows[upperRow].upper
