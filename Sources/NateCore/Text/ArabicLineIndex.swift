@@ -1169,12 +1169,17 @@ public struct ArabicLineIndex: Sendable {
         return nil
     }
 
-    /// 业务作用：在保留真实阿拉伯文上下文时，区分强方向字母、附标及数字。
+    /// 业务作用：用真实强 AL 字母确定长行上下文和续排锚点，字母形态仍由原生字体按原文决定。
     /// 参数说明:
     /// - scalar: 当前原文的 Unicode 标量。
-    /// 返回：已支持的强方向阿拉伯字母或伸展符为真。
+    /// 返回：基本阿拉伯字母、伸展符或波斯语常用的六个扩展字母为真。
     public static func isStrongArabicLetter(_ scalar: UInt16) -> Bool {
-        (0x0620...0x064A).contains(scalar)
+        switch scalar {
+        case 0x0620...0x064A, 0x067E, 0x0686, 0x0698, 0x06A9, 0x06AF, 0x06CC:
+            return true
+        default:
+            return false
+        }
     }
 
     /// 业务作用：识别阿拉伯文混排中由 TextKit 解析为强 R 的希伯来字母。
