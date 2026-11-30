@@ -94,6 +94,7 @@ public struct ArabicLineIndex: Sendable {
 
     private enum MarkBase: Equatable {
         case arabic
+        case hebrew(Int)
         case latin
     }
 
@@ -123,7 +124,7 @@ public struct ArabicLineIndex: Sendable {
     /// - source: 以不可变正文保留真实 Unicode 标量的完整文档。
     /// - range: 排除实际物理换行的完整原字节范围。
     /// - deadline: 资格验证与全部整形衡量共同使用的截止。
-    /// - permitsLatinAndDigits: 允许横向窗口保留拉丁字母、数字及支持的数字标点。
+    /// - permitsLatinAndDigits: 允许横向窗口保留拉丁与希伯来字母、数字及支持的数字标点。
     /// - permitsDirectionalIsolates: 调用方会按真实原文恢复完整隔离及其外部方向时为真。
     /// - permitsDirectionalEmbeddings: 调用方会保留由 PDF 或所属隔离的 PDI 闭合的嵌入与覆盖时为真。
     /// - permitsDirectionalMarks: 调用方保留 ALM、LRM 与 RLM 的原文位置并复验其原生方向时为真。
@@ -680,7 +681,7 @@ public struct ArabicLineIndex: Sendable {
     /// - source: 拥有完整当前物理行的固定正文。
     /// - range: 需要验证的完整原物理行。
     /// - deadline: 字节扫描和字体测量共用的实际截止。
-    /// - permitsLatinAndDigits: 是否允许有界的数字、拉丁字母及数字标点混排。
+    /// - permitsLatinAndDigits: 是否允许有界的数字、拉丁与希伯来字母及数字标点混排。
     /// - permitsNumericPunctuation: 调用方会复验当前排版中的数字标点时为真。
     /// - permitsPairedPunctuation: 当前排版会复验保留完整配对的 ASCII 括号时为真。
     /// - permitsTabs: 当前排版会按实际视觉行复验真实制表位时为真。
@@ -978,14 +979,22 @@ public struct ArabicLineIndex: Sendable {
                         offset += 2
                         continue
                     }
-                    if permitsLatinAndDigits, first == 0xD7, offset + 1 < bytes.count {
+                    if permitsLatinAndDigits, (0xD6...0xD7).contains(first), offset + 1 < bytes.count {
                         let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
                         // 希伯来字母采用强 R，阿拉伯字母采用 AL。将两者交给同一原生片段保留数字的原方向，不在希伯来字母处建立横向接缝。
-                        guard isStrongHebrewLetter(scalar) else {
-                            throw Refusal.unsupported
+                        if isStrongHebrewLetter(scalar) {
+                            markBase = .hebrew(0)
+                        }
+                        else {
+                            // 原附标须属于正在扫描的希伯来字母。孤立附标或第三个附标超出当前的组合字形证据。
+                            guard PlainHebrewLine.isMark(scalar), case .hebrew(let marks) = markBase,
+                                marks < 2
+                            else {
+                                throw Refusal.unsupported
+                            }
+                            markBase = .hebrew(marks + 1)
                         }
                         hasMixed = true
-                        markBase = nil
                         word += 1
                         offset += 2
                         continue
