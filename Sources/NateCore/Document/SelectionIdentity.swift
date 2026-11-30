@@ -166,7 +166,7 @@ extension SelectionState {
     /// 参数说明:
     /// - positions: 原正文到结果正文的完整位置图。
     /// - text: 即将显示的结果正文。
-    /// - preservingRectangle: 已验证的完整行移动允许矩形继续工作，其它原生变化保留形态并暂停视觉修改。
+    /// - preservingRectangle: 已验证的行移动或行尾转换保留像素意图，其它变化仍需布局复验。
     /// - permit: 完整映射和验证共用的执行资格。
     /// 返回：身份、主项和方向连续的完整选择；越界、无效矩形或取消时不返回部分选择。
     public func mapped(

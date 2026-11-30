@@ -338,8 +338,8 @@ public final class DocumentBuffer {
         publishDocumentMarks(preparedMarks)
         recordPositions(positions)
         revision += 1
-        if !unique.isEmpty {
-            // 只有已确认的编辑载荷能加入导航历史，整份文件重载和纯格式更新只推进原有位置映射。
+        if !unique.isEmpty || positions.lineEndings != nil {
+            // 已提交的文字编辑与物理行尾变化可作为导航历史，格式规则变更没有可记录的正文位置。
             recordEditLocation(changes, positions: positions, head: completeSelections.before.primary.selection.head)
         }
         undoEntries.append(entry)

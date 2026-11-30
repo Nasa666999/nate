@@ -24,9 +24,7 @@ extension DocumentBuffer {
             return nil
         }
         let chain = positionJournal[index...].map(\.positions)
-        let preserving = chain.allSatisfy {
-            $0.changeCount == 0 || $0.permutation != nil
-        }
+        let preserving = chain.allSatisfy(\.preservesRectangleGeometry)
         return try? state.mapped(
             through: chain,
             in: text,

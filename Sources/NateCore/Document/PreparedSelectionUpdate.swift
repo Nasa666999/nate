@@ -7,7 +7,7 @@ struct PreparedSelectionUpdate: Sendable {
 }
 
 extension PreparedTransaction {
-    /// 业务作用：后台完成完整选择的范围、主项和身份准备，主线程正文发布不再执行大批选择归并。
+    /// 业务作用：正文发布前准备选择范围、主项和身份，全文行尾转换沿用每个原选择。
     /// 参数说明:
     /// - snapshot: 原文档和完整选择控制证据。
     /// - explicitState: 可选的明确结果身份与形态，必须与显式结果几何一致。
@@ -43,10 +43,18 @@ extension PreparedTransaction {
                 mapped = original
             }
             else {
-                mapped = try original.normalized(in: before, permit: permit).mapped(
+                // 全文行尾不由选区决定，保留原选择身份和排列，也保留原矩形已有的布局复验要求。
+                let source =
+                    if positions.lineEndings != nil {
+                        original
+                    }
+                    else {
+                        try original.normalized(in: before, permit: permit)
+                    }
+                mapped = try source.mapped(
                     through: positions,
                     in: after,
-                    preservingRectangle: positions.permutation != nil,
+                    preservingRectangle: positions.preservesRectangleGeometry,
                     permit: permit
                 )
             }

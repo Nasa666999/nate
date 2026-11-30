@@ -169,4 +169,28 @@ public struct PreparedTransaction: Sendable {
         try prepareSelectionUpdate(snapshot: snapshot, explicitState: selectionStateAfter, permit: permit)
         try Task.checkCancellation()
     }
+
+    /// 业务作用：物理行尾与新输入采用的格式一起提交，选择和元数据沿行内原位置双向移动。
+    /// 参数说明:
+    /// - snapshot: 转换前的完整正文与选择。
+    /// - formatAfter: 保留原编码和 BOM 的目标格式。
+    /// - name: 可撤销转换的动作名称。
+    /// 返回：完整单次事务；取消或选择证据无效时不产生部分结果。
+    init(convertingLineEndingsIn snapshot: DocumentSnapshot, formatAfter: DocumentFormat, name: String)
+        throws
+    {
+        let conversion = try LineEndingConversion(original: snapshot.text, target: formatAfter.lineEnding)
+        documentID = snapshot.id
+        revision = snapshot.revision
+        before = snapshot.text
+        after = conversion.text
+        edits = []
+        changes = conversion.changes
+        positions = PositionMap(lineEndings: conversion.positions)
+        reversePositions = PositionMap(lineEndings: conversion.positions.reversed())
+        selections = nil
+        format = formatAfter
+        self.name = name
+        try prepareSelectionUpdate(snapshot: snapshot)
+    }
 }

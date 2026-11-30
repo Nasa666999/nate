@@ -8,6 +8,18 @@ public enum TextCommand: String, Sendable, CaseIterable {
     case reverseLines, shuffleLines, uniqueLines, uniqueAdjacent
     case duplicate, deleteLines, moveUp, moveDown, insertAbove, insertBelow, indent, outdent
     case eolLF, eolCRLF, eolCR, maskBlocks, maskDots
+
+    /// 业务作用：菜单、宏与纯文本转换共享显式行尾目标。
+    /// 参数说明: 无。
+    /// 返回：指定的物理行尾，其他文本命令为空。
+    var lineEndingTarget: LineEnding? {
+        switch self {
+        case .eolLF: return .lf
+        case .eolCRLF: return .crlf
+        case .eolCR: return .cr
+        default: return nil
+        }
+    }
 }
 
 public enum LineEditCommand: String, Sendable, CaseIterable {
@@ -87,8 +99,19 @@ extension DocumentBuffer {
     /// - command: 用户选择的具体转换。
     /// - tabWidth: 当前语言的视觉 Tab 停靠间距。
     /// - indentWithTabs: 增加缩进是否使用真实 Tab，空格方式使用完整停靠间距。
-    /// 返回：一次命令形成一个事务，保留混合换行直到显式转换。
+    /// 返回：实际变更形成一个事务，显式换行转换覆盖全文并保留原行内容的锚点。
     public func perform(_ command: TextCommand, tabWidth: Int = 4, indentWithTabs: Bool = false) throws {
+        if let target = command.lineEndingTarget {
+            var targetFormat = format
+            targetFormat.lineEnding = target
+            let transaction = try PreparedTransaction(
+                convertingLineEndingsIn: snapshot,
+                formatAfter: targetFormat,
+                name: command.rawValue
+            )
+            try commit(transaction)
+            return
+        }
         if let options = command.lineSortOptions {
             let plan = try PreparedLineSort(
                 snapshot: snapshot,
@@ -126,9 +149,6 @@ extension DocumentBuffer {
                 }
             }
         }
-        else if [.eolLF, .eolCRLF, .eolCR].contains(command) {
-            ranges = [ByteRange(0, text.byteCount)]
-        }
         else if ranges.allSatisfy(\.isEmpty) {
             ranges = [ByteRange(0, text.byteCount)]
         }
@@ -155,17 +175,7 @@ extension DocumentBuffer {
                 )
             )
         }
-        var format = self.format
-        if command == .eolLF {
-            format.lineEnding = .lf
-        }
-        if command == .eolCRLF {
-            format.lineEnding = .crlf
-        }
-        if command == .eolCR {
-            format.lineEnding = .cr
-        }
-        try commit(edits, formatAfter: format, name: command.rawValue)
+        try commit(edits, name: command.rawValue)
     }
 }
 
@@ -205,6 +215,11 @@ public enum TextTransforms {
         tabWidth: Int,
         indentWithTabs: Bool = false
     ) throws -> String {
+        if let target = command.lineEndingTarget {
+            return lines(text).map {
+                $0.body + ($0.ending.isEmpty ? "" : target.text)
+            }.joined()
+        }
         if let options = command.lineSortOptions {
             let snapshot = DocumentSnapshot(id: UUID(), revision: 0, text: PieceTree(text))
             return try PreparedLineSort(
@@ -242,11 +257,6 @@ public enum TextTransforms {
         case .maskBlocks, .maskDots:
             return text.map {
                 $0.isNewline ? String($0) : (command == .maskBlocks ? "█" : "●")
-            }.joined()
-        case .eolLF, .eolCRLF, .eolCR:
-            let ending = command == .eolLF ? "\n" : command == .eolCR ? "\r" : "\r\n"
-            return lines(text).map {
-                $0.body + ($0.ending.isEmpty ? "" : ending)
             }.joined()
         default: break
         }

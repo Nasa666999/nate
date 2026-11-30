@@ -11,11 +11,16 @@ private struct MappedChange: Sendable {
 public struct PositionMap: Sendable {
     private let entries: [MappedChange]
     let permutation: TextPermutation?
+    let lineEndings: LineEndingPositionMap?
     var changeCount: Int {
-        permutation?.indexedCount ?? entries.count
+        permutation?.indexedCount ?? lineEndings?.originalStarts.count ?? entries.count
     }
     var retainedBytes: Int {
         entries.count * MemoryLayout<MappedChange>.stride + (permutation?.retainedBytes ?? 0)
+            + (lineEndings?.originalStarts.count ?? 0) * MemoryLayout<Int>.stride
+    }
+    var preservesRectangleGeometry: Bool {
+        changeCount == 0 || permutation != nil || lineEndings != nil
     }
 
     /// 业务作用：无正文变化时保留全部位置，格式事务也可记录同一修订链。
@@ -24,6 +29,7 @@ public struct PositionMap: Sendable {
     public init() {
         entries = []
         permutation = nil
+        lineEndings = nil
     }
 
     /// 业务作用：行重排采用真实片段位置，不能把整个排序区间中的光标统一收拢到末尾。
@@ -33,6 +39,17 @@ public struct PositionMap: Sendable {
     public init(permutation: TextPermutation) {
         entries = []
         self.permutation = permutation.isIdentity ? nil : permutation
+        lineEndings = nil
+    }
+
+    /// 业务作用：转换物理行尾后保留正文锚点与原行布局，避免把整段文本按普通替换收束。
+    /// 参数说明:
+    /// - lineEndings: 对应同一次完整转换的宽度索引。
+    /// 返回：按原行内容和行尾两端定位的映射。
+    init(lineEndings: LineEndingPositionMap) {
+        entries = []
+        permutation = nil
+        self.lineEndings = lineEndings
     }
 
     /// 业务作用：为原子修改建立二分位置索引，避免多光标与书签逐项扫描全部编辑。
@@ -77,6 +94,7 @@ public struct PositionMap: Sendable {
     /// 返回：可在快照与历史之间共享的不可变索引。
     init(validatedChanges: [PositionChange]) {
         permutation = nil
+        lineEndings = nil
         var delta = 0
         entries = validatedChanges.map {
             change in
@@ -92,11 +110,14 @@ public struct PositionMap: Sendable {
         }
     }
 
-    /// 业务作用：普通替换内部位置收拢到末端，行重排中的位置跟随原片段与后侧边界。
+    /// 业务作用：普通替换内部位置收拢到末端，行重排沿原片段定位，行尾转换保留两端与正文位置。
     /// 参数说明:
     /// - position: 修改前的合法位置。
     /// 返回：修改后的字节位置，不重新解释 Unicode 或隐式夹断范围。
     public func map(_ position: Int) -> Int {
+        if let lineEndings {
+            return position + lineEndings.adjustment(at: position, affinity: .before)
+        }
         if let permutation {
             return permutation.map(position)
         }
@@ -124,12 +145,15 @@ public struct PositionMap: Sendable {
     /// 业务作用：尚未绑定原正文的外部选择先检查系统哨兵和整数算术，不能把溢出当成有效锚点。
     /// 参数说明:
     /// - position: 待映射的非负原位置，不得为系统未命中哨兵。
-    /// 返回：与普通后侧映射相同的可表示位置；负值、哨兵或溢出时失败，正文边界仍由目标快照复验。
+    /// 返回：与无附着参数映射相同的可表示位置；负值、哨兵或溢出时失败，正文边界仍由目标快照复验。
     public func checkedMap(_ position: Int) throws -> Int {
         guard position >= 0, position != NSNotFound else {
             throw NateError.invalidRange
         }
         let value: Int
+        if let lineEndings {
+            return try checkedLineEndingMap(position, affinity: .before, lineEndings: lineEndings)
+        }
         if let permutation {
             value = permutation.map(position)
         }
@@ -168,6 +192,9 @@ public struct PositionMap: Sendable {
     /// - affinity: 同点插入和被替换位置归属前侧或后侧。
     /// 返回：当前事务后的合法位置；后侧跨过同点后续修改，前侧保留替换结束边界。
     public func map(_ position: Int, affinity: PositionAffinity) -> Int {
+        if let lineEndings {
+            return position + lineEndings.adjustment(at: position, affinity: affinity)
+        }
         if let permutation {
             return permutation.map(position, affinity: affinity)
         }
@@ -216,6 +243,9 @@ public struct PositionMap: Sendable {
     public func checkedMap(_ position: Int, affinity: PositionAffinity) throws -> Int {
         guard position >= 0, position != NSNotFound else {
             throw NateError.invalidRange
+        }
+        if let lineEndings {
+            return try checkedLineEndingMap(position, affinity: affinity, lineEndings: lineEndings)
         }
         if let permutation {
             let value = permutation.map(position, affinity: affinity)
@@ -287,6 +317,25 @@ public struct PositionMap: Sendable {
             throw NateError.invalidRange
         }
         return value
+    }
+
+    /// 业务作用：把行尾宽度差应用于外部锚点，防止越界数值绕过目标正文复验。
+    /// 参数说明:
+    /// - position: 已排除负数和系统哨兵的原位置。
+    /// - affinity: 被缩短的行尾内部位置依附哪一侧。
+    /// - lineEndings: 当前转换方向对应的宽度索引。
+    /// 返回：可表示的非负目标位置；溢出或撞上系统哨兵时拒绝。
+    private func checkedLineEndingMap(
+        _ position: Int,
+        affinity: PositionAffinity,
+        lineEndings: LineEndingPositionMap
+    ) throws -> Int {
+        let adjustment = lineEndings.adjustment(at: position, affinity: affinity)
+        let result = position.addingReportingOverflow(adjustment)
+        guard !result.overflow, result.partialValue >= 0, result.partialValue != NSNotFound else {
+            throw NateError.invalidRange
+        }
+        return result.partialValue
     }
 }
 
