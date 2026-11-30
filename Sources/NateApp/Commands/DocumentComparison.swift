@@ -9,6 +9,7 @@ final class DocumentComparisonRuntime {
     var task: Task<Void, Never>?
     var operation: UUID?
     var generation = UUID()
+    var conflictRequest: UUID?
     var failure: String?
 
     /// 业务作用：比较计算拥有独立串行通道，取消后真实未返回的读取仍占用原动作身份。

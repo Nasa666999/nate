@@ -190,15 +190,36 @@ extension ApplicationController {
     /// 业务作用：比较展示共同保存基线、本地与外部，比较本身不会覆盖文件。
     /// 参数说明:
     /// - document: 冲突文档。
-    /// 返回：只读差异结果，正文及保存参数保持原状态。
+    /// 返回：发起窗口和快照仍有效时显示只读结果；迟到结果无法取得当前结果区。
     func compareWithDisk(_ document: WorkspaceDocument) async {
-        guard let url = document.url else {
+        guard !closing, !document.closing, active === document, let window = mainWindow,
+            window.editor.document === document.buffer, !window.hasMarkedEditorInput, let url = document.url
+        else {
             return
         }
         let local = document.buffer.snapshot
         let base = document.savedText
+        let target = document.targetGeneration
+        let baseline = document.baseline
+        let presentation = window.resultGeneration
         let encoding = document.encoding
         let catalog = codecs
+        let runtime = documentComparison
+        let request = UUID()
+        runtime.conflictRequest = request
+        defer {
+            if runtime.conflictRequest == request {
+                runtime.conflictRequest = nil
+            }
+        }
+        let stillOwnsResult = {
+            !Task.isCancelled && !self.closing && !document.closing && self.active === document
+                && self.mainWindow === window && window.editor.document === document.buffer
+                && !window.hasMarkedEditorInput
+                && document.url == url && document.targetGeneration == target && document.baseline == baseline
+                && document.buffer.revision == local.revision && window.resultGeneration == presentation
+                && runtime.conflictRequest == request
+        }
         do {
             let output = try await readIO.readCancellable {
                 token in
@@ -224,10 +245,19 @@ extension ApplicationController {
                 }.joined(separator: "\n")
                 return "共同保存基线 → 本地\n" + localDiff + "\n\n共同保存基线 → 外部磁盘\n" + diskDiff
             }
-            mainWindow?.showResults(output)
+            // 其它标签、新正文或同窗后继工具操作已经接管结果区域时，旧差异没有呈现资格。
+            guard stillOwnsResult() else {
+                return
+            }
+            window.showResults(output)
+        }
+        catch is CancellationError {
+            return
         }
         catch {
-            SystemIntegration.alert("无法比较冲突", error.localizedDescription)
+            if stillOwnsResult() {
+                SystemIntegration.alert("无法比较冲突", error.localizedDescription)
+            }
         }
     }
 }
