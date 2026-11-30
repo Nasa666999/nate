@@ -29,6 +29,21 @@ public enum LineEditCommand: String, Sendable, CaseIterable {
     }
 }
 
+public enum CommentEditCommand: String, Sendable {
+    case line = "comment"
+    case block = "blockComment"
+
+    /// 业务作用：编辑菜单和宏预览统一说明行注释或块注释意图。
+    /// 参数说明: 无。
+    /// 返回：对应的显示名称，归档保留稳定命令标识。
+    public var title: String {
+        switch self {
+        case .line: return "切换行注释"
+        case .block: return "块注释"
+        }
+    }
+}
+
 extension TextCommand {
     /// 业务作用：已有行命令使用与完整排序表单相同的数值、长度和锚点语义。
     /// 参数说明: 无。

@@ -19,7 +19,7 @@ extension ApplicationController {
         if id == "previousEditLocation" || id == "nextEditLocation" {
             return quickFindContext(allowingStaleRectangle: true) != nil
         }
-        if LineEditCommand(rawValue: id) != nil {
+        if LineEditCommand(rawValue: id) != nil || CommentEditCommand(rawValue: id) != nil {
             return quickFindContext()?.0.buffer.isReadOnly == false
         }
         if id == "hideSelectedLines" || id == "showManuallyHiddenLines" {
@@ -322,7 +322,7 @@ extension ApplicationController {
             return (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager?.canRedo
                 ?? (historyAction.task == nil && quickFindContext() != nil && active?.buffer.canRedo == true)
         }
-        if id.hasPrefix("edit:") || ["comment", "blockComment", "columnEditor"].contains(id) {
+        if id.hasPrefix("edit:") || id == "columnEditor" {
             return active?.buffer.isReadOnly == false
         }
         if ["trash", "rename", "reload", "monitor"].contains(id) {

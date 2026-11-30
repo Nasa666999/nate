@@ -239,6 +239,11 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let command = CommentEditCommand(rawValue: name) {
+                        guard comment(command) else {
+                            return
+                        }
+                    }
                     else if let bookmark = BookmarkAction(rawValue: name), bookmark.macroTitle != nil {
                         guard await playBookmarkAction(bookmark) else {
                             return

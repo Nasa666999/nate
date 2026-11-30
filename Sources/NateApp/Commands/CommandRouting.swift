@@ -52,6 +52,10 @@ extension ApplicationController {
             lineCommand(command)
             return
         }
+        if let command = CommentEditCommand(rawValue: id) {
+            comment(command)
+            return
+        }
         if id.hasPrefix("workspacePanelPlacement:") {
             applyWorkspacePanelCommand(id)
             return
@@ -482,7 +486,6 @@ extension ApplicationController {
             "copyBookmarks", "deleteBookmarks", "deleteUnbookmarked", "cutBookmarks", "replaceBookmarks",
             "cancelBookmarkAction":
             bookmarkCommand(id)
-        case "comment", "blockComment": comment(block: id == "blockComment")
         case "selectMatches": selectMatches(.all)
         case "addMatch": selectMatches(.next)
         case "skipMatch": selectMatches(.skip)

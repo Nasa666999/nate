@@ -59,23 +59,30 @@ extension ApplicationController {
         mainWindow?.editor.submitText(text) ?? false
     }
 
-    /// 业务作用：按语言规则切换行注释或添加块注释，不使用错误语言的通用符号。
+    /// 业务作用：按当前语言和实际选择切换行注释或添加块注释，菜单与宏使用同一正文入口。
     /// 参数说明:
-    /// - block: 是否使用块注释。
-    /// 返回：选区或涉及整行的一次事务；无规则时明确说明。
-    func comment(block: Bool) {
-        guard let active, let language = registry?.language(active.language),
+    /// - command: 用户明确选择或宏归档中的注释意图。
+    /// 返回：实际提交一次可撤销事务时为真；来源或规则无效时为假，宏停止后续动作。
+    @discardableResult
+    func comment(_ command: CommentEditCommand) -> Bool {
+        // 候选尚未安全提交时，旧正文位置不能用于建立行或块注释的实际范围。
+        guard mainWindow?.editor.finishComposition() != false,
+            let (active, _, editor) = quickFindContext(),
             let selection = active.buffer.primarySelection
         else {
-            return
+            return false
         }
         let tree = active.buffer.text
         do {
-            if block {
+            guard let language = registry?.language(active.language) else {
+                throw NateError.message("当前语言没有可用的注释规则。")
+            }
+            let changed: Bool
+            if command == .block {
                 guard !language.blockStart.isEmpty, !language.blockEnd.isEmpty else {
                     throw NateError.message("当前语言没有块注释规则。")
                 }
-                try active.buffer.commit(
+                changed = try active.buffer.commit(
                     [
                         TextEdit(
                             selection.range,
@@ -112,13 +119,27 @@ extension ApplicationController {
                         : whitespace + language.lineComment + body
                     return TextEdit(range, value)
                 }
-                try active.buffer.commit(edits, name: "切换行注释")
+                changed = try active.buffer.commit(edits, name: "切换行注释")
             }
-            mainWindow?.editor.refresh()
+            // 只有实际正文变化成功提交后才录制注释动作并允许宏继续。
+            guard changed else {
+                return false
+            }
+            if macroRecording && !macroPlaying {
+                appendRecordedMacroAction(.command(command.rawValue))
+            }
+            editor.refresh()
             didEdit()
+            return true
         }
         catch {
-            SystemIntegration.alert("注释", error.localizedDescription)
+            if macroPlaying {
+                mainWindow?.status.stringValue = "宏已停止：" + error.localizedDescription
+            }
+            else {
+                SystemIntegration.alert("注释", error.localizedDescription)
+            }
+            return false
         }
     }
 

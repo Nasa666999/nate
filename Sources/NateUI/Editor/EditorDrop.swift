@@ -202,7 +202,7 @@ extension EditorView {
             menu.addItem(item)
         }
         for (title, command) in [
-            ("撤销", "undo"), ("重做", "redo"), ("切换行注释", "comment"),
+            ("撤销", "undo"), ("重做", "redo"), (CommentEditCommand.line.title, CommentEditCommand.line.rawValue),
             ("打开选中路径", "openSelection"), ("在 Finder 定位选中路径", "revealSelection"), ("打开选中网址", "openURL"),
             ("搜索选区或当前词", "searchOnInternet"),
         ] {

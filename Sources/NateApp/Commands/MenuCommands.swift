@@ -145,8 +145,8 @@ extension ApplicationController: NSMenuItemValidation {
             add(whitespace, title, "edit:" + command.rawValue)
         }
         attach(whitespace, to: edit)
-        add(edit, "切换行注释", "comment", key: "/")
-        add(edit, "块注释", "blockComment")
+        add(edit, CommentEditCommand.line.title, CommentEditCommand.line.rawValue, key: "/")
+        add(edit, CommentEditCommand.block.title, CommentEditCommand.block.rawValue)
         add(edit, "列编辑器…", "columnEditor")
         add(edit, "取消列编辑计算", "cancelColumnEditor")
         let rectangle = NSMenu(title: "矩形扩展")

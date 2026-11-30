@@ -36,6 +36,9 @@ public enum MacroActionPresentation {
             if let command = LineEditCommand(rawValue: name) {
                 return command.title
             }
+            if let command = CommentEditCommand(rawValue: name) {
+                return command.title
+            }
             if let title = BookmarkAction(rawValue: name)?.macroTitle {
                 return title
             }
@@ -101,6 +104,9 @@ public enum MacroActionPresentation {
         case .command(let name):
             if let command = LineEditCommand(rawValue: name) {
                 return command.title + "\n使用播放时的主选区与物理行，实际提交后继续。"
+            }
+            if let command = CommentEditCommand(rawValue: name) {
+                return command.title + "\n播放使用当前选择与语言规则。缺少对应规则时停止后续动作。"
             }
             if let title = BookmarkAction(rawValue: name)?.macroTitle {
                 return title + "\n使用播放时的当前文档、书签集合及主光标。"
