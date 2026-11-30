@@ -1,18 +1,35 @@
 import Foundation
 import NateStorage
 
+struct FileIdentity: Hashable, Sendable {
+    let device: UInt64
+    let inode: UInt64
+    let volumeUUID: UUID?
+}
+
 struct WorkspaceFileReservation {
     let owner: UUID
     let baseline: DiskBaseline?
 }
 
 extension DiskBaseline {
+    /// 业务作用：使用同一份文件证据处理标签、写入占用和搜索去重，卷切换后复用设备号不会合并不同文件。
+    /// 参数说明: 无。
+    /// 返回：设备号、inode 和可取得的卷 UUID 组成的文件身份。
+    var fileIdentity: FileIdentity {
+        FileIdentity(
+            device: device,
+            inode: inode,
+            volumeUUID: volumeUUID
+        )
+    }
+
     /// 业务作用：不同路径的硬链接与符号链接解析后可以指向同一物理文件。
     /// 参数说明:
     /// - other: 另一条实际文件读取证据。
-    /// 返回：设备和 inode 同时一致时为真，内容哈希相同不合并不同文件。
+    /// 返回：设备号、inode 和卷证据均一致时为真，内容摘要相等不能证明是同一文件。
     func sharesFileIdentity(with other: DiskBaseline) -> Bool {
-        device == other.device && inode == other.inode
+        fileIdentity == other.fileIdentity
     }
 }
 
@@ -20,7 +37,7 @@ extension ApplicationController {
     /// 业务作用：在打开、恢复及写入前读取同一路径或物理身份的在途动作。
     /// 参数说明:
     /// - path: 已解析的真实目标路径。
-    /// - baseline: 已存在目标的设备及 inode 证据。
+    /// - baseline: 已存在目标的文件及卷证据。
     /// - excluded: 本次动作自身，检查其它持有者时忽略。
     /// 返回：持有相同目标的动作身份，未登记目标时为空。
     func targetReservation(for path: String, baseline: DiskBaseline?, excluding excluded: UUID? = nil)

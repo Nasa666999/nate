@@ -84,7 +84,7 @@ extension ApplicationController {
                                 baseline in
                                 baseline.resolvedPath == target.1
                                     || target.0.map {
-                                        $0.device == baseline.device && $0.inode == baseline.inode
+                                        $0.sharesFileIdentity(with: baseline)
                                     } == true
                             } == true
                     })

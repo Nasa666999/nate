@@ -124,8 +124,8 @@ enum FileSearchPlanning {
             }
         )
         var buffers: [Data: DocumentSnapshot] = [:]
-        var buffersByFile: [String: DocumentSnapshot] = [:]
-        var ambiguousFiles: Set<String> = []
+        var buffersByFile: [FileIdentity: DocumentSnapshot] = [:]
+        var ambiguousFiles: Set<FileIdentity> = []
         for captured in opened {
             try token.check()
             // 已有真实基线优先使用缓存身份；缺少基线的路径解析也不能阻塞主执行域。
@@ -136,7 +136,7 @@ enum FileSearchPlanning {
                 buffers[key] = captured.snapshot
             }
             if let baseline = captured.baseline {
-                let identity = "\(baseline.device):\(baseline.inode)"
+                let identity = baseline.fileIdentity
                 if let previous = buffersByFile[identity], previous.id != captured.snapshot.id {
                     ambiguousFiles.insert(identity)
                 }
@@ -153,7 +153,7 @@ enum FileSearchPlanning {
         var preview = SearchResultPreviewBuilder(permit: {
             !token.isCancelled
         })
-        var identities: Set<String> = []
+        var identities: Set<FileIdentity> = []
         var readFiles = 0
         for url in targets.files {
             try token.check()
@@ -169,7 +169,7 @@ enum FileSearchPlanning {
                         !token.isCancelled
                     }
                 )
-                let identity = "\(loaded.baseline.device):\(loaded.baseline.inode)"
+                let identity = loaded.baseline.fileIdentity
                 if !identities.insert(identity).inserted {
                     continue
                 }

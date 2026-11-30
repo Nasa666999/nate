@@ -171,8 +171,7 @@ extension ApplicationController {
                                 guard
                                     !self.documents.contains(where: {
                                         $0.baseline?.resolvedPath == plan.baseline.resolvedPath
-                                            || ($0.baseline?.device == plan.baseline.device
-                                                && $0.baseline?.inode == plan.baseline.inode)
+                                            || $0.baseline?.sharesFileIdentity(with: plan.baseline) == true
                                     })
                                 else {
                                     throw NateError.message("该文件在计划后已打开，请重新执行以修改当前缓冲区。")

@@ -132,7 +132,7 @@ extension ApplicationController {
         guard projectOperationCurrent(index, operation: operation) else {
             return false
         }
-        // 定义文件若同时作为正文打开，两条独立写入通道会形成竞争；同路径和同 inode 均必须拒绝。
+        // 定义文件若同时作为正文打开，两条独立写入通道会形成竞争；同路径和同一实际文件均必须拒绝。
         guard
             !documents.contains(where: {
                 document in
@@ -148,7 +148,7 @@ extension ApplicationController {
                     return true
                 }
                 return expected.map {
-                    baseline.device == $0.device && baseline.inode == $0.inode
+                    baseline.sharesFileIdentity(with: $0)
                 } ?? false
             })
         else {
