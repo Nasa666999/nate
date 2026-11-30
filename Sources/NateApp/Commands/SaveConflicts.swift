@@ -203,7 +203,7 @@ extension ApplicationController {
         let baseline = document.baseline
         let presentation = window.resultGeneration
         let encoding = document.encoding
-        let catalog = codecs
+        let access = fileAccess, catalog = codecs
         let runtime = documentComparison
         let request = UUID()
         runtime.conflictRequest = request
@@ -221,29 +221,35 @@ extension ApplicationController {
                 && runtime.conflictRequest == request
         }
         do {
-            let output = try await readIO.readCancellable {
+            // 先限制内存中的原文和磁盘描述符读取，外部大文件不能挤占正常打开和保存的通道。
+            guard base.byteCount <= TextComparison.maximumBytesPerSide,
+                local.text.byteCount <= TextComparison.maximumBytesPerSide
+            else {
+                throw NateError.message("三方比较每份正文最多 8 MiB。")
+            }
+            let external = try await runtime.io.readCancellable {
                 token in
-                let external = try self.fileAccess.load(
+                try access.load(
                     url,
                     encoding: encoding,
                     catalog: catalog,
+                    maximumBytes: TextComparison.maximumBytesPerSide + 4,
                     permit: {
                         !token.isCancelled
                     }
                 )
-                let original = TextTransforms.lines(base.text()).map(\.body)
-                let current = TextTransforms.lines(local.text.text()).map(\.body)
-                let disk = TextTransforms.lines(external.text).map(\.body)
-                guard original.count + current.count + disk.count <= 100_000 else {
-                    throw NateError.message("三方逐行比较超过 100000 行预算，请选择较小范围。")
-                }
-                let localDiff = current.difference(from: original).map {
-                    String(describing: $0)
-                }.joined(separator: "\n")
-                let diskDiff = disk.difference(from: original).map {
-                    String(describing: $0)
-                }.joined(separator: "\n")
-                return "共同保存基线 → 本地\n" + localDiff + "\n\n共同保存基线 → 外部磁盘\n" + diskDiff
+            }
+            // 读取结束后旧窗口可能已经失去呈现资格，无需再用旧快照占用计算通道。
+            guard stillOwnsResult() else {
+                return
+            }
+            let output = try await runtime.io.readCancellable { token in
+                try Self.conflictComparisonResult(
+                    base: base,
+                    local: local.text,
+                    disk: external.tree,
+                    permit: { !token.isCancelled }
+                )
             }
             // 其它标签、新正文或同窗后继工具操作已经接管结果区域时，旧差异没有呈现资格。
             guard stillOwnsResult() else {
@@ -258,6 +264,112 @@ extension ApplicationController {
             if stillOwnsResult() {
                 SystemIntegration.alert("无法比较冲突", error.localizedDescription)
             }
+        }
+    }
+
+    /// 业务作用：以同一基线精确比较两份原字节正文，按物理行展示可区分的换行及空范围。
+    /// 参数说明:
+    /// - base: 最后一次有效保存的共同正文。
+    /// - local: 当前待保存正文。
+    /// - disk: 本次完整读取的外部正文。
+    /// - permit: 后台比较仍拥有执行资格。
+    /// 返回：两组完整差异；任何一组超过行数、时间或呈现容量时整体失败。
+    private nonisolated static func conflictComparisonResult(
+        base: PieceTree,
+        local: PieceTree,
+        disk: PieceTree,
+        permit: @escaping @Sendable () -> Bool
+    ) throws -> String {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        // 索引提供三份正文的物理行总数，超限时不扫描和分配两组完整行数据。
+        guard
+            physicalComparisonLineCount(base) + physicalComparisonLineCount(local)
+                + physicalComparisonLineCount(disk)
+                <= TextComparison.maximumCombinedLines
+        else {
+            throw NateError.message("三方比较合计最多十万个物理行。")
+        }
+        let working = try TextComparison(original: base, revised: local, deadline: deadline, permit: permit)
+        let external = try TextComparison(original: base, revised: disk, deadline: deadline, permit: permit)
+        let sections = [
+            ("共同保存基线 → 本地", local, working),
+            ("共同保存基线 → 外部磁盘", disk, external),
+        ]
+        let maximumResultBytes = 1_048_576
+        let capacityError = NateError.message("三方比较结果超过 1 MiB，未显示部分差异。")
+        var output = ""
+        var outputBytes = 0
+        for (heading, revised, comparison) in sections {
+            let header =
+                (output.isEmpty ? "" : "\n") + heading + "\n"
+                + (comparison.hunks.isEmpty ? "正文相同。\n" : "")
+            output += header
+            outputBytes += header.utf8.count
+            for hunk in comparison.hunks {
+                guard permit() else {
+                    throw CancellationError()
+                }
+                guard .now < deadline else {
+                    throw NateError.message("三方比较超过五秒，未显示部分差异。")
+                }
+                // 先限制原字节再建立可见的转义文本，避免单个变更在呈现前放大内存。
+                guard hunk.originalRange.count + hunk.revisedRange.count <= maximumResultBytes - outputBytes
+                else {
+                    throw capacityError
+                }
+                let removed =
+                    Self.conflictLineLabel(hunk.originalLines) + " − "
+                    + String(reflecting: base.text(in: hunk.originalRange))
+                let inserted =
+                    Self.conflictLineLabel(hunk.revisedLines) + " + "
+                    + String(reflecting: revised.text(in: hunk.revisedRange))
+                let change = removed + "\n" + inserted + "\n"
+                let changeBytes = change.utf8.count
+                guard changeBytes <= maximumResultBytes - outputBytes else {
+                    throw capacityError
+                }
+                output += change
+                outputBytes += changeBytes
+            }
+        }
+        guard permit() else {
+            throw CancellationError()
+        }
+        guard .now < deadline else {
+            throw NateError.message("三方比较超过五秒，未显示部分差异。")
+        }
+        guard outputBytes <= maximumResultBytes else {
+            throw capacityError
+        }
+        return output
+    }
+
+    /// 业务作用：采用与逐行比较相同的物理行定义，正文末尾的编辑停靠点不占比较容量。
+    /// 参数说明:
+    /// - text: 带原始换行索引的不可变正文。
+    /// 返回：含真实正文或行结束符的物理行数；空正文为零。
+    private nonisolated static func physicalComparisonLineCount(_ text: PieceTree) -> Int {
+        switch text.byte(at: text.byteCount - 1) {
+        case nil, 10, 13:
+            return text.lineCount - 1
+        default:
+            return text.lineCount
+        }
+    }
+
+    /// 业务作用：把增删区间定位到从一开始计数的物理行，空区间展示插入位置。
+    /// 参数说明:
+    /// - lines: 以零为起点的半开物理行范围。
+    /// 返回：单行、连续行或行前位置的只读标签。
+    private nonisolated static func conflictLineLabel(_ lines: Range<Int>) -> String {
+        let first = lines.lowerBound + 1
+        switch lines.count {
+        case 0:
+            return "第 \(first) 行前"
+        case 1:
+            return "第 \(first) 行"
+        default:
+            return "第 \(first)–\(lines.upperBound) 行"
         }
     }
 }
