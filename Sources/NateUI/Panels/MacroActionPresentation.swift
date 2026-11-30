@@ -71,6 +71,9 @@ public enum MacroActionPresentation {
             if let command = SoftWrappingCommand(rawValue: name) {
                 return command.title
             }
+            if let command = RangeSelectionCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }
@@ -189,6 +192,9 @@ public enum MacroActionPresentation {
             }
             if let command = SoftWrappingCommand(rawValue: name) {
                 return command.title + "\n设置当前焦点视图的自动换行，重排后仍按原逻辑行定位。"
+            }
+            if let command = RangeSelectionCommand(rawValue: name) {
+                return command.title + "\n使用本轮宏在当前文档中的原字节起点。"
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"

@@ -193,6 +193,7 @@ extension ApplicationController {
             let originalDirection = editor.rtl
             let originalWrapping = editor.wrapLines
             let originalContinuation = searchContinuation
+            var rangeAnchor: RangeSelectionAnchor?
             if untilDocumentEnd, editor.primarySelection?.head == active.buffer.text.byteCount {
                 mainWindow?.status.stringValue = "宏已到达文档末尾。"
                 return
@@ -290,6 +291,11 @@ extension ApplicationController {
                     }
                     else if let wrapping = SoftWrappingCommand(rawValue: name) {
                         guard setEditorSoftWrapping(wrapping) else {
+                            return
+                        }
+                    }
+                    else if let range = RangeSelectionCommand(rawValue: name) {
+                        guard playRangeSelection(range, in: editor, anchor: &rangeAnchor) else {
                             return
                         }
                     }

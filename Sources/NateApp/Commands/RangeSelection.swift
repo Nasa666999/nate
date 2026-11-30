@@ -9,12 +9,14 @@ struct RangeSelectionAnchor {
     let focus: UUID
     let editing: UUID
     let position: Int
+    let recording: UUID?
 
     /// 业务作用：将当前主光标固定为普通流选择的原字节起点，只持有身份及坐标。
     /// 参数说明:
     /// - editor: 发起命令的实际正文视图。
+    /// - recording: 原生起点所属的临时录制代次，普通使用及播放时为空。
     /// 返回：完整起点和原文权限；缺少主光标或字节位置非法时拒绝。
-    init(editor: EditorView) throws {
+    init(editor: EditorView, recording: UUID? = nil) throws {
         guard let carets = editor.primarySelection else {
             throw NateError.invalidRange
         }
@@ -23,6 +25,7 @@ struct RangeSelectionAnchor {
         revision = editor.document.revision
         focus = editor.focusGeneration
         editing = editor.document.editingAuthorityGeneration
+        self.recording = recording
     }
 
     /// 业务作用：起点只属于原文档和一次连续焦点，切换、保护往返或重新绑定不能复活旧起点。
@@ -65,18 +68,72 @@ extension ApplicationController {
         rangeSelectionAnchor = nil
         do {
             if let previous, previous.matches(editor) {
-                if try completeRangeSelection(from: previous, in: editor) {
-                    return
+                let completed = try completeRangeSelection(from: previous, in: editor)
+                recordRangeSelection(completed ? .complete : .cancel, anchor: previous)
+                if !completed {
+                    window.status.stringValue = "已取消当前选区起点。"
                 }
-                window.status.stringValue = "已取消当前选区起点。"
             }
             else {
-                rangeSelectionAnchor = try RangeSelectionAnchor(editor: editor)
+                let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
+                rangeSelectionAnchor = try RangeSelectionAnchor(editor: editor, recording: recording)
+                appendRecordedMacroAction(.command(RangeSelectionCommand.mark.rawValue))
                 window.status.stringValue = "已标记选区起点。移动光标后再次选择此命令。"
             }
         }
         catch {
             window.status.stringValue = error.localizedDescription
+        }
+    }
+
+    /// 业务作用：只有本次录制已建立的起点能生成完成或取消动作，旧手动位置不能进入归档。
+    /// 参数说明:
+    /// - command: 实际完成的选择或取消动作。
+    /// - anchor: 原生菜单本次实际消费的起点。
+    /// 返回：同一录制追加真实动作；使用早于录制的起点时提示该动作未录制。
+    private func recordRangeSelection(_ command: RangeSelectionCommand, anchor: RangeSelectionAnchor) {
+        guard macroRecording, !macroPlaying else {
+            return
+        }
+        // 归档没有旧起点的建立证据，补录当前终点不能替代用户实际选择。
+        guard anchor.recording == macroRecordingGeneration else {
+            macroRecorder.noteSkipped("beginEndSelection", title: "使用录制前的选区起点")
+            refreshUI()
+            refreshMacroLibraryPresentation()
+            return
+        }
+        appendRecordedMacroAction(.command(command.rawValue))
+    }
+
+    /// 业务作用：一轮宏使用自己的起点，真实菜单正在保留的手动起点不进入播放过程。
+    /// 参数说明:
+    /// - command: 归档顺序中的固定、完成或取消意图。
+    /// - editor: 持有当前宏上下文的原实际编辑焦点。
+    /// - anchor: 本轮宏自己的临时起点，使用后释放。
+    /// 返回：实际标记、完成或取消时为真；空范围、缺失起点、失效或映射失败时停止后续宏。
+    func playRangeSelection(
+        _ command: RangeSelectionCommand,
+        in editor: EditorView,
+        anchor: inout RangeSelectionAnchor?
+    ) -> Bool {
+        do {
+            if command == .mark {
+                anchor = try RangeSelectionAnchor(editor: editor)
+                return true
+            }
+            // 完成和取消都只消耗这一轮实际建立且仍有权使用的起点。
+            guard let previous = anchor, previous.matches(editor) else {
+                throw NateError.message("当前宏没有可用的选区起点。")
+            }
+            anchor = nil
+            if command == .complete, try !completeRangeSelection(from: previous, in: editor) {
+                throw NateError.message("选区起点与终点重合。")
+            }
+            return true
+        }
+        catch {
+            mainWindow?.status.stringValue = "宏已停止：" + error.localizedDescription
+            return false
         }
     }
 
