@@ -464,9 +464,14 @@ struct ArabicSoftWrapIndex: Sendable {
         if first < 128 {
             return ArabicLineIndex.isStrongLatinLetter(UInt16(first))
         }
-        guard (0xC3...0xC5).contains(first) || (216...217).contains(first),
-            let second = text.byte(at: byte + 1)
-        else {
+        guard let second = text.byte(at: byte + 1) else {
+            return false
+        }
+        if first == 0xE1, let third = text.byte(at: byte + 2) {
+            let scalar = UInt16(first & 15) << 12 | UInt16(second & 63) << 6 | UInt16(third & 63)
+            return ArabicLineIndex.isStrongLatinLetter(scalar)
+        }
+        guard (0xC3...0xC9).contains(first) || (216...217).contains(first) else {
             return false
         }
         let scalar = UInt16(first & 31) << 6 | UInt16(second & 63)

@@ -216,7 +216,7 @@ public struct ArabicLineIndex: Sendable {
                     beforeSeam: false,
                     protectsPairs: evidence.pairedPunctuation
                 )
-                // 空格分隔连写词。验证两侧真实词语共同整形的接缝，避免重排整个相邻段落消耗窗口预算。
+                // 空格分隔连写词。两侧可能采用不同的级联字体，共同整形须复现两侧垂直度量的并集及实际水平接缝。
                 guard previous.vertical == shape.vertical,
                     let left = Self.cachedMeasurement(previous.edge, in: &cache, measure: measure),
                     let right = Self.cachedMeasurement(next, in: &cache, measure: measure),
@@ -226,8 +226,10 @@ public struct ArabicLineIndex: Sendable {
                         in: &cache,
                         measure: measure
                     ),
-                    joined.width.isFinite, joined.vertical == left.vertical,
-                    joined.vertical == right.vertical,
+                    joined.width.isFinite,
+                    joined.vertical.ascent == max(left.vertical.ascent, right.vertical.ascent),
+                    joined.vertical.descent == max(left.vertical.descent, right.vertical.descent),
+                    joined.vertical.leading == max(left.vertical.leading, right.vertical.leading),
                     let boundary = joined.distanceToBoundary, boundary.isFinite,
                     abs(boundary - left.width) < 0.000_000_1,
                     abs(joined.width - boundary - right.width) < 0.000_000_1
@@ -940,7 +942,7 @@ public struct ArabicLineIndex: Sendable {
                         offset += 1
                         continue
                     }
-                    if permitsLatinAndDigits, (0xC3...0xC5).contains(first), offset + 1 < bytes.count {
+                    if permitsLatinAndDigits, (0xC3...0xC9).contains(first), offset + 1 < bytes.count {
                         let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
                         // 带变音符号的预组拉丁字母仍是强左到右字母。保留两枚原字节且不改变阿拉伯续排锚点。
                         guard isStrongLatinLetter(scalar) else {
@@ -950,6 +952,20 @@ public struct ArabicLineIndex: Sendable {
                         markBase = .latin
                         word += 1
                         offset += 2
+                        continue
+                    }
+                    if permitsLatinAndDigits, first == 0xE1, offset + 2 < bytes.count {
+                        let scalar =
+                            UInt16(first & 15) << 12 | UInt16(bytes[offset + 1] & 63) << 6
+                            | UInt16(bytes[offset + 2] & 63)
+                        // Latin Extended Additional 的三枚原字节仍对应一个强左到右单元，原生整形保留实际字形。
+                        guard isStrongLatinLetter(scalar) else {
+                            throw Refusal.unsupported
+                        }
+                        hasMixed = true
+                        markBase = .latin
+                        word += 1
+                        offset += 3
                         continue
                     }
                     if permitsLatinAndDigits, (0xCC...0xCD).contains(first), offset + 1 < bytes.count {
@@ -1141,11 +1157,12 @@ public struct ArabicLineIndex: Sendable {
     /// 业务作用：原文扫描和原生视行续排共用已验证的强左到右拉丁字母范围。
     /// 参数说明:
     /// - scalar: 当前原文的 Unicode 标量。
-    /// 返回：ASCII、Latin-1 Supplement 或 Latin Extended-A 中已经支持的拉丁字母为真。
+    /// 返回：ASCII、Latin-1 Supplement、Latin Extended-A、Latin Extended-B 或 Latin Extended Additional
+    /// 中已经支持的拉丁字母为真。
     public static func isStrongLatinLetter(_ scalar: UInt16) -> Bool {
         (65...90).contains(scalar) || (97...122).contains(scalar)
             || (0x00C0...0x00D6).contains(scalar) || (0x00D8...0x00F6).contains(scalar)
-            || (0x00F8...0x017F).contains(scalar)
+            || (0x00F8...0x024F).contains(scalar) || (0x1E00...0x1EFF).contains(scalar)
     }
 
     /// 业务作用：识别常用拉丁字母规范分解产生的附标，保留真实组合字形的原字节。
