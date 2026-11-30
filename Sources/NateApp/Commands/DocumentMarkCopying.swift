@@ -2,6 +2,23 @@ import AppKit
 import NateCore
 import NateUI
 
+@MainActor
+struct DocumentMarkCopyPublication {
+    let proof: MacroPlaybackProof
+    let request: UUID
+    let marks: UUID
+    let pasteboard: Int
+
+    /// 业务作用：宏从实际颜色复制恢复时复验剪贴板、标记和原视图，晚到的外来动作不能接续旧宏。
+    /// 参数说明:
+    /// - application: 当前持有颜色复制和窗口状态的应用。
+    /// 返回：仍由同一次完整复制取得后继宏动作权限时为真。
+    func matches(_ application: ApplicationController) -> Bool {
+        application.markCopyGeneration == request && proof.matches(application)
+            && proof.document.buffer.markGeneration == marks && NSPasteboard.general.changeCount == pasteboard
+    }
+}
+
 extension ApplicationController {
     /// 业务作用：新的标记、清除、编辑或退出撤销旧标记文本复制，迟到输出不能覆盖系统剪贴板。
     /// 参数说明: 无。
@@ -18,19 +35,30 @@ extension ApplicationController {
 
     /// 业务作用：复制当前真实编辑视图所属文档的一个或多个颜色组，不改变查找输入、书签或正文。
     /// 参数说明:
-    /// - styles: 用户明确选择的颜色组，同色连续覆盖合并，跨颜色重叠独立输出。
-    /// 返回：原文档、标记身份与剪贴板仍有效时发布完整内容；失效、取消或超限保留剪贴板。
-    func copyDocumentMarks(styles: [DocumentMarkStyle]) {
+    /// - command: 指定单色、五组样式或全部颜色的已验证命令。
+    /// - playingMacro: 播放中还要在发布前复验当前宏的文档控制权和实际焦点。
+    /// 返回：可等待的完整剪贴板发布。失效、取消或超限时保留剪贴板，结果为空。
+    @discardableResult
+    func copyDocumentMarks(
+        _ command: DocumentMarkCopyCommand,
+        playingMacro: Bool = false
+    ) -> Task<DocumentMarkCopyPublication?, Never>? {
         cancelDocumentMarkCopy()
         guard let context = currentMarkEditor(modifying: false) else {
-            return
+            return nil
         }
         let document = context.document
+        let playback =
+            playingMacro
+            ? MacroPlaybackProof(document: document, window: context.window, editor: context.editor)
+            : nil
+        guard playback?.matches(self) != false else {
+            return nil
+        }
+        let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
         let authority = SearchDocumentAuthority(document)
         let snapshot = document.buffer.markSnapshot
-        let groups = Set(styles).sorted {
-            $0.rawValue < $1.rawValue
-        }.map {
+        let groups = command.includedStyles.map {
             snapshot.marks.ranges(for: $0)
         }
         let request = markCopyGeneration
@@ -43,17 +71,18 @@ extension ApplicationController {
                 self.documents.contains(where: {
                     $0 === document
                 }),
-                authority.matches(document), document.buffer.markGeneration == snapshot.generation
+                authority.matches(document), document.buffer.markGeneration == snapshot.generation,
+                playback?.matches(self) != false
             else {
                 return false
             }
             return true
         }
         markFeedback("正在准备完整标记文本。")
-        markCopyTask = Task {
+        let task = Task<DocumentMarkCopyPublication?, Never> {
             [weak self] in
             guard let self else {
-                return
+                return nil
             }
             defer {
                 if self.markCopyGeneration == request {
@@ -83,17 +112,39 @@ extension ApplicationController {
                     if !self.closing, self.markCopyGeneration == request {
                         self.markFeedback("正文或标记已改变，未复制旧标记文本；剪贴板保留。")
                     }
-                    return
+                    return nil
                 }
-                guard NSPasteboard.general.changeCount == clipboard else {
+                let item = NSPasteboardItem()
+                guard item.setString(result.text, forType: .string) else {
+                    throw NateError.message("无法准备完整标记文本，剪贴板保留。")
+                }
+                let board = NSPasteboard.general
+                guard board.changeCount == clipboard else {
                     self.markFeedback("剪贴板已改变，未覆盖新内容；可重新复制标记文本。")
-                    return
+                    return nil
                 }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(result.text, forType: .string)
+                board.clearContents()
+                guard board.writeObjects([item]) else {
+                    throw NateError.message("系统未接受标记文本，宏停止。")
+                }
+                if let recording, self.macroRecording, !self.macroPlaying,
+                    self.macroRecordingGeneration == recording
+                {
+                    self.appendRecordedMacroAction(.command(command.rawValue))
+                }
                 self.markFeedback(
                     "已复制 \(result.fragments) 个标记片段。"
                         + (result.empty > 0 ? "\(result.empty) 个空匹配没有正文，未复制。" : "")
+                )
+                return DocumentMarkCopyPublication(
+                    proof: MacroPlaybackProof(
+                        document: document,
+                        window: context.window,
+                        editor: context.editor
+                    ),
+                    request: request,
+                    marks: snapshot.generation,
+                    pasteboard: board.changeCount
                 )
             }
             catch {
@@ -103,7 +154,10 @@ extension ApplicationController {
                 else if !self.closing, self.markCopyGeneration == request {
                     self.markFeedback("标记文本复制已停止，剪贴板保留。")
                 }
+                return nil
             }
         }
+        markCopyTask = task
+        return task
     }
 }

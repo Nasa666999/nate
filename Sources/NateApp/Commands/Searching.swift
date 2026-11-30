@@ -104,7 +104,7 @@ extension ApplicationController {
                 clearSearchMarks()
             }
             else {
-                copyDocumentMarks(styles: [.search])
+                copyDocumentMarks(.group(.search))
             }
             return
         }

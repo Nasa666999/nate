@@ -47,6 +47,9 @@ public enum MacroActionPresentation {
             if let title = BookmarkAction(rawValue: name)?.macroTitle {
                 return title
             }
+            if let command = DocumentMarkCopyCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }
@@ -140,6 +143,9 @@ public enum MacroActionPresentation {
                     return context + "\n当前文档没有书签时，此动作删除全文。"
                 }
                 return context
+            }
+            if let command = DocumentMarkCopyCommand(rawValue: name) {
+                return command.title + "\n读取播放时的当前标记和原文，完整写入系统剪贴板后继续。"
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"

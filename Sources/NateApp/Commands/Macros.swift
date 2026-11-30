@@ -249,6 +249,11 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let copy = DocumentMarkCopyCommand(rawValue: name) {
+                        guard await playDocumentMarkCopy(copy) else {
+                            return
+                        }
+                    }
                     else if let navigation = NateCore.BracketNavigation(rawValue: name) {
                         guard await editor.performBracketNavigation(navigation) else {
                             return
@@ -314,6 +319,25 @@ extension ApplicationController {
         if untilDocumentEnd {
             mainWindow?.status.stringValue = "宏已停止：文末循环达到一百万轮预算，已完成步骤保留。"
         }
+    }
+
+    /// 业务作用：宏等待颜色复制完整写入系统剪贴板，旧标记、取消和后继复制都不能授权继续。
+    /// 参数说明:
+    /// - command: 宏归档已确认的颜色复制范围。
+    /// 返回：实际完整复制仍拥有原文、视图、标记与剪贴板时为真。
+    private func playDocumentMarkCopy(_ command: DocumentMarkCopyCommand) async -> Bool {
+        guard let task = copyDocumentMarks(command, playingMacro: true) else {
+            return false
+        }
+        let result = await withTaskCancellationHandler(
+            operation: {
+                await task.value
+            },
+            onCancel: {
+                task.cancel()
+            }
+        )
+        return result?.matches(self) == true
     }
 
     /// 业务作用：回放使用当前文档书签和主光标，批量结果及完整剪贴板发布后才继续下一项。

@@ -15,7 +15,7 @@ extension ApplicationController {
         case .next: navigateDocumentMarks(style, backwards: false)
         case .previous: navigateDocumentMarks(style, backwards: true)
         case .clear: clearDocumentStyles([style])
-        case .copy: copyDocumentMarks(styles: [style])
+        case .copy: copyDocumentMarks(.group(style))
         }
     }
 

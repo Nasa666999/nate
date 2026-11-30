@@ -318,7 +318,7 @@ extension ApplicationController {
         case "nextSearchMark", "previousSearchMark":
             navigateDocumentMarks(.search, backwards: id == "previousSearchMark")
         case "clearSearchMarks": clearSearchMarks()
-        case "copySearchMarks": copyDocumentMarks(styles: [.search])
+        case "copySearchMarks": copyDocumentMarks(.group(.search))
         case "clearStyleMarks":
             clearDocumentStyles(
                 DocumentMarkStyle.allCases.filter {
@@ -326,13 +326,8 @@ extension ApplicationController {
                 }
             )
         case "clearAllMarks": clearDocumentStyles(DocumentMarkStyle.allCases)
-        case "copyStyleMarks":
-            copyDocumentMarks(
-                styles: DocumentMarkStyle.allCases.filter {
-                    $0 != .search
-                }
-            )
-        case "copyAllMarks": copyDocumentMarks(styles: DocumentMarkStyle.allCases)
+        case "copyStyleMarks": copyDocumentMarks(.styles)
+        case "copyAllMarks": copyDocumentMarks(.all)
         case "styleMatchCase", "styleWholeWord": toggleStyleMarkPreference(id)
         case "showSearchResults": mainWindow?.showSearchResultHistory()
         case "showToolOutput": mainWindow?.showToolOutput()

@@ -187,7 +187,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
     var resultExportGeneration = UUID()
     var resultPathOpenTask: Task<Void, Never>?
     var resultPathOpenGeneration = UUID()
-    var markCopyTask: Task<Void, Never>?
+    var markCopyTask: Task<DocumentMarkCopyPublication?, Never>?
     var markCopyGeneration = UUID()
     var markSearchGeneration: UUID?
     let styleMarks = StyleMarkRuntime()
