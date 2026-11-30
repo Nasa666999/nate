@@ -106,7 +106,7 @@ public struct ArabicLineIndex: Sendable {
     private static let contextBatchSize = 8
     private static let contextWords = 3
     private static let maximumMixedSectionCharacters = 8192
-    private static let maximumIsolateDepth = 62
+    private static let maximumDirectionalScopeDepth = 62
     private static let asciiNumericPunctuation = Set("%+,-./:".utf8)
     private static let asciiBracketPairs = Dictionary(uniqueKeysWithValues: zip("([{".utf8, ")]}".utf8))
     private static let asciiBracketClosers = Set(")]}".utf8)
@@ -142,8 +142,9 @@ public struct ArabicLineIndex: Sendable {
                 permitsPairedPunctuation: permitsLatinAndDigits,
                 permitsTabs: tabs != nil,
                 permitsDirectionalIsolates: permitsDirectionalIsolates,
+                permitsDirectionalEmbeddings: false,
                 tabAnchorCharacters: Self.targetTabbedCharacters,
-                isolateAnchorCharacters: Self.targetIsolatedCharacters
+                directionalAnchorCharacters: Self.targetIsolatedCharacters
             )
         else {
             return nil
@@ -677,6 +678,44 @@ public struct ArabicLineIndex: Sendable {
         permitsTabs: Bool = false,
         permitsDirectionalIsolates: Bool = false
     ) throws -> (boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool)? {
+        try sourceSections(
+            in: source,
+            range: range,
+            deadline: deadline,
+            permitsLatinAndDigits: permitsLatinAndDigits,
+            permitsNumericPunctuation: permitsNumericPunctuation,
+            permitsPairedPunctuation: permitsPairedPunctuation,
+            permitsTabs: permitsTabs,
+            permitsDirectionalIsolates: permitsDirectionalIsolates,
+            permitsDirectionalEmbeddings: false
+        ).map { ($0.boundaries, $0.mixed, $0.pairedPunctuation) }
+    }
+
+    /// 业务作用：向原生软换行交付原文切分端点和需要在视口保留的显式方向范围。
+    /// 参数说明:
+    /// - source: 包含实际物理行的不可变正文。
+    /// - range: 排除原行结束符的完整原字节范围。
+    /// - deadline: 原文扫描与原生排版共用的截止。
+    /// - permitsLatinAndDigits: 调用方能按原文恢复混排方向时为真。
+    /// - permitsNumericPunctuation: 调用方能保留原数字词时为真。
+    /// - permitsPairedPunctuation: 调用方能保留完整括号对时为真。
+    /// - permitsTabs: 调用方采用实际 Tab 停靠时为真。
+    /// - permitsDirectionalIsolates: 调用方会保留完整原文隔离范围时为真。
+    /// - permitsDirectionalEmbeddings: 调用方会保留以 PDF 闭合的原文嵌入与覆盖时为真。
+    /// 返回：源端点、混排与实际成对范围的证据；原文不足以支持安全续排时为空。
+    public static func sourceSections(
+        in source: PieceTree,
+        range: ByteRange,
+        deadline: ContinuousClock.Instant,
+        permitsLatinAndDigits: Bool,
+        permitsNumericPunctuation: Bool = false,
+        permitsPairedPunctuation: Bool = false,
+        permitsTabs: Bool = false,
+        permitsDirectionalIsolates: Bool = false,
+        permitsDirectionalEmbeddings: Bool
+    ) throws -> (
+        boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool, isolates: Bool, embeddings: Bool
+    )? {
         guard
             let evidence = try scanSections(
                 in: source,
@@ -687,13 +726,17 @@ public struct ArabicLineIndex: Sendable {
                 permitsPairedPunctuation: permitsPairedPunctuation,
                 permitsTabs: permitsTabs,
                 permitsDirectionalIsolates: permitsDirectionalIsolates,
+                permitsDirectionalEmbeddings: permitsDirectionalEmbeddings,
                 tabAnchorCharacters: targetCharacters,
-                isolateAnchorCharacters: targetCharacters
+                directionalAnchorCharacters: targetCharacters
             )
         else {
             return nil
         }
-        return (evidence.boundaries, evidence.mixed, evidence.pairedPunctuation)
+        return (
+            evidence.boundaries, evidence.mixed, evidence.pairedPunctuation, evidence.isolates,
+            evidence.embeddings
+        )
     }
 
     /// 业务作用：在一次原字节扫描中记录整形切口、完整括号与末尾制表的方向条件。
@@ -706,8 +749,9 @@ public struct ArabicLineIndex: Sendable {
     /// - permitsPairedPunctuation: 调用方会保留整个括号作用域时为真。
     /// - permitsTabs: 调用方可复验真实制表位置时为真。
     /// - permitsDirectionalIsolates: 调用方能按原文复验完整隔离范围时为真。
+    /// - permitsDirectionalEmbeddings: 调用方能按原文复验完整嵌入与覆盖范围时为真。
     /// - tabAnchorCharacters: 发现真实制表符后，各段实际方向证据的目标字符数。
-    /// - isolateAnchorCharacters: 无 Tab 隔离范围的实际方向证据目标字符数。
+    /// - directionalAnchorCharacters: 无 Tab 显式方向范围的实际方向证据目标字符数。
     /// 返回：已确认的边界与行末制表证据；任意原文片段缺少资格时为空。
     private static func scanSections(
         in source: PieceTree,
@@ -718,11 +762,12 @@ public struct ArabicLineIndex: Sendable {
         permitsPairedPunctuation: Bool,
         permitsTabs: Bool,
         permitsDirectionalIsolates: Bool,
+        permitsDirectionalEmbeddings: Bool,
         tabAnchorCharacters: Int,
-        isolateAnchorCharacters: Int
+        directionalAnchorCharacters: Int
     ) throws -> (
         boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool, tabbed: Bool, trailingTabs: Bool,
-        isolates: Bool
+        isolates: Bool, embeddings: Bool
     )? {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             range.count <= ASCIITabColumns.maximumBytes,
@@ -745,9 +790,10 @@ public struct ArabicLineIndex: Sendable {
         var hasTabs = false
         var trailingTabs = false
         var hasIsolates = false
+        var hasEmbeddings = false
         var previousStrongWord: (character: Int, byte: Int)?
         var closingBrackets: [UInt8] = []
-        var isolateBracketDepths: [Int] = []
+        var directionScopes: [(isolates: Bool, bracketDepth: Int)] = []
         do {
             try text.forEachChunk(maximumBytes: 65_536) { chunk in
                 try requireTime(until: deadline)
@@ -774,26 +820,33 @@ public struct ArabicLineIndex: Sendable {
                     guard word < targetCharacters else {
                         throw Refusal.unsupported
                     }
-                    if permitsLatinAndDigits, permitsDirectionalIsolates, first == 0xE2,
-                        bytes.count - offset >= 3, bytes[offset + 1] == 0x81,
-                        (0xA6...0xA9).contains(bytes[offset + 2])
+                    if permitsLatinAndDigits, first == 0xE2, bytes.count - offset >= 3,
+                        let control = directionalScope(
+                            second: bytes[offset + 1],
+                            third: bytes[offset + 2],
+                            permitsIsolates: permitsDirectionalIsolates,
+                            permitsEmbeddings: permitsDirectionalEmbeddings
+                        )
                     {
-                        if bytes[offset + 2] == 0xA9 {
-                            // 括号配对依赖所在的隔离范围，缺少原始闭合证据时不能靠片段默认方向接续。
-                            guard let depth = isolateBracketDepths.popLast(), depth == closingBrackets.count
+                        if control.closes {
+                            // PDF 不能穿过隔离边界。括号也必须在原方向范围中闭合，切片才可复验其字形。
+                            guard let scope = directionScopes.last, scope.isolates == control.isolates,
+                                scope.bracketDepth == closingBrackets.count
                             else {
                                 throw Refusal.unsupported
                             }
+                            directionScopes.removeLast()
                         }
                         else {
-                            // 在右到左段落中，连续同向隔离按两级增加，最多到 Unicode 允许的第 125 级。
-                            guard isolateBracketDepths.count < maximumIsolateDepth else {
+                            // 同向控制符每次最多增加两级。右到左基级用同一深度限制保留最大 125 级的预算。
+                            guard directionScopes.count < maximumDirectionalScopeDepth else {
                                 throw Refusal.unsupported
                             }
-                            isolateBracketDepths.append(closingBrackets.count)
+                            directionScopes.append((control.isolates, closingBrackets.count))
                         }
                         hasMixed = true
-                        hasIsolates = true
+                        hasIsolates = hasIsolates || control.isolates
+                        hasEmbeddings = hasEmbeddings || !control.isolates
                         acceptsMark = false
                         word += 1
                         offset += 3
@@ -811,7 +864,7 @@ public struct ArabicLineIndex: Sendable {
                             closingBrackets.append(expected)
                         }
                         else {
-                            guard closingBrackets.count > (isolateBracketDepths.last ?? 0),
+                            guard closingBrackets.count > (directionScopes.last?.bracketDepth ?? 0),
                                 closingBrackets.popLast() == first
                             else {
                                 throw Refusal.unsupported
@@ -868,13 +921,14 @@ public struct ArabicLineIndex: Sendable {
                         throw Refusal.unsupported
                     }
                     if permitsLatinAndDigits, letter, word == 0, closingBrackets.isEmpty,
-                        isolateBracketDepths.isEmpty
+                        directionScopes.isEmpty
                     {
                         let here = (character: characters - 1, byte: chunkStart + offset)
-                        let needsContext = hasTabs || hasIsolates
+                        let needsContext = hasTabs || hasIsolates || hasEmbeddings
                         let target =
                             hasTabs
-                            ? tabAnchorCharacters : (hasIsolates ? isolateAnchorCharacters : targetCharacters)
+                            ? tabAnchorCharacters
+                            : (needsContext ? directionalAnchorCharacters : targetCharacters)
                         if here.character - mixedStart >= target {
                             let context = previousStrongWord.flatMap { word in
                                 needsContext && word.character > mixedStart ? word : nil
@@ -898,7 +952,7 @@ public struct ArabicLineIndex: Sendable {
         catch Refusal.unsupported {
             return nil
         }
-        guard hasArabic, closingBrackets.isEmpty, isolateBracketDepths.isEmpty else {
+        guard hasArabic, closingBrackets.isEmpty, directionScopes.isEmpty else {
             return nil
         }
         if hasMixed {
@@ -911,12 +965,12 @@ public struct ArabicLineIndex: Sendable {
             else {
                 return nil
             }
-            return (mixedBoundaries, true, hasPairs, hasTabs, trailingTabs, hasIsolates)
+            return (mixedBoundaries, true, hasPairs, hasTabs, trailingTabs, hasIsolates, hasEmbeddings)
         }
         if result.last?.byte != range.upper {
             result.append(Boundary(character: characters, byte: range.upper))
         }
-        return (result, false, false, false, false, false)
+        return (result, false, false, false, false, false, false)
     }
 
     /// 业务作用：让资格扫描与实际软换行共用同一组需要保留原词的数字标点。
@@ -952,6 +1006,43 @@ public struct ArabicLineIndex: Sendable {
             return 1
         }
         return scalar == 0x2069 ? -1 : 0
+    }
+
+    /// 业务作用：让软换行视口保留显式嵌入与覆盖的全部原文及其原生方向。
+    /// 参数说明:
+    /// - scalar: 当前原文的单个 UTF-16 单元。
+    /// 返回：LRE、RLE、LRO 和 RLO 提高一层，PDF 降低一层，其它字符不改变嵌入边界。
+    public static func directionalEmbeddingDepthChange(_ scalar: UInt16) -> Int {
+        switch scalar {
+        case 0x202A, 0x202B, 0x202D, 0x202E:
+            return 1
+        case 0x202C:
+            return -1
+        default:
+            return 0
+        }
+    }
+
+    /// 业务作用：从扫描到的原 UTF-8 边界区分隔离、嵌入、覆盖与各自的闭合字符。
+    /// 参数说明:
+    /// - second: 以 E2 开头的原标量第二个字节。
+    /// - third: 完整原标量的第三个字节。
+    /// - permitsIsolates: 调用方可以用完整隔离范围建立原生证据时为真。
+    /// - permitsEmbeddings: 调用方可以用完整嵌入或覆盖范围建立原生证据时为真。
+    /// 返回：允许且已知的范围类别与开闭标记，其它字符返回空。
+    private static func directionalScope(
+        second: UInt8,
+        third: UInt8,
+        permitsIsolates: Bool,
+        permitsEmbeddings: Bool
+    ) -> (isolates: Bool, closes: Bool)? {
+        if permitsIsolates, second == 0x81, (0xA6...0xA9).contains(third) {
+            return (true, third == 0xA9)
+        }
+        if permitsEmbeddings, second == 0x80, (0xAA...0xAE).contains(third) {
+            return (false, third == 0xAC)
+        }
+        return nil
     }
 
     /// 业务作用：在保留真实阿拉伯文上下文时，区分强方向字母、附标及数字。

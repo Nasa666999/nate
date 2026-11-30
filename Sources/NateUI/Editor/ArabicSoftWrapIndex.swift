@@ -35,6 +35,7 @@ struct ArabicSoftWrapIndex: Sendable {
     /// - hasMixedDirection: 原物理行包含经确认的拉丁字串和数字。
     /// - protectsPairedPunctuation: 原文含完整括号对，裁剪不能拆开原配对的作用域。
     /// - protectsDirectionalIsolates: 原文允许完整 Unicode 隔离范围，原生切片不能从内部接续。
+    /// - protectsDirectionalEmbeddings: 原文允许以 PDF 闭合的嵌入与覆盖，切片要保留完整显式方向。
     /// - deadline: 原文确认、原生排版与接缝复验共用的截止。
     /// - layout: 使用当前字体、方向和容器排版有界窗口的实际 TextKit 调用。
     /// 返回：完整视觉行及原文定位；原文、时间及接缝证据不足时不交付部分索引。
@@ -46,6 +47,7 @@ struct ArabicSoftWrapIndex: Sendable {
         hasMixedDirection: Bool = false,
         protectsPairedPunctuation: Bool = false,
         protectsDirectionalIsolates: Bool = false,
+        protectsDirectionalEmbeddings: Bool = false,
         deadline: ContinuousClock.Instant,
         layout: (ByteRange) -> LineLayout
     ) async throws -> Self? {
@@ -94,9 +96,10 @@ struct ArabicSoftWrapIndex: Sendable {
                 let text = native.content.rendered.string
                 let hasScope =
                     protectsPairedPunctuation
-                    || protectsDirectionalIsolates
+                    || (protectsDirectionalIsolates || protectsDirectionalEmbeddings)
                         && text.utf16.contains(where: {
                             ArabicLineIndex.directionalIsolateDepthChange($0) != 0
+                                || ArabicLineIndex.directionalEmbeddingDepthChange($0) != 0
                         })
                 measurement = (
                     native,
@@ -133,7 +136,7 @@ struct ArabicSoftWrapIndex: Sendable {
             var nextStart = 0
             if !terminal {
                 nextStart = max(0, complete - 2)
-                // 连写词、括号和隔离范围可以跨多条视觉行。只从原文方向明确且全部作用域已闭合的断点续排。
+                // 连写词和显式方向范围可以跨多条视觉行。只从原文方向明确且全部作用域已闭合的断点续排。
                 while nextStart > 0,
                     measurement.openScopes[nextStart - 1]
                         || !Self.hasStableStart(
@@ -276,7 +279,7 @@ struct ArabicSoftWrapIndex: Sendable {
         )
     }
 
-    /// 业务作用：保存每个真实软换行位置尚未退出的括号或方向隔离证据。
+    /// 业务作用：保存每个真实软换行位置尚未退出的括号、方向隔离、嵌入或覆盖证据。
     /// 参数说明:
     /// - rows: 同一有界原文的 TextKit 视觉行。
     /// - text: 已确认从全部方向作用域之外开始的实际原文。
@@ -291,6 +294,7 @@ struct ArabicSoftWrapIndex: Sendable {
                 depth +=
                     ArabicLineIndex.pairedPunctuationDepthChange(unit)
                     + ArabicLineIndex.directionalIsolateDepthChange(unit)
+                    + ArabicLineIndex.directionalEmbeddingDepthChange(unit)
                 position += 1
             }
             return depth != 0
@@ -327,10 +331,10 @@ struct ArabicSoftWrapIndex: Sendable {
             }
             let start = native.nativeLines[first].lower
             let end = native.nativeLines[count - 1].upper
-            // 如果开括号或隔离起点落在候选区间外，局部坐标不能证明作用域内的原始方向。
+            // 开括号或显式方向起点落在候选片段之外时，片段坐标不能证明作用域内的原始方向。
             guard !openScopes[first - 1], start > 0, start < end, end <= units.count,
                 units[start - 1] == 32 || units[start - 1] == 9,
-                Self.hasStrongLetterOutsideIsolates(units[start..<end]),
+                Self.hasStrongLetterOutsideScopes(units[start..<end]),
                 let byte = text.byteOffset(utf16: origin + start)
             else {
                 continue
@@ -351,12 +355,14 @@ struct ArabicSoftWrapIndex: Sendable {
 
     /// 业务作用：弱起点只有得到原作用域之外的实际强字母后，才可继续验证外部数字和标点方向。
     /// 参数说明:
-    /// - units: 开始于完整隔离范围之外的实际 UTF-16 字串。
+    /// - units: 开始于完整方向范围之外的实际 UTF-16 字串。
     /// 返回：有可见外部强方向证据时为真。
-    private static func hasStrongLetterOutsideIsolates(_ units: ArraySlice<UInt16>) -> Bool {
+    private static func hasStrongLetterOutsideScopes(_ units: ArraySlice<UInt16>) -> Bool {
         var depth = 0
         for unit in units {
-            depth += ArabicLineIndex.directionalIsolateDepthChange(unit)
+            depth +=
+                ArabicLineIndex.directionalIsolateDepthChange(unit)
+                + ArabicLineIndex.directionalEmbeddingDepthChange(unit)
             if depth == 0,
                 (65...90).contains(unit) || (97...122).contains(unit)
                     || ArabicLineIndex.isStrongArabicLetter(unit)

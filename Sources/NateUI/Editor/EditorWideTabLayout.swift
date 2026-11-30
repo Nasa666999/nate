@@ -872,7 +872,8 @@ extension EditorView {
                 permitsNumericPunctuation: true,
                 permitsPairedPunctuation: true,
                 permitsTabs: true,
-                permitsDirectionalIsolates: true
+                permitsDirectionalIsolates: true,
+                permitsDirectionalEmbeddings: true
             )
         }
         let evidence = try await withTaskCancellationHandler(
@@ -896,7 +897,8 @@ extension EditorView {
             boundaries: evidence.boundaries,
             hasMixedDirection: evidence.mixed,
             protectsPairedPunctuation: evidence.pairedPunctuation,
-            protectsDirectionalIsolates: true,
+            protectsDirectionalIsolates: evidence.isolates,
+            protectsDirectionalEmbeddings: evidence.embeddings,
             deadline: deadline
         ) { range in
             LineLayout(
