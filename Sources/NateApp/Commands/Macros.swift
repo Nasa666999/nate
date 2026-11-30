@@ -134,8 +134,8 @@ extension ApplicationController {
         }
         let generation = macroPlayback.generation
         do {
-            for action in actions {
-                try action.validateSupport()
+            for (index, action) in actions.enumerated() {
+                try action.validateSupport(isFinalAction: index == actions.count - 1)
             }
         }
         catch {
@@ -175,7 +175,7 @@ extension ApplicationController {
             guard case .command(let name) = action else {
                 return false
             }
-            return ActiveTabMoveCommand(rawValue: name) != nil
+            return ActiveTabMoveCommand(rawValue: name) != nil || TabNavigationCommand(rawValue: name) != nil
         }
         var proof = MacroPlaybackProof(
             document: document,
@@ -327,6 +327,16 @@ extension ApplicationController {
                             return
                         }
                         proof.acceptTabOrder()
+                    }
+                    else if let navigation = TabNavigationCommand(rawValue: name) {
+                        // 实际浏览交回原文档的编辑权限，禁止推进证明或开始下一轮。
+                        if cycleTab(forward: navigation == .next) {
+                            window.status.stringValue = "宏已完成：已切换标签。"
+                        }
+                        else {
+                            window.status.stringValue = "宏已停止：当前窗口没有可切换的目标标签。"
+                        }
+                        return
                     }
                     else if let clear = DocumentMarkClearCommand(rawValue: name) {
                         guard clearDocumentStyles(clear) else {

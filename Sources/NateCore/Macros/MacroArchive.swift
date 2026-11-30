@@ -54,9 +54,9 @@ public enum MacroArchive {
         try writer.append(magic)
         writer.unsigned(UInt16(1))
         writer.unsigned(UInt32(actions.count))
-        for action in actions {
+        for (index, action) in actions.enumerated() {
             try budget.check()
-            try action.validateSupport()
+            try action.validateSupport(isFinalAction: index == actions.count - 1)
             switch action {
             case .columnInsertion(let value):
                 writer.unsigned(UInt8(10))
@@ -201,7 +201,7 @@ public enum MacroArchive {
             throw NateError.message("宏动作超过一万项。")
         }
         var actions: [MacroAction] = []
-        for _ in 0..<count {
+        for index in 0..<count {
             try budget.check()
             let action: MacroAction
             switch try reader.unsigned(UInt8.self) {
@@ -318,7 +318,7 @@ public enum MacroArchive {
             default:
                 throw MacroArchiveError.unsupportedFormat
             }
-            try action.validateSupport()
+            try action.validateSupport(isFinalAction: index == count - 1)
             actions.append(action)
         }
         guard reader.cursor == body.count else {
@@ -457,7 +457,7 @@ public enum MacroArchive {
                 throw MacroArchiveError.unsupportedFormat
             }
             try budget.check()
-            try action.validateSupport()
+            try action.validateSupport(isFinalAction: index == objects.count - 1)
             actions.append(action)
         }
         try budget.check()

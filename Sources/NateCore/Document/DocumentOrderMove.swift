@@ -1,5 +1,20 @@
 import Foundation
 
+public enum TabNavigationCommand: String, Sendable {
+    case next = "nextTab"
+    case previous = "previousTab"
+
+    /// 业务作用：宏预览说明最后一步在当前窗口浏览的方向。
+    /// 参数说明: 无。
+    /// 返回：与窗口菜单一致的动作名称。
+    public var title: String {
+        switch self {
+        case .next: return "下一个标签"
+        case .previous: return "上一个标签"
+        }
+    }
+}
+
 public enum ActiveTabMoveCommand: String, CaseIterable, Sendable {
     case left = "moveTabLeft"
     case right = "moveTabRight"

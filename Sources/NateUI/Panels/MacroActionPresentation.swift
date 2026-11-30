@@ -80,6 +80,9 @@ public enum MacroActionPresentation {
             if let command = ActiveTabMoveCommand(rawValue: name) {
                 return command.title
             }
+            if let command = TabNavigationCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }

@@ -1,4 +1,5 @@
 import AppKit
+import NateCore
 import NateUI
 
 enum WorkspaceTabSwitchOrder: String, CaseIterable {
@@ -96,15 +97,16 @@ extension ApplicationController {
     /// 参数说明:
     /// - forward: 正向切换，反向使用同一顺序。
     /// - event: 真实键盘事件，菜单单击时为空。
-    /// 返回：有效激活后共享原正文与历史；持续按住 Control 时固定本轮遍历顺序。
-    func cycleTab(forward: Bool, event: NSEvent? = nil) {
+    /// 返回：实际切换时为真，在原标签录制时将切换登记为最后一步。
+    @discardableResult
+    func cycleTab(forward: Bool, event: NSEvent? = nil) -> Bool {
         guard let window = mainWindow, let activeID, !closing else {
-            return
+            return false
         }
         let tabs = workspaceTabIDs(in: window)
         guard tabs.count > 1, tabs.contains(activeID) else {
             finishWorkspaceTabCycle()
-            return
+            return false
         }
         let usingRecent = workspaceTabSwitchOrder == .recentlyUsed
         let holdingControl =
@@ -135,12 +137,16 @@ extension ApplicationController {
             order = tabs
         }
         guard let index = order.firstIndex(of: activeID) else {
-            return
+            return false
         }
         let next = order[(index + (forward ? 1 : order.count - 1)) % order.count]
-        guard activate(next, in: window, recordTabVisit: !holdingControl) else {
+        let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
+        // 正在关闭的标签已失去交互资格；先核对目标，再交给会确认原候选的切换入口。
+        guard documents.contains(where: { $0.buffer.id == next && !$0.closing }),
+            activate(next, in: window, recordTabVisit: !holdingControl)
+        else {
             finishWorkspaceTabCycle()
-            return
+            return false
         }
         if holdingControl {
             // 中途只更新本轮光标，直到 Control 释放才把最终标签发布到最近使用顺序。
@@ -151,5 +157,15 @@ extension ApplicationController {
                 selected: next
             )
         }
+        let command: TabNavigationCommand = forward ? .next : .previous
+        if let recording, macroRecordingGeneration == recording,
+            appendRecordedMacroAction(.command(command.rawValue))
+        {
+            // 原正文已交回焦点，后续在新标签的输入不能进入旧录制。
+            macroRecording = false
+            refreshUI()
+            refreshMacroLibraryPresentation()
+        }
+        return true
     }
 }

@@ -454,8 +454,9 @@ extension ApplicationController: NSMenuItemValidation {
         add(run, "命名运行配置…", "runCommands")
         attach(run, to: bar)
         let windows = NSMenu(title: "窗口")
-        add(windows, "下一个标签", "nextTab")
-        add(windows, "上一个标签", "previousTab")
+        for command in [TabNavigationCommand.next, .previous] {
+            add(windows, command.title, command.rawValue)
+        }
         for command in ActiveTabMoveCommand.allCases {
             add(windows, command.title, command.rawValue)
         }

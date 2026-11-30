@@ -41,9 +41,10 @@ public enum MacroAction: Codable, Sendable {
     }
 
     /// 业务作用：导入和播放前确认每个动作具有当前支持的明确语义，不能跳过未知动作后继续修改。
-    /// 参数说明: 无。
+    /// 参数说明:
+    /// - isFinalAction: 该动作是否处于列表末尾，只有末尾才能在交回原正文的操作权前切换标签。
     /// 返回：动作名称、输入容量和区域参数合法时继续，未知命令或超量内容时拒绝整份动作列表。
-    public func validateSupport() throws {
+    public func validateSupport(isFinalAction: Bool = true) throws {
         switch self {
         case .columnInsertion(let value):
             try value.validate()
@@ -56,6 +57,13 @@ public enum MacroAction: Codable, Sendable {
                 throw NateError.message("宏输入超过单次 64 MiB 预算。")
             }
         case .command(let name):
+            if TabNavigationCommand(rawValue: name) != nil {
+                // 切换后正文权限已经结束，必须在任何编辑前拒绝还有后续动作的列表。
+                guard isFinalAction else {
+                    throw NateError.message("宏的标签切换必须是最后一步。")
+                }
+                return
+            }
             guard
                 TextCommand(rawValue: name) != nil || BookmarkAction(rawValue: name)?.macroTitle != nil
                     || BracketNavigation(rawValue: name) != nil || QuickFindAction(rawValue: name) != nil
