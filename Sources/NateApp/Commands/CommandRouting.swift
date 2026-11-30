@@ -472,6 +472,7 @@ extension ApplicationController {
             }
         case "nextTab", "previousTab": cycleTab(forward: id == "nextTab", event: keyboardEvent)
         case "beginEndSelection": markOrCompleteRangeSelection()
+        case "beginEndRectangleSelection": markOrCompleteRangeSelection(rectangular: true)
         case "goto": gotoLine()
         case "importUDL": importUDL()
         case "exportUDL": exportUDL()

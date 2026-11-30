@@ -263,12 +263,17 @@ extension ApplicationController {
         if let enabled = validateMultipleSelectionMenu(menuItem, id: id) {
             return enabled
         }
-        if id == "beginEndSelection" {
-            guard let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) else {
+        if id == "beginEndSelection" || id == "beginEndRectangleSelection" {
+            let rectangular = id == "beginEndRectangleSelection"
+            guard let (_, _, editor) = quickFindContext(allowingStaleRectangle: !rectangular) else {
                 menuItem.state = .off
                 return false
             }
-            menuItem.state = rangeSelectionAnchor?.matches(editor) == true ? .on : .off
+            let marked =
+                rangeSelectionAnchor.map {
+                    $0.matches(editor) && ($0.rectangle != nil) == rectangular
+                } == true
+            menuItem.state = marked ? .on : .off
             return true
         }
         if let action = foldAction(for: id) {

@@ -183,6 +183,7 @@ extension ApplicationController: NSMenuItemValidation {
         }
         attach(rectangle, to: edit)
         add(edit, "标记选区起点／完成选区", "beginEndSelection")
+        add(edit, "标记矩形起点／完成矩形选区", "beginEndRectangleSelection")
         add(edit, "补全文档与语言", "complete")
         add(edit, "补全文档单词", "completeWords")
         add(edit, "补全语言关键字与函数", "completeLanguage")

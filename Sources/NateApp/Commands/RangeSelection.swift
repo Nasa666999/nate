@@ -10,13 +10,15 @@ struct RangeSelectionAnchor {
     let editing: UUID
     let position: Int
     let recording: UUID?
+    let rectangle: RectangleCaretAnchor?
 
-    /// 业务作用：将当前主光标固定为普通流选择的原字节起点，只持有身份及坐标。
+    /// 业务作用：固定当前主光标的原字节并按所选模式保留矩形边缘证据。
     /// 参数说明:
     /// - editor: 发起命令的实际正文视图。
     /// - recording: 原生起点所属的临时录制代次，普通使用及播放时为空。
+    /// - rectangular: 是否取当前视图的精确视觉列证据。
     /// 返回：完整起点和原文权限；缺少主光标或字节位置非法时拒绝。
-    init(editor: EditorView, recording: UUID? = nil) throws {
+    init(editor: EditorView, recording: UUID? = nil, rectangular: Bool = false) throws {
         guard let carets = editor.primarySelection else {
             throw NateError.invalidRange
         }
@@ -26,6 +28,7 @@ struct RangeSelectionAnchor {
         focus = editor.focusGeneration
         editing = editor.document.editingAuthorityGeneration
         self.recording = recording
+        rectangle = rectangular ? try editor.captureRectangleCaret() : nil
     }
 
     /// 业务作用：起点只属于原文档和一次连续焦点，切换、保护往返或重新绑定不能复活旧起点。
@@ -56,29 +59,41 @@ struct RangeSelectionAnchor {
 }
 
 extension ApplicationController {
-    /// 业务作用：第一次固定主光标，第二次根据实际移动后的主光标提交完整普通选择。
-    /// 参数说明: 无。
+    /// 业务作用：第一次固定主光标，第二次根据实际移动后的主光标提交所选模式的完整范围。
+    /// 参数说明:
+    /// - rectangular: 按原生横坐标建立矩形时为真。
     /// 返回：只更新当前焦点视图的真实选区；已失效的起点不参与新的字节范围。
-    func markOrCompleteRangeSelection() {
+    func markOrCompleteRangeSelection(rectangular: Bool = false) {
         // 输入候选及保护阶段仍持有原选择，新起点或终点都必须等正常正文焦点。
-        guard let (_, window, editor) = quickFindContext(allowingStaleRectangle: true) else {
+        guard let (_, window, editor) = quickFindContext(allowingStaleRectangle: !rectangular) else {
             return
         }
         let previous = rangeSelectionAnchor
         rangeSelectionAnchor = nil
         do {
-            if let previous, previous.matches(editor) {
+            if let previous, previous.matches(editor), (previous.rectangle != nil) == rectangular {
                 let completed = try completeRangeSelection(from: previous, in: editor)
-                recordRangeSelection(completed ? .complete : .cancel, anchor: previous)
+                if !rectangular {
+                    recordRangeSelection(completed ? .complete : .cancel, anchor: previous)
+                }
                 if !completed {
                     window.status.stringValue = "已取消当前选区起点。"
                 }
             }
             else {
                 let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
-                rangeSelectionAnchor = try RangeSelectionAnchor(editor: editor, recording: recording)
-                appendRecordedMacroAction(.command(RangeSelectionCommand.mark.rawValue))
-                window.status.stringValue = "已标记选区起点。移动光标后再次选择此命令。"
+                rangeSelectionAnchor = try RangeSelectionAnchor(
+                    editor: editor,
+                    recording: recording,
+                    rectangular: rectangular
+                )
+                if !rectangular {
+                    appendRecordedMacroAction(.command(RangeSelectionCommand.mark.rawValue))
+                }
+                window.status.stringValue =
+                    rectangular
+                    ? "已标记矩形起点。移动光标后再次选择此命令。"
+                    : "已标记选区起点。移动光标后再次选择此命令。"
             }
         }
         catch {
@@ -137,13 +152,20 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：只在原起点和当前主光标都可复验时发布一项带方向的普通流选择。
+    /// 业务作用：按起点模式发布带方向的普通选择或完整矩形，原起点与当前主光标都必须可复验。
     /// 参数说明:
     /// - anchor: 原视图固定且仍可映射的选区起点。
     /// - editor: 当前接收完整结果的实际编辑视图。
     /// 返回：真实范围发布时为真；两点相同取消选择意图，失效或保护阶段不更新选区。
     func completeRangeSelection(from anchor: RangeSelectionAnchor, in editor: EditorView) throws -> Bool {
         let start = try anchor.mappedPosition(in: editor)
+        if let rectangle = anchor.rectangle {
+            return try editor.completeRectangleRange(
+                from: start,
+                anchor: rectangle,
+                sourceRevision: anchor.revision
+            )
+        }
         guard let primary = editor.viewSelectionState?.primary else {
             throw NateError.invalidRange
         }
