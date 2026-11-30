@@ -5,13 +5,17 @@ import NateCore
 struct NativeArabicLineMeasurement: @unchecked Sendable {
     private let font: CTFont
     private let paragraph: CTParagraphStyle
+    let tabInterval: Double
 
     /// 业务作用：固定编辑器实际字体与右到左基础方向，供后台整形同一来源的原文。
     /// 参数说明:
     /// - font: 已应用主题、语言和缩放的实际基础字体。
+    /// - tabWidth: 当前语言采用的实际制表列数。
     /// 返回：只共享不可变 Core Text 对象的测量来源。
-    init(font: NSFont) {
+    init(font: NSFont, tabWidth: Int = 4) {
         self.font = font as CTFont
+        tabInterval =
+            max(1, NSAttributedString(string: " ", attributes: [.font: font]).size().width) * Double(tabWidth)
         var direction = CTWritingDirection.rightToLeft
         paragraph = withUnsafePointer(to: &direction) { value in
             var setting = CTParagraphStyleSetting(
@@ -36,6 +40,45 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
                 NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraph,
             ]
         )
+        guard let shaped = measure(attributed, boundaries: boundary.map { [$0] } ?? []) else {
+            return nil
+        }
+        return ArabicLineIndex.Measurement(
+            width: shaped.width,
+            vertical: shaped.vertical,
+            distanceToBoundary: shaped.distances.first
+        )
+    }
+
+    /// 业务作用：按 TextKit 的右对齐制表样式恢复实际原文片段在完整逻辑行中的停靠。
+    /// 参数说明:
+    /// - text: 原始 UTF-8 对应的正文，非终止片段保留后继原词。
+    /// - boundaries: 在需要复验处使用的局部 UTF-16 原文位置。
+    /// - firstStop: 相对片段实际右端的第一个整行停靠距离。
+    /// 返回：字体、方向与制表相位对应的整形数据。
+    func measureTabbed(_ text: String, at boundaries: [Int], firstStop: Double?) -> ArabicLineIndex
+        .TabMeasurement?
+    {
+        let style = NSMutableParagraphStyle()
+        style.baseWritingDirection = .rightToLeft
+        style.defaultTabInterval = tabInterval
+        style.tabStops =
+            firstStop.map { [NSTextTab(textAlignment: .right, location: $0, options: [:])] } ?? []
+        let attributed = NSAttributedString(
+            string: text,
+            attributes: [.font: font, .paragraphStyle: style]
+        )
+        return measure(attributed, boundaries: boundaries)
+    }
+
+    /// 业务作用：从实际形态提取可用于完整原文坐标的字宽、行高和接缝位置。
+    /// 参数说明:
+    /// - attributed: 已固定实际字体、方向及制表属性的原文。
+    /// - boundaries: 需要确认的原文 UTF-16 位置。
+    /// 返回：原生度量与接缝方向一致时交付证据，否则为空。
+    private func measure(_ attributed: NSAttributedString, boundaries: [Int]) -> ArabicLineIndex
+        .TabMeasurement?
+    {
         let line = CTLineCreateWithAttributedString(attributed)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
@@ -54,20 +97,24 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
         else {
             return nil
         }
-        var offset: Double?
-        if let boundary {
+        var offsets: [Double] = []
+        offsets.reserveCapacity(boundaries.count)
+        for boundary in boundaries {
+            guard (0...attributed.length).contains(boundary) else {
+                return nil
+            }
             var secondary: CGFloat = 0
             let primary = CTLineGetOffsetForStringIndex(line, boundary, &secondary)
             // 双向交界可以存在两个不同插入点，只有原文空格和强阿拉伯字母形成同一个停靠点才能拆分。
             guard primary.isFinite, secondary.isFinite, abs(primary - secondary) < 0.01 else {
                 return nil
             }
-            offset = physicalRight - Double(primary)
+            offsets.append(physicalRight - Double(primary))
         }
-        return ArabicLineIndex.Measurement(
+        return ArabicLineIndex.TabMeasurement(
             width: width,
             vertical: .init(ascent: Double(ascent), descent: Double(descent), leading: Double(leading)),
-            distanceToBoundary: offset
+            distances: offsets
         )
     }
 }

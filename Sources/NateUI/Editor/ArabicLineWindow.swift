@@ -513,10 +513,10 @@ final class ArabicLineWindow: VisualLineProjection {
         let last = sections.upperBound
         let start = anchors[first]
         let end = anchors[last + 1]
-        let count = end.character - start.character
-        let bytes = ByteRange(start.byte, end.byte)
+        let bytes = ByteRange(start.byte, end.contextEndByte ?? end.byte)
         // 两侧保留实际原文。只有逐个接缝也与完整行一致，片段才能用于全行坐标。
-        guard count <= EditorNativeLayoutPolicy.maximumWindowCharacters,
+        guard let upper = snapshot.text.utf16Offset(byte: bytes.upper),
+            upper - originUTF16 - start.character <= EditorNativeLayoutPolicy.maximumWindowCharacters,
             bytes.count <= EditorNativeLayoutPolicy.maximumParagraphBytes
         else {
             return nil
@@ -524,20 +524,23 @@ final class ArabicLineWindow: VisualLineProjection {
         let native = nativeLayout(
             bytes,
             width: max(1_000_000, 2 * CGFloat(end.distance - start.distance)),
-            wraps: false
+            wraps: false,
+            firstTabStop: index.firstTabStop(after: start.distance)
         )
         guard native.isSingleVisualLine, let row = native.nativeLines.first, row.lower == 0,
-            row.upper == count
+            row.upper == upper - originUTF16 - start.character
         else {
             return nil
         }
-        let right = index.hasMixedDirection ? row.bounds.maxX : native.caret(at: 0).minX
+        let right =
+            index.hasMixedDirection && !(index.isTabbed && first > 0)
+            ? row.bounds.maxX : native.caret(at: 0).minX
         guard right.isFinite else {
             return nil
         }
         for anchor in anchors[(first + 1)...(last + 1)] {
             let position: CGFloat
-            if index.hasMixedDirection, anchor.character == end.character {
+            if index.hasMixedDirection, anchor.character == end.character, end.contextEndByte == nil {
                 position = row.bounds.minX
             }
             else {
@@ -668,8 +671,14 @@ final class ArabicLineWindow: VisualLineProjection {
     /// - bytes: 已验证的原文窗口。
     /// - width: 当前段落采用的真实原生容器宽度。
     /// - wraps: 是否使用实际软换行。
+    /// - firstTabStop: 关闭软换行时局部右端之后的首个整行停靠距离。
     /// 返回：局部 TextKit 布局，候选视口尚须通过原文验证。
-    private func nativeLayout(_ bytes: ByteRange, width: CGFloat, wraps: Bool) -> LineLayout {
+    private func nativeLayout(
+        _ bytes: ByteRange,
+        width: CGFloat,
+        wraps: Bool,
+        firstTabStop: Double? = nil
+    ) -> LineLayout {
         LineLayout(
             snapshot: snapshot,
             range: bytes,
@@ -681,6 +690,7 @@ final class ArabicLineWindow: VisualLineProjection {
             appearance: appearance,
             softWrapping: wraps,
             tabWidth: tabWidth,
+            rtlFirstTabStop: firstTabStop.map { CGFloat($0) },
             theme: theme,
             language: language
         )

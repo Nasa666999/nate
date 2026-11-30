@@ -211,7 +211,7 @@ extension EditorView {
                 language: language?.id,
                 adjustment: fontZoomAdjustment
             )
-            arabicMeasurement = NativeArabicLineMeasurement(font: actual)
+            arabicMeasurement = NativeArabicLineMeasurement(font: actual, tabWidth: width)
         }
         else {
             arabicMeasurement = nil
@@ -248,6 +248,7 @@ extension EditorView {
                             range: key.range,
                             deadline: deadline,
                             permitsLatinAndDigits: true,
+                            tabs: (arabicMeasurement.tabInterval, arabicMeasurement.measureTabbed),
                             measure: arabicMeasurement.measure
                         )
                     }
