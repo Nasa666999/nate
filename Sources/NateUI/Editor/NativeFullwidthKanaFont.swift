@@ -12,6 +12,7 @@ struct NativeFullwidthKanaFont {
         let font: NSFont
         let first: UInt16
         let appearance: NSAppearance.Name
+        let validatesCascade: Bool
     }
 
     private static var markedProfiles: [MarkedProof: FullwidthKanaMetrics] = [:]
@@ -39,15 +40,24 @@ struct NativeFullwidthKanaFont {
     /// - base: 当前视图正在使用的实际基础字体。
     /// - first: 完整物理行的原始首字符。
     /// - appearance: 当前显示环境的原生视图外观。
+    /// - validatesCascade: 裁剪后的软换行还须复现物理段首继承的原生字形。
     /// 返回：已验证全部分解组合并可重用的实际度量；环境或字形证据不足时为空。
-    static func markedMetrics(from base: NSFont, first: UInt16, appearance: NSAppearance)
-        -> FullwidthKanaMetrics?
-    {
-        let key = MarkedProof(font: base, first: first, appearance: appearance.name)
+    static func markedMetrics(
+        from base: NSFont,
+        first: UInt16,
+        appearance: NSAppearance,
+        validatesCascade: Bool = false
+    ) -> FullwidthKanaMetrics? {
+        let key = MarkedProof(
+            font: base,
+            first: first,
+            appearance: appearance.name,
+            validatesCascade: validatesCascade
+        )
         if let metrics = markedProfiles[key] {
             return metrics
         }
-        guard !rejectedMarkedProfiles.contains(key), let ordinary = resolve(from: base, first: first)?.metrics
+        guard !rejectedMarkedProfiles.contains(key), let ordinary = resolve(from: base, first: first)
         else {
             return nil
         }
@@ -56,7 +66,8 @@ struct NativeFullwidthKanaFont {
             from: base,
             first: first,
             appearance: appearance,
-            ordinary: ordinary,
+            ordinary: ordinary.metrics,
+            replay: validatesCascade ? ordinary.rendering : nil,
             deadline: deadline
         )
         // 临时超时不能成为字体不适用的证据，下次布局仍可重新测量。
@@ -84,6 +95,7 @@ struct NativeFullwidthKanaFont {
     /// - first: 完整原始物理行的首标量。
     /// - appearance: 当前实窗使用的原生外观。
     /// - ordinary: 已通过实际级联证明的独立基字步距。
+    /// - replay: 有界软换行必须能复现的真实物理段首级联，横向直接测量时为空。
     /// - deadline: 本次原生字体测量的共同截止。
     /// 返回：同一组合能在真实段首及当前允许的相邻字形中复现宽度时得到完整度量。
     private static func measureMarks(
@@ -91,6 +103,7 @@ struct NativeFullwidthKanaFont {
         first: UInt16,
         appearance: NSAppearance,
         ordinary: FullwidthKanaMetrics,
+        replay: NativeEastAsianGlyphFont?,
         deadline: ContinuousClock.Instant
     ) -> FullwidthKanaMetrics? {
         let head = String(decoding: [first], as: UTF16.self)
@@ -119,7 +132,10 @@ struct NativeFullwidthKanaFont {
                     nativeASCII: true
                 )
                 let lower = before.utf16.count
-                guard candidate.isSingleVisualLine else {
+                // 相同步距也可能来自不同字形或附标位置，裁剪前须复验原生整形。
+                guard candidate.isSingleVisualLine,
+                    replay?.preservesFullwidthKanaGlyphs(in: candidate.content.rendered) != false
+                else {
                     return nil
                 }
                 widths.append(Double(candidate.caret(at: lower + 2).minX - candidate.caret(at: lower).minX))

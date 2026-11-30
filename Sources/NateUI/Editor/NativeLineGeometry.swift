@@ -1,4 +1,5 @@
 import AppKit
+import NateCore
 
 @MainActor
 struct NativeLineGeometry {
@@ -79,6 +80,25 @@ struct NativeLineGeometry {
             }
         }
         return abs(caret(at: upper).minX - origin - CGFloat(units.count) * advance) < 0.04
+    }
+
+    /// 业务作用：在同一原文上复验每个全角分解组合的端点，单独附标不提供光标位置。
+    /// 参数说明:
+    /// - units: 当前原生视觉行未经规范化的完整 UTF-16 原文。
+    /// - metrics: 物理段首及实际字体确认的完整组合宽度。
+    /// 返回：全部合法端点吻合时为实际行宽，任何几何或原文失配时为空。
+    func fullwidthKanaWidth(in units: String.UTF16View, metrics: FullwidthKanaMetrics) -> CGFloat? {
+        guard let positions = metrics.markedCaretPositions(in: units), positions.count == upper - lower + 1
+        else {
+            return nil
+        }
+        let origin = caret(at: lower).minX
+        for (offset, position) in positions.enumerated() {
+            if let position, abs(caret(at: lower + offset).minX - origin - position) >= 0.04 {
+                return nil
+            }
+        }
+        return caret(at: upper).minX - origin
     }
 
     /// 业务作用：以同一方向的原生行裁剪视口，尾随空格保持在真实可见范围内。

@@ -281,20 +281,11 @@ struct NativeHanProjection {
         }
         if plain.containsFullwidthKanaMarks {
             guard let row = layout.nativeLines.first, row.lower == 0,
-                let positions = plain.fullwidthKanaMetrics?.markedCaretPositions(
-                    in: layout.content.rendered.string.utf16
-                ),
-                positions.count == row.upper + 1
+                let metrics = plain.fullwidthKanaMetrics
             else {
                 return false
             }
-            let origin = row.caret(at: 0).minX
-            return positions.enumerated().allSatisfy { offset, position in
-                guard let position else {
-                    return true
-                }
-                return abs(row.caret(at: offset).minX - origin - position) < 0.04
-            }
+            return row.fullwidthKanaWidth(in: layout.content.rendered.string.utf16, metrics: metrics) != nil
         }
         guard let metrics = plain.hanKanaMetrics else {
             return true

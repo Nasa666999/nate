@@ -86,6 +86,17 @@ extension PieceTree {
             && containsOnly(in: range, cached: \.independentFullwidthKana, leafMatches: PieceNode.onlyFullwidthKana)
     }
 
+    /// 业务作用：复用共享正文的全角分解组合证据，供原生软换行测量选择正确的步距。
+    /// 参数说明:
+    /// - range: 排除物理行尾的完整原字节范围。
+    /// 返回：整个范围满足全角假名布局且含有效单附标时为真。
+    public func containsFullwidthKanaMarks(in range: ByteRange) -> Bool {
+        guard let slice = try? slicing(range), let evidence = slice.root.fullwidthKanaContent else {
+            return false
+        }
+        return evidence.hasMarks && !PlainHanLine.isFullwidthKanaMark(evidence.first)
+    }
+
     /// 业务作用：在选择混排字体前读取共享正文的实际汉字和假名资格。
     /// 参数说明:
     /// - range: 排除真实结束符的完整物理行范围。

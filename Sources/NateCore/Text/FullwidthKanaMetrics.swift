@@ -114,6 +114,17 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
         glyphs.narrowestGlyph
     }
 
+    /// 业务作用：超窄软换行仍须展示完整首字形，量出最大独立字形或组合的实际宽度。
+    /// 参数说明: 无。
+    /// 返回：当前字体在已确认的字形范围内可能使用的最大步距。
+    public var maximumClusterAdvance: Double {
+        corrections.reduce(glyphs.maximumAdvance) { width, entry in
+            var counts = EastAsianGlyphMetrics.Counts()
+            counts.add(glyphs.group(of: entry.key.base))
+            return max(width, glyphs.distance(total: 1, counts: counts) + entry.value)
+        }
+    }
+
     /// 业务作用：为原生视口逐项复验两种宽度，不能只用相同的行末坐标掩盖互换的字形距离。
     /// 参数说明:
     /// - units: 一条完整视觉行上的原始独立假名。
@@ -167,17 +178,25 @@ public struct FullwidthKanaWrapMetrics: Sendable, Equatable {
     public let glyphs: FullwidthKanaMetrics
     public let width: Double
     public let columns: Int
+    public let includesMarks: Bool
     let fittingWidth: Double
 
-    /// 业务作用：将当前容器和实际字体的两种步距与原生验证的断行容量绑定。
+    /// 业务作用：将当前容器和实际字体证据与原生验证的断行容量绑定。
     /// 参数说明:
     /// - glyphs: 按真实物理行首选择的当前字体步距。
     /// - width: 当前容器的实际排版宽度。
     /// - columns: 最窄真实字形的原生容纳上限。
     /// - fittingWidth: 当前原生引擎允许的实际视觉行拟合上界。
+    /// - includesMarks: 当前度量需要复验完整分解假名，包括与基字等宽的组合。
     /// 返回：有限且单行内可以有界验证的原生度量，失配时为空。
-    public init?(glyphs: FullwidthKanaMetrics, width: Double, columns: Int, fittingWidth: Double) {
-        guard !glyphs.isUniform, width.isFinite, width > 0, (1...8192).contains(columns),
+    public init?(
+        glyphs: FullwidthKanaMetrics,
+        width: Double,
+        columns: Int,
+        fittingWidth: Double,
+        includesMarks: Bool = false
+    ) {
+        guard (!glyphs.isUniform || includesMarks), width.isFinite, width > 0, (1...8192).contains(columns),
             width / glyphs.narrowestGlyph.advance <= 8192,
             fittingWidth.isFinite, (width...width + 0.01).contains(fittingWidth)
         else {
@@ -187,6 +206,7 @@ public struct FullwidthKanaWrapMetrics: Sendable, Equatable {
         self.width = width
         self.columns = columns
         self.fittingWidth = fittingWidth
+        self.includesMarks = includesMarks
     }
 }
 

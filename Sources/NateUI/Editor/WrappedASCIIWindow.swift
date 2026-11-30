@@ -52,6 +52,9 @@ final class WrappedASCIIWindow: VisualLineProjection {
         if wordIndex?.hebrewMetrics != nil {
             return containerWidth
         }
+        if let kana = wordIndex?.fullwidthKanaWrapMetrics, kana.includesMarks {
+            return max(containerWidth, kana.glyphs.maximumClusterAdvance)
+        }
         if let glyphs = wordIndex?.indexedKanaGlyphs {
             return max(containerWidth, glyphs.maximumAdvance)
         }
@@ -103,7 +106,9 @@ final class WrappedASCIIWindow: VisualLineProjection {
         )
         let mixed = wordIndex?.mixedHanMetrics
         let hebrew = wordIndex?.hebrewMetrics
-        let markedKana = ideographs?.containsHalfwidthKanaMarks == true ? ideographs : nil
+        let markedKana = ideographs.flatMap { source in
+            source.containsHalfwidthKanaMarks || source.containsFullwidthKanaMarks ? source : nil
+        }
         let variableKana = wordIndex?.fullwidthKanaWrapMetrics
         let variableMixedKana = wordIndex?.mixedKanaWrapMetrics
         let mixedScripts = mixed?.hangulAdvance != nil
@@ -139,7 +144,15 @@ final class WrappedASCIIWindow: VisualLineProjection {
             guard wordIndex?.usesFullwidthKanaFont == true,
                 ideographs.range == range, ideographs.matches(snapshot.text),
                 let kana = NativeHanLineFont.fullwidthKana(from: actual, first: first),
-                let measured = kana.kanaMetrics,
+                let measured = ideographs.containsFullwidthKanaMarks
+                    ? NativeFullwidthKanaFont.markedMetrics(
+                        from: actual,
+                        first: first,
+                        appearance: appearance,
+                        validatesCascade: true
+                    )
+                    : kana.kanaMetrics,
+                (variableKana?.includesMarks == true) == ideographs.containsFullwidthKanaMarks,
                 variableKana.map({ $0.glyphs == measured }) ?? measured.isUniform
             else {
                 return nil
@@ -164,7 +177,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
         }
         else if let ideographs {
             let script: NativeHanLineFont.Script
-            if ideographs.containsOnlyHalfwidthKana || markedKana != nil {
+            if ideographs.containsOnlyHalfwidthKana || ideographs.containsHalfwidthKanaMarks {
                 guard wordIndex?.usesHalfwidthKanaFont == true else {
                     return nil
                 }
@@ -290,12 +303,14 @@ final class WrappedASCIIWindow: VisualLineProjection {
             let grid: WrappedASCIIGeometry?
             if let variableKana, let han {
                 // 容器和字体变更会改变视觉断点。原始段首级联与已发布索引都要复验。
-                guard let measured = Self.measuredFullwidthKana(
-                    font: actual,
-                    width: containerWidth,
-                    appearance: appearance,
-                    kana: han
-                ), measured.metrics == variableKana
+                guard
+                    let measured = Self.measuredFullwidthKana(
+                        font: actual,
+                        width: containerWidth,
+                        appearance: appearance,
+                        kana: han,
+                        marked: variableKana.includesMarks ? variableKana.glyphs : nil
+                    ), measured.metrics == variableKana
                 else {
                     return nil
                 }
@@ -368,8 +383,11 @@ final class WrappedASCIIWindow: VisualLineProjection {
             sampleRows = context.spans
             coverage = context.coverage
         }
-        // 单附标以原文的级联绘制，参考字体仅用于取得已确认的固定半角步距。
-        let renderingHan = markedKana == nil ? han : nil
+        // 全角分解字形沿用物理段首的级联，在同一字体范围内排版基字和附标。
+        let renderingHan =
+            markedKana?.containsHalfwidthKanaMarks == true
+            ? nil
+            : (markedKana == nil ? han : han?.keepingFullwidthKanaClusters())
         var verified: (LineLayout, WrappedASCIIGeometry)?
         for attempt in 0...1 {
             if attempt == 1 {
@@ -406,7 +424,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
                 wordIndex: wordIndex,
                 indexedRows: sampleRows,
                 confirmedRows: coverage?.rows,
-                halfwidthKanaMarks: markedKana != nil,
+                halfwidthKanaMarks: markedKana?.containsHalfwidthKanaMarks == true,
                 expected: expected
             ) {
                 verified = (candidate, geometry)
@@ -481,27 +499,39 @@ final class WrappedASCIIWindow: VisualLineProjection {
         return native.uniformWrapping(advance: advance)
     }
 
-    /// 业务作用：用当前容器的最窄原生假名校准双步距行的最大列数及真实行距。
+    /// 业务作用：用当前容器的最窄原生假名校准多步距或分解组合的最大列数及真实行距。
     /// 参数说明:
     /// - font: 当前实际的基础字体。
     /// - width: 真实编辑容器的原生宽度。
     /// - appearance: 当前原生视图外观。
     /// - kana: 由完整物理段首确认的字形与实际级联。
+    /// - marked: 原文含分解附标时采用的实际组合度量，独立字形原文为空。
     /// 返回：原生试样在实际拟合边界都一致时提供断点度量和行距，否则为空。
     static func measuredFullwidthKana(
         font: NSFont,
         width: CGFloat,
         appearance: NSAppearance,
-        kana: NativeHanLineFont
+        kana: NativeHanLineFont,
+        marked: FullwidthKanaMetrics? = nil
     ) -> (metrics: FullwidthKanaWrapMetrics, geometry: WrappedASCIIGeometry)? {
-        guard let glyphs = kana.kanaMetrics, !glyphs.isUniform else {
+        guard let glyphs = marked ?? kana.kanaMetrics, marked != nil || !glyphs.isUniform else {
             return nil
         }
-        guard let proof = measureKanaCapacity(
-            font: font, width: width, appearance: appearance, han: kana, narrow: glyphs.narrowestGlyph
-        ), let metrics = FullwidthKanaWrapMetrics(
-            glyphs: glyphs, width: width, columns: proof.geometry.columns, fittingWidth: proof.fittingWidth
-        )
+        guard
+            let proof = measureKanaCapacity(
+                font: font,
+                width: width,
+                appearance: appearance,
+                han: marked == nil ? kana : nil,
+                narrow: glyphs.narrowestGlyph
+            ),
+            let metrics = FullwidthKanaWrapMetrics(
+                glyphs: glyphs,
+                width: width,
+                columns: proof.geometry.columns,
+                fittingWidth: proof.fittingWidth,
+                includesMarks: marked != nil
+            )
         else {
             return nil
         }
@@ -545,7 +575,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
         font: NSFont,
         width: CGFloat,
         appearance: NSAppearance,
-        han: NativeHanLineFont,
+        han: NativeHanLineFont?,
         narrow: (scalar: UInt16, advance: Double)
     ) -> (geometry: WrappedASCIIGeometry, fittingWidth: CGFloat)? {
         let sample = (String(decoding: [narrow.scalar], as: UTF16.self), CGFloat(narrow.advance))
@@ -666,21 +696,24 @@ final class WrappedASCIIWindow: VisualLineProjection {
         )
     }
 
-    /// 业务作用：半角假名附标与基字共用完整字形，鼠标和纵向光标使用同样的两端距离。
+    /// 业务作用：假名附标与基字共用完整字形，鼠标和纵向光标使用同样的两端距离。
     /// 参数说明:
     /// - position: 已投影原生窗口中的 UTF-16 命中位置。
     /// - rowIndex: 此窗口中真实可见的原生视觉行号。
     /// - x: 当前视觉行的横坐标。
-    /// 返回：组合两侧最近的合法插入点，独立字形继续采用原生结果。
+    /// 返回：可用组合两侧的最近合法插入点；其它文字继续采用原生结果。
     private func kanaHit(_ position: Int, in rowIndex: Int, x: CGFloat) -> Int {
         guard let markedKana, x.isFinite, native.nativeLines.indices.contains(rowIndex) else {
             return position
         }
         let row = native.nativeLines[rowIndex]
+        let base = native.originUTF16 - lineOriginUTF16
+        if markedKana.containsFullwidthKanaMarks {
+            return fullwidthKanaHit(x, row: row, source: markedKana, base: base)
+        }
         let rowX = row.caret(at: row.lower).minX
         let cell = Int(min(CGFloat(row.upper - row.lower), max(0, floor((x - rowX) / advance))))
         let approximate = row.lower + cell
-        let base = native.originUTF16 - lineOriginUTF16
         let first: Int
         if markedKana.isInsideHalfwidthKanaCluster(at: base + approximate) {
             first = approximate - 1
@@ -702,6 +735,36 @@ final class WrappedASCIIWindow: VisualLineProjection {
         let before = row.caret(at: first).minX
         let after = row.caret(at: last).minX
         return abs(x - before) <= abs(x - after) ? first : last
+    }
+
+    /// 业务作用：按已复验的原生横坐标定位宽度不等的完整全角组合，鼠标与纵向导航共用合法端点。
+    /// 参数说明:
+    /// - x: 当前视觉行的真实横坐标。
+    /// - row: 局部窗口内经过断点验证的原生视觉行。
+    /// - source: 同一不可变正文的全角假名及附标证据。
+    /// - base: 局部窗口在完整逻辑行内的原始 UTF-16 起点。
+    /// 返回：距命中位置最近的完整字形端点，等距时返回靠前端点。
+    private func fullwidthKanaHit(_ x: CGFloat, row: NativeLineGeometry, source: PlainHanLine, base: Int)
+        -> Int
+    {
+        var lower = row.lower
+        var upper = row.upper
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            let isInterior = source.isInsideFullwidthKanaCluster(at: base + middle)
+            let caret = row.caret(at: isInterior ? middle - 1 : middle).minX
+            if caret < x {
+                lower = middle + 1
+            }
+            else {
+                upper = middle
+            }
+        }
+        // 位于附标前的原位置归入组合起点，两侧候选始终是同一原生行内的完整端点。
+        let last = source.isInsideFullwidthKanaCluster(at: base + lower) ? lower - 1 : lower
+        let previous = max(row.lower, last - 1)
+        let first = source.isInsideFullwidthKanaCluster(at: base + previous) ? previous - 1 : previous
+        return abs(x - row.caret(at: first).minX) <= abs(x - row.caret(at: last).minX) ? first : last
     }
 
     /// 业务作用：为长行边缘导航重用当前字形窗口及其语境，保持完整正文坐标。
@@ -1049,7 +1112,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
                 confirmedRows: coverage.map {
                     ($0.rows.lowerBound - first)..<($0.rows.upperBound - first)
                 },
-                halfwidthKanaMarks: markedKana != nil,
+                halfwidthKanaMarks: markedKana?.containsHalfwidthKanaMarks == true,
                 expected: metrics
             ) != nil {
                 verified = candidate
@@ -1199,6 +1262,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
                 expected: expected
             )
         }
+        let kana = wordIndex?.fullwidthKanaWrapMetrics
         return candidate.uniformWrapping(
             advance: advance,
             expected: expected,
@@ -1208,6 +1272,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
             combiningLetters: wordIndex?.combiningPairs.isEmpty == false
                 || wordIndex?.combiningTriples.isEmpty == false,
             halfwidthKanaMarks: halfwidthKanaMarks,
+            fullwidthKanaMarks: kana?.includesMarks == true ? kana?.glyphs : nil,
             mixedHan: wordIndex?.mixedHanMetrics,
             kanaGlyphs: wordIndex?.indexedKanaGlyphs,
             kanaContext: wordIndex?.kanaContext(before: candidate.range.lower) ?? .ordinary

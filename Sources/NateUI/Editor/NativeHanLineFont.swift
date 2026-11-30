@@ -25,6 +25,7 @@ struct NativeHanLineFont {
     private var kana: NativeFullwidthKanaFont? = nil
     private var hanKana: NativeHanKanaFont? = nil
     private var kanaContext: EastAsianGlyphMetrics.KanaContext = .ordinary
+    private var keepsFullwidthKanaClusters = false
     private static var measured: [Proof: Self] = [:]
     private static var rejected: Set<Proof> = []
 
@@ -203,6 +204,15 @@ struct NativeHanLineFont {
         return current
     }
 
+    /// 业务作用：以完整物理段首的级联重现全角假名，同时保留原始基字与附标的共同字形属性。
+    /// 参数说明: 无。
+    /// 返回：适用于已确认分解写法的同一原生字体配置。
+    func keepingFullwidthKanaClusters() -> Self {
+        var current = self
+        current.keepsFullwidthKanaClusters = true
+        return current
+    }
+
     /// 业务作用：后台只使用当前物理行的真实假名字宽，不传递 AppKit 字体对象。
     /// 参数说明: 无。
     /// 返回：该行经原生级联确认的全角假名字宽。
@@ -257,7 +267,7 @@ struct NativeHanLineFont {
     /// 返回：在原字节对应的显示范围设置已证实的级联，保留其它文字的原生字体属性。
     func apply(to value: NSMutableAttributedString) {
         if let kana {
-            kana.rendering.apply(to: value)
+            kana.rendering.apply(to: value, keepsFullwidthKanaClusters: keepsFullwidthKanaClusters)
             return
         }
         if let hanKana {

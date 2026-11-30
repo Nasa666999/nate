@@ -110,7 +110,10 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 参数说明: 无。
     /// 返回：需逐字形复验的假名字宽，等步距或其它脚本为空。
     public var indexedKanaGlyphs: EastAsianGlyphMetrics? {
-        mixedKanaWrapMetrics?.glyphs ?? fullwidthKanaWrapMetrics?.glyphs.glyphs
+        if let fullwidthKanaWrapMetrics, !fullwidthKanaWrapMetrics.includesMarks {
+            return fullwidthKanaWrapMetrics.glyphs.glyphs
+        }
+        return mixedKanaWrapMetrics?.glyphs
     }
 
     /// 业务作用：从完整原文的有界锚点恢复任意裁剪起点的连续假名状态。
@@ -557,7 +560,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     /// 参数说明:
     /// - text: 当前已提交的完整不可变正文。
     /// - range: 排除物理行尾的完整原字节范围。
-    /// - source: 当前行已证明的纯全角假名原文。
+    /// - source: 当前行已证明的纯全角假名原文，可能含已确认的单附标组合。
     /// - metrics: 原生字体、当前容器和实际拟合上界。
     /// - deadline: 整条逻辑行的共同测量截止。
     /// 返回：完整的原生断点。来源不同、配置不足、取消或超量时无法发布。
@@ -568,7 +571,9 @@ public struct ASCIIWordWrapIndex: Sendable {
         metrics: FullwidthKanaWrapMetrics,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard source.containsOnlyFullwidthKana else {
+        guard source.containsOnlyFullwidthKana || source.containsFullwidthKanaMarks,
+            source.containsFullwidthKanaMarks == metrics.includesMarks
+        else {
             return nil
         }
         return try Self(
@@ -1039,6 +1044,13 @@ public struct ASCIIWordWrapIndex: Sendable {
             else if mixedHan == nil, han.characterCount * 3 == range.count {
                 if han.containsOnlyHalfwidthKana || han.containsHalfwidthKanaMarks {
                     script = .halfwidthKana
+                }
+                else if han.containsFullwidthKanaMarks {
+                    // 附标不能进入独立字形的固定列索引，必须具备当前字体的完整组合度量。
+                    guard let variableKana, variableKana.includesMarks else {
+                        return nil
+                    }
+                    script = .variableFullwidthKana(variableKana)
                 }
                 else if han.containsOnlyFullwidthKana {
                     script = variableKana.map(Script.variableFullwidthKana) ?? .fullwidthKana

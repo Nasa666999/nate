@@ -168,6 +168,7 @@ extension LineLayout {
     /// - narrowLetters: 同一原文及字体已确认的独立窄字母需要按标量定位宽度时为真。
     /// - combiningLetters: 已确认受支持的组合簇与单字母等宽，按完整字形而非 UTF-16 单元计列时为真。
     /// - halfwidthKanaMarks: 半角假名可能包含已确认的单附标组合，每条视觉行复验完整字形端点。
+    /// - fullwidthKanaMarks: 全角分解假名的完整原生字形度量，其它原文为空。
     /// - mixedHan: 同一容器中原生验证的两类字形步距与视觉行高度。
     /// - kanaGlyphs: 物理段首选定的假名与混排实际步距，用于逐个视觉行核对字形插入点。
     /// - kanaContext: 片段开始前的真实连续假名级联。
@@ -180,12 +181,13 @@ extension LineLayout {
         narrowLetters: Bool = false,
         combiningLetters: Bool = false,
         halfwidthKanaMarks: Bool = false,
+        fullwidthKanaMarks: FullwidthKanaMetrics? = nil,
         mixedHan: MixedHanWrapMetrics? = nil,
         kanaGlyphs: EastAsianGlyphMetrics? = nil,
         kanaContext: EastAsianGlyphMetrics.KanaContext = .ordinary
     ) -> WrappedASCIIGeometry? {
         guard unavailableReason == nil, orderedPositions, orderedHeights, let first = nativeLines.first,
-            (mixedHan == nil && kanaGlyphs == nil) || indexedRows != nil
+            (mixedHan == nil && kanaGlyphs == nil && fullwidthKanaMarks == nil) || indexedRows != nil
         else {
             return nil
         }
@@ -302,7 +304,15 @@ extension LineLayout {
             else {
                 originY = CGFloat(index) * pitch
                 rowBottom = bottom + originY
-                if let kanaGlyphs, let indexed {
+                if let fullwidthKanaMarks, let indexed {
+                    let units = content.snapshot.text.text(in: indexed).utf16
+                    // 软换行只能公布原生行与完整原文一致的组合端点及宽度。
+                    guard let measured = row.fullwidthKanaWidth(in: units, metrics: fullwidthKanaMarks) else {
+                        return nil
+                    }
+                    rowWidth = measured
+                }
+                else if let kanaGlyphs, let indexed {
                     let units = content.snapshot.text.text(in: indexed).utf16
                     guard
                         let positions = kanaGlyphs.caretPositions(in: units, advancingContext: &glyphContext),

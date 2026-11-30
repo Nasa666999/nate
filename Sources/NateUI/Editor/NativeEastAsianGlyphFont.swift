@@ -44,6 +44,13 @@ struct NativeEastAsianGlyphFont {
     private let fontIndices: [UInt16: Int]
     private let fonts: [NSFont]
 
+    private struct PositionedGlyph {
+        let source: Int
+        let glyph: Glyph
+        let position: CGPoint
+        let verticalAdvance: CGFloat
+    }
+
     /// 业务作用：为同一原生段首已确认的全部字形建立可复现的级联属性。
     /// 参数说明:
     /// - base: 当前编辑视口实际使用的基础字体。
@@ -88,11 +95,13 @@ struct NativeEastAsianGlyphFont {
     /// 参数说明:
     /// - value: 保留原字节映射的完整视口属性文本。
     /// - alternate: 当前物理行确认的次级假名级联。
+    /// - keepsFullwidthKanaClusters: 全角附标继承原基字的字体属性，整个组合保持在同一原生字形段。
     /// - usesAlternate: 按原文字形顺序推进并选择次级级联的函数。
     /// 返回：仅更改已确认字体的显示属性，原文字节和原生字符位置不变。
     func apply(
         to value: NSMutableAttributedString,
         alternate: Self? = nil,
+        keepsFullwidthKanaClusters: Bool = false,
         usesAlternate: ((UInt16) -> Bool)? = nil
     ) {
         let available = fonts + (alternate?.fonts ?? [])
@@ -100,7 +109,11 @@ struct NativeEastAsianGlyphFont {
         var start = 0
         for (index, scalar) in value.string.utf16.enumerated() {
             let current: Int?
-            if usesAlternate?(scalar) == true, let alternate, let slot = alternate.fontIndices[scalar] {
+            if keepsFullwidthKanaClusters, scalar == 0x3099 || scalar == 0x309A {
+                // 在基字和附标之间换字体会改变原生整形距离，即使字体名称看起来相同。
+                current = previous
+            }
+            else if usesAlternate?(scalar) == true, let alternate, let slot = alternate.fontIndices[scalar] {
                 current = fonts.count + slot
             }
             else {
@@ -121,6 +134,70 @@ struct NativeEastAsianGlyphFont {
         if let previous {
             value.addAttribute(.font, value: available[previous], range: NSRange(location: start, length: value.length - start))
         }
+    }
+
+    /// 业务作用：确认固定段首级联后全角分解原文仍使用同一字体、字形和附标位置。
+    /// 参数说明:
+    /// - raw: 含实际基础字体及原生间距属性的完整分解试样。
+    /// 返回：固定与继承级联的全部字形及原始位置都吻合时为真。
+    func preservesFullwidthKanaGlyphs(in raw: NSAttributedString) -> Bool {
+        let replay = NSMutableAttributedString(attributedString: raw)
+        apply(to: replay, keepsFullwidthKanaClusters: true)
+        guard let original = Self.positionedGlyphs(in: raw), let restored = Self.positionedGlyphs(in: replay),
+            original.count == restored.count
+        else {
+            return false
+        }
+        return zip(original, restored).allSatisfy { before, after in
+            before.source == after.source && before.glyph.matches(after.glyph, allowsAlias: true)
+                && abs(before.position.x - after.position.x) < 0.000_000_01
+                && abs(before.position.y - after.position.y) < 0.000_000_01
+                && abs(before.verticalAdvance - after.verticalAdvance) < 0.000_000_01
+        }
+    }
+
+    /// 业务作用：按原文 UTF-16 位置核对组合附标和基字的真实整形，允许一个位置生成多个字形。
+    /// 参数说明:
+    /// - text: 当前同一分解试样的实际属性文本。
+    /// 返回：可验证字体、形态和原位置的所有原生字形；缺少证据时为空。
+    private static func positionedGlyphs(in text: NSAttributedString) -> [PositionedGlyph]? {
+        let line = CTLineCreateWithAttributedString(text)
+        guard let runs = CTLineGetGlyphRuns(line) as? [CTRun], !runs.isEmpty else {
+            return nil
+        }
+        var glyphs: [PositionedGlyph] = []
+        for run in runs {
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            let count = CTRunGetGlyphCount(run)
+            guard let font = attributes[kCTFontAttributeName] as? NSFont, count > 0 else {
+                return nil
+            }
+            var indexes = [CFIndex](repeating: 0, count: count)
+            var shapes = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            var advances = [CGSize](repeating: .zero, count: count)
+            CTRunGetStringIndices(run, CFRange(), &indexes)
+            CTRunGetGlyphs(run, CFRange(), &shapes)
+            CTRunGetPositions(run, CFRange(), &positions)
+            CTRunGetAdvances(run, CFRange(), &advances)
+            for item in indexes.indices {
+                guard (0..<text.length).contains(indexes[item]), shapes[item] != 0,
+                    positions[item].x.isFinite, positions[item].y.isFinite,
+                    advances[item].height.isFinite, advances[item].width.isFinite
+                else {
+                    return nil
+                }
+                glyphs.append(
+                    PositionedGlyph(
+                        source: indexes[item],
+                        glyph: Glyph(font: font, glyph: shapes[item], advance: advances[item].width),
+                        position: positions[item],
+                        verticalAdvance: advances[item].height
+                    )
+                )
+            }
+        }
+        return glyphs
     }
 
     /// 业务作用：读取实际有界视口设置下的独立东亚字形及各自级联字体。

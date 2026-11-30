@@ -351,6 +351,7 @@ extension EditorView {
                             allowsHalfwidthKana: true,
                             allowsHalfwidthKanaMarks: true,
                             allowsFullwidthKana: true,
+                            allowsFullwidthKanaMarks: true,
                             allowsHanAndKana: true,
                             allowsHangulAndKana: true
                         )
@@ -375,7 +376,7 @@ extension EditorView {
                                     wordWrap: wrapped
                                 )
                             }
-                            if han.containsOnlyFullwidthKana {
+                            if han.containsOnlyFullwidthKana || han.containsFullwidthKanaMarks {
                                 let wrapped: ASCIIWordWrapIndex?
                                 if let metrics = wrappingColumns.variableKana {
                                     wrapped = try ASCIIWordWrapIndex.withMeasuredFullwidthKana(
@@ -1210,20 +1211,31 @@ extension EditorView {
         {
             script = .halfwidthKana
         }
-        else if snapshot.text.containsOnlyFullwidthKana(in: range) {
+        else if snapshot.text.containsOnlyFullwidthKana(in: range)
+            || snapshot.text.containsFullwidthKanaMarks(in: range)
+        {
+            let includesMarks = snapshot.text.containsFullwidthKanaMarks(in: range)
             let prefix = snapshot.text.text(in: ByteRange(range.lower, range.lower + 3))
             guard let first = prefix.utf16.first,
                 let kana = NativeHanLineFont.fullwidthKana(from: font, first: first),
-                let advances = kana.kanaMetrics
+                let advances = includesMarks
+                    ? NativeFullwidthKanaFont.markedMetrics(
+                        from: font,
+                        first: first,
+                        appearance: effectiveAppearance,
+                        validatesCascade: true
+                    )
+                    : kana.kanaMetrics
             else {
                 return (nil, nil, nil)
             }
-            if !advances.isUniform {
+            if !advances.isUniform || includesMarks {
                 let measured = WrappedASCIIWindow.measuredFullwidthKana(
                     font: font,
                     width: nativeBodyLayoutWidth,
                     appearance: effectiveAppearance,
-                    kana: kana
+                    kana: kana,
+                    marked: includesMarks ? advances : nil
                 )
                 return (nil, measured?.metrics, nil)
             }

@@ -62,7 +62,11 @@ extension ASCIIWordWrapIndex {
             }
             if case .variableFullwidthKana(let metrics) = script {
                 return nextVariableKanaRow(
-                    after: start, columns: metrics.columns, glyphs: metrics.glyphs.glyphs, fittingWidth: metrics.fittingWidth
+                    after: start,
+                    columns: metrics.columns,
+                    glyphs: metrics.glyphs.glyphs,
+                    fittingWidth: metrics.fittingWidth,
+                    markedKana: metrics.includesMarks ? metrics.glyphs : nil
                 )
             }
             if case .variableMixedKana(let metrics) = script {
@@ -1010,30 +1014,44 @@ extension ASCIIWordWrapIndex {
         /// - columns: 当前容器按最窄原生字形可达到的最大个数。
         /// - glyphs: 已按物理段首和连续假名段确认的各个实际字宽。
         /// - fittingWidth: 当前容器已确认的原生拟合上界。
-        /// 返回：下一视觉行的完整原字节终点及字形数。
+        /// - markedKana: 当前字体下的完整分解假名度量，独立字形行为空。
+        /// 返回：下一视觉行的完整原字节终点及该行原始 UTF-16 单元数。
         private mutating func nextVariableKanaRow(
             after start: Int,
             columns: Int,
             glyphs: EastAsianGlyphMetrics,
-            fittingWidth: Double
+            fittingWidth: Double,
+            markedKana: FullwidthKanaMetrics? = nil
         ) -> (end: Int, cells: Int) {
-            let limit = min(range.upper, start + columns * 3)
             var end = start
+            var count = 0
             var counts = EastAsianGlyphMetrics.Counts()
+            var correction = KanaWidthCorrection()
             var context = kanaContext
             var acceptedBreak = (byte: start, context: context)
-            while end < limit {
+            while end < range.upper, count < columns {
                 let scalar = hanScalar(at: end)
                 if !Self.cannotStartFullwidthKana.contains(scalar) {
                     acceptedBreak = (end, context)
                 }
                 var following = context
                 counts.add(glyphs.group(of: scalar, context: &following))
-                let count = (end - start) / 3 + 1
-                if end > start, glyphs.distance(total: count, counts: counts) > fittingWidth {
+                var boundary = end + 3
+                if let markedKana, boundary < range.upper {
+                    let mark = hanScalar(at: boundary)
+                    if PlainHanLine.isFullwidthKanaMark(mark) {
+                        // 宽度、禁则与紧急断行都将原附标和真实基字作为同一原生字形。
+                        correction.add(markedKana.correction(for: scalar, mark: mark))
+                        boundary += 3
+                    }
+                }
+                count += 1
+                if end > start,
+                    glyphs.distance(total: count, counts: counts) + correction.width > fittingWidth
+                {
                     break
                 }
-                end += 3
+                end = boundary
                 context = following
             }
             // 行首禁则可能回到较早的原端点，下一行只继承实际已被消费的字形状态。
