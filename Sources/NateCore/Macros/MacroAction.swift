@@ -69,6 +69,7 @@ public enum MacroAction: Codable, Sendable {
                     || DocumentStyleMarkCommand(rawValue: name) != nil
                     || DocumentFoldCommand(rawValue: name) != nil
                     || DocumentLocationCopyCommand(rawValue: name) != nil
+                    || WritingDirectionCommand(rawValue: name) != nil
             else {
                 let label = name.unicodeScalars.prefix(128).map {
                     $0.value < 32 ? "�" : String($0)

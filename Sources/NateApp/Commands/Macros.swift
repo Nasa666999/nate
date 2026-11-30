@@ -190,6 +190,7 @@ extension ApplicationController {
             let originalBookmarks = active.buffer.bookmarks
             let originalMarks = active.buffer.marks
             let originalFolds = trackingFolds ? editor.foldedRegions : []
+            let originalDirection = editor.rtl
             let originalContinuation = searchContinuation
             if untilDocumentEnd, editor.primarySelection?.head == active.buffer.text.byteCount {
                 mainWindow?.status.stringValue = "宏已到达文档末尾。"
@@ -278,6 +279,11 @@ extension ApplicationController {
                     }
                     else if let location = DocumentLocationCopyCommand(rawValue: name) {
                         guard copyDocumentLocation(location) else {
+                            return
+                        }
+                    }
+                    else if let direction = WritingDirectionCommand(rawValue: name) {
+                        guard setDocumentWritingDirection(direction) else {
                             return
                         }
                     }
@@ -370,6 +376,7 @@ extension ApplicationController {
                 && active.buffer.bookmarks == originalBookmarks
                 && active.buffer.marks == originalMarks
                 && (!trackingFolds || editor.foldedRegions == originalFolds)
+                && editor.rtl == originalDirection
                 && searchContinuation == originalContinuation
             {
                 mainWindow?.status.stringValue = "宏已停止：完整一轮的正文与编辑器状态均没有净进展。"

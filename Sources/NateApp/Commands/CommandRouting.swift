@@ -459,9 +459,9 @@ extension ApplicationController {
             mainWindow?.editor.overwrite.toggle()
             refreshUI()
         case "rtl":
-            mainWindow?.editor.rtl.toggle()
-            mainWindow?.editor.refresh()
-            scheduleWorkspaceWindowLayout()
+            if let editor = mainWindow?.editor {
+                setDocumentWritingDirection(editor.rtl ? .leftToRight : .rightToLeft)
+            }
         case "pin":
             active?.pinned.toggle()
             refreshUI()

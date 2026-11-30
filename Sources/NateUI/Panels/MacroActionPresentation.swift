@@ -65,6 +65,9 @@ public enum MacroActionPresentation {
             if let command = DocumentLocationCopyCommand(rawValue: name) {
                 return command.title
             }
+            if let command = WritingDirectionCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }
@@ -177,6 +180,9 @@ public enum MacroActionPresentation {
             if let command = DocumentLocationCopyCommand(rawValue: name) {
                 let source = command.isWindowList ? "按播放时当前窗口的标签顺序读取。" : "读取播放时的当前文档。"
                 return command.title + "\n" + source + "系统接受完整文本后继续。"
+            }
+            if let command = WritingDirectionCommand(rawValue: name) {
+                return command.title + "\n把当前焦点视图设为此明确方向，已处于目标方向时直接继续。"
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"

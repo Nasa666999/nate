@@ -295,7 +295,7 @@ extension ApplicationController {
         }
         if id == "rtl" {
             menuItem.state = mainWindow?.editor.rtl == true ? .on : .off
-            return !closing && mainWindow != nil
+            return quickFindContext(allowingStaleRectangle: true) != nil
         }
         if id == "indentGuides" || id == "longLineGuide" {
             let selected =
