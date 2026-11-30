@@ -387,6 +387,7 @@ struct ArabicSoftWrapIndex: Sendable {
             if direction.value == 0,
                 ArabicLineIndex.isStrongLatinLetter(unit)
                     || ArabicLineIndex.isStrongArabicLetter(unit)
+                    || ArabicLineIndex.isStrongHebrewLetter(unit)
             {
                 return true
             }
@@ -471,11 +472,12 @@ struct ArabicSoftWrapIndex: Sendable {
             let scalar = UInt16(first & 15) << 12 | UInt16(second & 63) << 6 | UInt16(third & 63)
             return ArabicLineIndex.isStrongLatinLetter(scalar)
         }
-        guard (0xC3...0xC9).contains(first) || (216...217).contains(first) else {
+        guard (0xC3...0xC9).contains(first) || (0xD7...0xD9).contains(first) else {
             return false
         }
         let scalar = UInt16(first & 31) << 6 | UInt16(second & 63)
         return ArabicLineIndex.isStrongLatinLetter(scalar) || ArabicLineIndex.isStrongArabicLetter(scalar)
+            || ArabicLineIndex.isStrongHebrewLetter(scalar)
     }
 
     /// 业务作用：仅用建立断点时的不可变正文解释视口。

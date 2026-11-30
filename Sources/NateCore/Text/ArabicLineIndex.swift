@@ -978,6 +978,18 @@ public struct ArabicLineIndex: Sendable {
                         offset += 2
                         continue
                     }
+                    if permitsLatinAndDigits, first == 0xD7, offset + 1 < bytes.count {
+                        let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
+                        // 希伯来字母采用强 R，阿拉伯字母采用 AL。将两者交给同一原生片段保留数字的原方向，不在希伯来字母处建立横向接缝。
+                        guard isStrongHebrewLetter(scalar) else {
+                            throw Refusal.unsupported
+                        }
+                        hasMixed = true
+                        markBase = nil
+                        word += 1
+                        offset += 2
+                        continue
+                    }
                     if permitsLatinAndDigits, permitsNumericPunctuation, first == 0xE2,
                         bytes.count - offset >= 3,
                         bytes[offset + 1] == 0x88, bytes[offset + 2] == 0x92
@@ -1152,6 +1164,14 @@ public struct ArabicLineIndex: Sendable {
     /// 返回：已支持的强方向阿拉伯字母或伸展符为真。
     public static func isStrongArabicLetter(_ scalar: UInt16) -> Bool {
         (0x0620...0x064A).contains(scalar)
+    }
+
+    /// 业务作用：识别阿拉伯文混排中由 TextKit 解析为强 R 的希伯来字母。
+    /// 参数说明:
+    /// - scalar: 当前原文的 Unicode 标量。
+    /// 返回：基本希伯来字母（含末形）为真，其它符号走各自的布局证据。
+    public static func isStrongHebrewLetter(_ scalar: UInt16) -> Bool {
+        (0x05D0...0x05EA).contains(scalar)
     }
 
     /// 业务作用：原文扫描和原生视行续排共用已验证的强左到右拉丁字母范围。
