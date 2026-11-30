@@ -350,9 +350,7 @@ final class ArabicLineWindow: VisualLineProjection {
                 .map(\.units).sorted { $0.location < $1.location }
             let original = visible.compactMap { units in
                 let composed = text.rangeOfComposedCharacterSequences(for: units)
-                return snapshot.text.byteRange(
-                    NSRange(location: window.native.originUTF16 + composed.location, length: composed.length)
-                )
+                return visibleGlyphBytes(composed, in: text, origin: window.native.originUTF16)
             }
             var ranges: [ByteRange] = []
             for piece in original {
@@ -374,10 +372,38 @@ final class ArabicLineWindow: VisualLineProjection {
                 return nil
             }
             let composed = text.rangeOfComposedCharacterSequences(for: visible)
-            return snapshot.text.byteRange(
-                NSRange(location: window.native.originUTF16 + composed.location, length: composed.length)
-            )
+            return visibleGlyphBytes(composed, in: text, origin: window.native.originUTF16)
         }
+    }
+
+    /// 业务作用：视口可见字节与编辑、辅助功能采用相同的零宽非连接符附着范围。
+    /// 参数说明:
+    /// - composed: 由原生字形矩形取得的局部 UTF-16 范围。
+    /// - text: 当前原生段落的原始 UTF-16 视图。
+    /// - origin: 该段落在完整正文中的 UTF-16 起点。
+    /// 返回：覆盖完整可见原字形的字节范围，不能确认原字节或边界时为空。
+    private func visibleGlyphBytes(_ composed: NSRange, in text: NSString, origin: Int) -> ByteRange? {
+        guard
+            let bytes = snapshot.text.byteRange(
+                NSRange(location: origin + composed.location, length: composed.length)
+            )
+        else {
+            return nil
+        }
+        let end = NSMaxRange(composed)
+        let atStart = composed.location < text.length && text.character(at: composed.location) == 0x200C
+        let atEnd = end < text.length && text.character(at: end) == 0x200C
+        guard atStart || atEnd else {
+            return bytes
+        }
+        // 原生字形矩形可能不含零宽字符。边界处沿原字节恢复附着范围，避免可见选区丢失连接语义。
+        guard var navigation = try? GraphemeNavigation(text: snapshot.text),
+            let lower = try? (atStart ? navigation.range(at: bytes.lower, forward: true).lower : bytes.lower),
+            let upper = try? (atEnd ? navigation.range(at: bytes.upper, forward: true).upper : bytes.upper)
+        else {
+            return nil
+        }
+        return ByteRange(lower, upper)
     }
 
     /// 业务作用：从混排软换行取得真实可见字节，部分横向裁剪时以 TextKit 字形矩形确认。
@@ -392,7 +418,11 @@ final class ArabicLineWindow: VisualLineProjection {
         for row in window.visibleLines where viewport.intersects(row.bounds) {
             let length = row.upper - row.lower
             if viewport.minX <= row.bounds.minX, viewport.maxX >= row.bounds.maxX,
-                let span = snapshot.text.byteRange(NSRange(location: origin + row.lower, length: length))
+                let span = visibleGlyphBytes(
+                    NSRange(location: row.lower, length: length),
+                    in: text,
+                    origin: origin
+                )
             {
                 result.append(span)
                 continue
@@ -403,9 +433,8 @@ final class ArabicLineWindow: VisualLineProjection {
                 let cluster = text.rangeOfComposedCharacterSequence(at: local)
                 local = NSMaxRange(cluster)
                 guard
-                    let bytes = snapshot.text.byteRange(
-                        NSRange(location: origin + cluster.location, length: cluster.length)
-                    ), window.native.selectionRects(bytes).contains(where: { viewport.intersects($0) })
+                    let bytes = visibleGlyphBytes(cluster, in: text, origin: origin),
+                    window.native.selectionRects(bytes).contains(where: { viewport.intersects($0) })
                 else {
                     continue
                 }

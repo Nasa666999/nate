@@ -847,6 +847,17 @@ public struct ArabicLineIndex: Sendable {
                     guard word < targetCharacters else {
                         throw Refusal.unsupported
                     }
+                    if first == 0xE2, bytes.count - offset >= 3,
+                        bytes[offset + 1] == 0x80, bytes[offset + 2] == 0x8C
+                    {
+                        // 零宽非连接符属于前一个阿拉伯字形簇并改变相邻连写，不能被当作空格、切口或独立强方向。
+                        guard markBase == .arabic else {
+                            throw Refusal.unsupported
+                        }
+                        word += 1
+                        offset += 3
+                        continue
+                    }
                     if permitsLatinAndDigits, first == 0xE2, bytes.count - offset >= 3,
                         let control = directionalScope(
                             second: bytes[offset + 1],
