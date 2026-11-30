@@ -946,4 +946,4 @@ Nate 是独立 macOS 产品，不加载 Windows DLL 插件，也不属于官方 
 
 ## 许可证
 
-GPL-3.0-or-later。Notepad++ 兼容资源的来源及许可证位于 `resources/licenses`；图标设计源位于 `assets/icons/nate.svg`。
+GPL-3.0-or-later。Notepad++ 兼容资源的来源及许可证位于 `resources/licenses`。macOS 应用图标原图位于 `assets/icons/nate-1024.png`。
