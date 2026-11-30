@@ -23,12 +23,33 @@ extension ApplicationController {
     /// 参数说明:
     /// - style: 本次增添的独立颜色组。
     /// - allOccurrences: 是否标记全文的所有字面匹配，而非仅当前实际选区。
-    /// 返回：完整计划复验后一次添加颜色，不修改正文、书签、输入历史或焦点；失效保留既有状态。
-    func applyDocumentStyle(_ style: DocumentMarkStyle, allOccurrences: Bool) {
-        guard style != .search, let context = currentMarkEditor(modifying: true) else {
+    /// - onPublication: 宏等待的实际标记结果及其正文、视图与当前样式配置证据。
+    /// 返回：当前完整后台计划，可等待实际标记；无可用来源时为空。
+    @discardableResult
+    func applyDocumentStyle(
+        _ style: DocumentMarkStyle,
+        allOccurrences: Bool,
+        onPublication: (@MainActor (MacroPlaybackProof, UUID, UUID) -> Void)? = nil
+    ) -> Task<Void, Never>? {
+        guard let command = DocumentStyleMarkCommand(style: style, allOccurrences: allOccurrences),
+            let context = currentMarkEditor(modifying: true)
+        else {
             markFeedback("请先完成当前输入或等待文档保护结束，再添加颜色样式。")
-            return
+            return nil
         }
+        let playback = onPublication.map { _ in
+            MacroPlaybackProof(
+                document: context.document,
+                window: context.window,
+                editor: context.editor,
+                trackingMarks: true
+            )
+        }
+        // 宏启动的样式计划必须固定原有焦点和颜色，不能将别处的选择收编成宏来源。
+        guard playback?.matches(self) != false else {
+            return nil
+        }
+        let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
         cancelDocumentMarkCopy()
         // 新样式动作先收回旧任务身份，再取消后台计算；同一执行域内不留旧请求的发布窗口。
         queryGeneration = UUID()
@@ -62,14 +83,15 @@ extension ApplicationController {
                     $0 === document
                 }),
                 authority.matches(document), editor?.document === document.buffer,
-                !document.buffer.isEditingSuspended, document.buffer.markGeneration == snapshot.generation
+                !document.buffer.isEditingSuspended, document.buffer.markGeneration == snapshot.generation,
+                playback?.matches(self) != false
             else {
                 return false
             }
             return true
         }
         markFeedback("正在添加样式 \(style.rawValue)。")
-        searchTask = Task {
+        let task = Task {
             [weak self] in
             guard let self else {
                 return
@@ -114,12 +136,30 @@ extension ApplicationController {
                     return
                 }
                 let count = try document.buffer.commitMarks(result.plan)
+                let changed = document.buffer.marks != snapshot.marks
+                if changed, let recording, self.macroRecording, !self.macroPlaying,
+                    self.macroRecordingGeneration == recording
+                {
+                    self.appendRecordedMacroAction(.command(command.rawValue))
+                }
                 self.mainWindow?.refreshEditors()
                 self.refreshUI()
                 self.markFeedback(
                     "样式 \(style.rawValue) · 本次 \(result.matched) 处 · 保留 \(count) 项。"
                         + (result.unmapped > 0 ? "\(result.unmapped) 个 UTF-16 命中无法无损标记。" : "")
                 )
+                if changed {
+                    onPublication?(
+                        MacroPlaybackProof(
+                            document: document,
+                            window: context.window,
+                            editor: context.editor,
+                            trackingMarks: true
+                        ),
+                        generation,
+                        configuration
+                    )
+                }
             }
             catch {
                 if !self.closing, self.queryGeneration == generation, input.matches(self.findWindow) {
@@ -130,6 +170,8 @@ extension ApplicationController {
                 }
             }
         }
+        searchTask = task
+        return task
     }
 
     /// 业务作用：仅清除用户指定的颜色组，组外查找标记、其它样式和书签保持原状态。

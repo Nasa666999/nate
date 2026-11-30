@@ -157,6 +157,7 @@ extension ApplicationController {
             }
             return DocumentMarkClearCommand(rawValue: name) != nil
                 || DocumentMarkNavigationCommand(rawValue: name) != nil
+                || DocumentStyleMarkCommand(rawValue: name) != nil
         }
         var proof = MacroPlaybackProof(
             document: document,
@@ -277,6 +278,11 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let styling = DocumentStyleMarkCommand(rawValue: name) {
+                        guard await playDocumentStyleMark(styling) else {
+                            return
+                        }
+                    }
                     else if let navigation = NateCore.BracketNavigation(rawValue: name) {
                         guard await editor.performBracketNavigation(navigation) else {
                             return
@@ -343,6 +349,39 @@ extension ApplicationController {
         if untilDocumentEnd {
             mainWindow?.status.stringValue = "宏已停止：文末循环达到一百万轮预算，已完成步骤保留。"
         }
+    }
+
+    /// 业务作用：宏等待实际样式发布；颜色无变化、查找或配置发生后续变化时结束后继动作。
+    /// 参数说明:
+    /// - command: 宏归档明确指定的颜色与搜索范围。
+    /// 返回：同一次完整样式更新已经发布且来源仍有效时为真。
+    private func playDocumentStyleMark(_ command: DocumentStyleMarkCommand) async -> Bool {
+        var published: (proof: MacroPlaybackProof, request: UUID, configuration: UUID)?
+        guard
+            let task = applyDocumentStyle(
+                command.style,
+                allOccurrences: command.allOccurrences,
+                onPublication: { proof, request, configuration in
+                    published = (proof, request, configuration)
+                }
+            )
+        else {
+            return false
+        }
+        await withTaskCancellationHandler(
+            operation: {
+                await task.value
+            },
+            onCancel: {
+                task.cancel()
+            }
+        )
+        guard let published, queryGeneration == published.request,
+            styleMarks.generation == published.configuration
+        else {
+            return false
+        }
+        return published.proof.matches(self)
     }
 
     /// 业务作用：宏等待颜色复制完整写入系统剪贴板，旧标记、取消和后继复制都不能授权继续。

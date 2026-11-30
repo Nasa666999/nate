@@ -56,6 +56,9 @@ public enum MacroActionPresentation {
             if let command = DocumentMarkNavigationCommand(rawValue: name) {
                 return command.title
             }
+            if let command = DocumentStyleMarkCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }
@@ -158,6 +161,9 @@ public enum MacroActionPresentation {
             }
             if let command = DocumentMarkNavigationCommand(rawValue: name) {
                 return command.title + "\n按播放时的当前颜色、光标和原标记范围导航，确认选区后继续。"
+            }
+            if let command = DocumentStyleMarkCommand(rawValue: name) {
+                return command.title + "\n读取播放时的实际选区、当前词和样式选项。完整标记发布后继续。"
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"
