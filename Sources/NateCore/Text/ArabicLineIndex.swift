@@ -553,7 +553,8 @@ public struct ArabicLineIndex: Sendable {
                             depth -= 1
                         }
                     }
-                    if needsArabic, !includesArabic, (216...217).contains(bytes[position]) {
+                    // 接缝可能只含波斯扩展字母，按整个阿拉伯区块的原字节解码后再判定强方向。
+                    if needsArabic, !includesArabic, (0xD8...0xDB).contains(bytes[position]) {
                         let next = bytes.index(after: position)
                         if next < bytes.endIndex {
                             let scalar = UInt16(bytes[position] & 31) << 6 | UInt16(bytes[next] & 63)
