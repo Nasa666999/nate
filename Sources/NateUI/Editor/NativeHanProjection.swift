@@ -51,7 +51,28 @@ struct NativeHanProjection {
                 return nil
             }
             // 混排索引的原文字形只有在本视图可复现已确认步距时才可用于光标和矩形编辑。
-            if let coverage = tabbed.adjacentScripts {
+            if tabbed.usesEmoticons {
+                // 表情保持系统彩色级联，确认同一基础字体和制表格后才能采用后台两类步距。
+                guard let face = NativeEmoticonGeometry.advance(font: base, appearance: appearance),
+                    face == tabbed.metrics.hanAdvance,
+                    NativeEmoticonGeometry.provesPrintableASCIIMixture(
+                        font: base,
+                        appearance: appearance,
+                        asciiAdvance: ascii,
+                        emoticonAdvance: face
+                    ),
+                    NativeMonospaceGeometry.provesTabStops(
+                        base,
+                        width: tabbed.metrics.tabWidth,
+                        advance: ascii,
+                        appearance: appearance
+                    )
+                else {
+                    return nil
+                }
+                font = nil
+            }
+            else if let coverage = tabbed.adjacentScripts {
                 guard
                     let grid = NativeAdjacentHanGrid.resolve(
                         base: base,
@@ -244,6 +265,16 @@ struct NativeHanProjection {
     var hasKanaMarks: Bool {
         if case .plain(let line, _) = source {
             return line.containsHalfwidthKanaMarks || line.containsFullwidthKanaMarks
+        }
+        return false
+    }
+
+    /// 业务作用：表情混排窗口的命中及裁剪只允许在完整代理项对之间发生。
+    /// 参数说明: 无。
+    /// 返回：当前制表索引包含已验证的独立表情时为真。
+    var containsEmoticons: Bool {
+        if case .tabbed(let line) = source {
+            return line.usesEmoticons
         }
         return false
     }

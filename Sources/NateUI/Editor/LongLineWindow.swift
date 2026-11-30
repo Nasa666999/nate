@@ -233,6 +233,7 @@ final class LongLineWindow: LongLineProjection {
             completeClusters?.boundary(atOrBefore: candidateEnd)
             ?? han?.kanaBoundary(at: candidateEnd, forward: false) ?? candidateEnd
         let splitsEmoticon = mixedEmoticons.map { $0.byte(at: candidateBoundary) == nil } == true
+            || han?.containsEmoticons == true && han?.byte(at: candidateBoundary) == nil
         let upper = splitsEmoticon ? candidateBoundary - 1 : candidateBoundary
         let initialByte: Int
         let initialWidth: CGFloat
@@ -344,7 +345,9 @@ final class LongLineWindow: LongLineProjection {
     /// - approximate: 由已验证前缀步距定位的相邻字符。
     /// 返回：最接近位置的原生插入点；等距时选前一个真实端点。
     private func nearestInsertion(to x: CGFloat, around approximate: Int) -> Int {
-        let usesClusters = emoticons || mixedEmoticons != nil || combining != nil || han?.hasKanaMarks == true
+        let usesClusters =
+            emoticons || mixedEmoticons != nil || combining != nil
+            || han?.hasKanaMarks == true || han?.containsEmoticons == true
         let following = clusterBoundary(at: min(characterCount, approximate + 1), forward: true)
         guard ensureColumn(approximate), ensureColumn(following) else {
             return 0
@@ -376,7 +379,8 @@ final class LongLineWindow: LongLineProjection {
     func caret(at local: Int, downstream: Bool) -> NSRect {
         let bounded = min(characterCount, max(0, local))
         let column =
-            emoticons || mixedEmoticons != nil ? clusterBoundary(at: bounded, forward: false) : bounded
+            emoticons || mixedEmoticons != nil || han?.containsEmoticons == true
+            ? clusterBoundary(at: bounded, forward: false) : bounded
         guard ensureColumn(column) else {
             return .zero
         }
@@ -471,7 +475,8 @@ final class LongLineWindow: LongLineProjection {
     private func clusterBoundary(at character: Int, forward: Bool) -> Int {
         let splitsEmoticon = emoticons && !character.isMultiple(of: 2)
         let splitsMixedEmoticon = mixedEmoticons.map { $0.byte(at: character) == nil } == true
-        if splitsEmoticon || splitsMixedEmoticon {
+        let splitsTabbedEmoticon = han?.containsEmoticons == true && han?.byte(at: character) == nil
+        if splitsEmoticon || splitsMixedEmoticon || splitsTabbedEmoticon {
             return forward ? character + 1 : character - 1
         }
         if let combining {
@@ -503,7 +508,9 @@ final class LongLineWindow: LongLineProjection {
             // 窗口从真实停靠位起排，局部 Tab 才与完整逻辑行共享同一原生制表网格。
             lower = tabs.offset(atOrBefore: startColumn - startColumn % tabs.tabWidth) ?? 0
         }
-        if emoticons || mixedEmoticons != nil || combining != nil || han?.hasKanaMarks == true {
+        if emoticons || mixedEmoticons != nil || combining != nil
+            || han?.hasKanaMarks == true || han?.containsEmoticons == true
+        {
             // 窗口切边必须落在完整字形两侧，才能保留代理项对及附标的原布局。
             lower = clusterBoundary(at: lower, forward: false)
             let requiredEnd = clusterBoundary(at: column, forward: true)
@@ -548,7 +555,7 @@ final class LongLineWindow: LongLineProjection {
             tabPhase: phase
         )
         let verifiesKana = han?.includesKana == true
-        let verifiesEmoticons = emoticons || mixedEmoticons != nil
+        let verifiesEmoticons = emoticons || mixedEmoticons != nil || han?.containsEmoticons == true
         if context > 0 || han?.tabWidth != nil || narrow != nil || combining != nil || verifiesKana
             || verifiesEmoticons
         {
@@ -674,12 +681,14 @@ final class LongLineWindow: LongLineProjection {
         hanFont: NativeHanLineFont? = nil,
         tabPhase: CGFloat = 0
     ) -> LineLayout {
+        // 首行缩进也占用原生容器宽度。保留真实制表偏量，避免完整裁剪段落被意外分到第二行。
+        let containerWidth = width + tabPhase + 64
         return LineLayout(
             snapshot: snapshot,
             range: range,
             font: font,
             fontZoomAdjustment: fontZoomAdjustment,
-            width: width + 64,
+            width: containerWidth,
             tokens: [],
             rtl: false,
             appearance: appearance,

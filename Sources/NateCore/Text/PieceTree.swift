@@ -48,6 +48,7 @@ final class PieceNode: Sendable {
     let hangulSyllables: Bool
     let independentEmoticons: Bool
     let printableASCIIAndEmoticons: Bool
+    let printableASCIIEmoticonsAndTabs: Bool
     let independentHalfwidthKana: Bool
     let halfwidthKanaContent: HalfwidthKanaContent?
     let independentFullwidthKana: Bool
@@ -97,6 +98,9 @@ final class PieceNode: Sendable {
         printableASCIIAndEmoticons =
             printableASCII || independentEmoticons
             || (breaks == 0 && utf16Count < count && Self.onlyPrintableASCIIAndEmoticons(bytes[...]))
+        printableASCIIEmoticonsAndTabs =
+            printableASCIIAndEmoticons
+            || (breaks == 0 && Self.onlyPrintableASCIIAndEmoticons(bytes[...], permitsTabs: true))
         halfwidthKanaContent =
             mayHaveThreeByteStride && bytes.first == 239 ? Self.inspectHalfwidthKana(bytes[...]) : nil
         independentHalfwidthKana = halfwidthKanaContent?.hasMarks == false
@@ -145,6 +149,8 @@ final class PieceNode: Sendable {
         hangulSyllables = left.hangulSyllables && right.hangulSyllables
         independentEmoticons = left.independentEmoticons && right.independentEmoticons
         printableASCIIAndEmoticons = left.printableASCIIAndEmoticons && right.printableASCIIAndEmoticons
+        printableASCIIEmoticonsAndTabs =
+            left.printableASCIIEmoticonsAndTabs && right.printableASCIIEmoticonsAndTabs
         independentHalfwidthKana = left.independentHalfwidthKana && right.independentHalfwidthKana
         if let before = left.halfwidthKanaContent, let after = right.halfwidthKanaContent,
             !before.endsWithMark || !after.startsWithMark
@@ -205,11 +211,15 @@ final class PieceNode: Sendable {
     /// 业务作用：确认可分别度量的独立表情及可打印 ASCII，共用同一原文范围的两类步距证据。
     /// 参数说明:
     /// - bytes: 当前叶片上未经改写的完整 UTF-8 范围。
-    /// 返回：原字节仅含这两类标量时为真，制表、行尾和其它 Unicode 均撤回资格。
-    static func onlyPrintableASCIIAndEmoticons(_ bytes: ArraySlice<UInt8>) -> Bool {
+    /// - permitsTabs: 是否允许真实 Tab 进入单独验证的制表布局。
+    /// 返回：仅允许指定的实际标量组成当前原字节时为真。
+    static func onlyPrintableASCIIAndEmoticons(
+        _ bytes: ArraySlice<UInt8>,
+        permitsTabs: Bool = false
+    ) -> Bool {
         var position = bytes.startIndex
         while position < bytes.endIndex {
-            if (32...126).contains(bytes[position]) {
+            if (32...126).contains(bytes[position]) || permitsTabs && bytes[position] == 9 {
                 position += 1
             }
             else if isEmoticon(in: bytes, at: position) {

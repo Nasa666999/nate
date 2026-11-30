@@ -166,7 +166,38 @@ extension EditorView {
                 )
             }
             else {
-                prepareWideLine(snapshot: snapshot, key: key, width: tabSettings.width, rightToLeft: rtl)
+                let usesEmoticons = !rtl && snapshot.text.containsOnlyTabbedEmoticonText(in: range)
+                let metrics: HanTabColumns.Metrics?
+                if usesEmoticons {
+                    let actual = EditorThemePresentation.baseFont(
+                        font,
+                        theme: editorTheme?.definition,
+                        language: language?.id,
+                        adjustment: fontZoomAdjustment
+                    )
+                    // 只有同一视图字体确认两类字形步距后，才让后台建立远端制表坐标。
+                    let appearance = effectiveAppearance
+                    guard let ascii = NativeMonospaceGeometry.uniformAdvance(actual, appearance: appearance),
+                        let face = NativeEmoticonGeometry.advance(font: actual, appearance: appearance)
+                    else {
+                        return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
+                    }
+                    metrics = HanTabColumns.Metrics(
+                        asciiAdvance: Double(ascii),
+                        hanAdvance: Double(face),
+                        tabWidth: tabSettings.width
+                    )
+                }
+                else {
+                    metrics = nil
+                }
+                prepareWideLine(
+                    snapshot: snapshot,
+                    key: key,
+                    width: tabSettings.width,
+                    rightToLeft: rtl,
+                    emoticonTabs: metrics
+                )
             }
         }
         return EditorWideTabLayout.Entry(columns: nil, han: nil, status: EditorWideTabLayout.measuring)
@@ -193,6 +224,7 @@ extension EditorView {
     /// - width: 当前真实 Tab 宽度。
     /// - rightToLeft: 是否为独立的右到左长行准备原文资格。
     /// - rightToLeftWrapWidth: 右到左软换行使用的实际容器，为空时采用单行视觉布局。
+    /// - emoticonTabs: 同一视图实际测得的表情、ASCII 和真实 Tab 网格度量。
     /// - wrappingColumns: 自动换行时实测的列数、制表与混排字体度量。
     /// 返回：同一来源内替换暂未排版窗口，迟到、取消或超量时保留原文和选择。
     private func prepareWideLine(
@@ -201,6 +233,7 @@ extension EditorView {
         width: Int,
         rightToLeft: Bool = false,
         rightToLeftWrapWidth: CGFloat? = nil,
+        emoticonTabs: HanTabColumns.Metrics? = nil,
         wrappingColumns: (
             narrow: Int, fullWidth: Int?, tabMetrics: HanTabColumns.Metrics?, mixedHan: MixedHanWrapMetrics?,
             mixedHangul: MixedHanWrapMetrics?, variableKana: FullwidthKanaWrapMetrics?,
@@ -223,6 +256,15 @@ extension EditorView {
         wideTabLayout.task = Task { [weak self] in
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))
             let worker = Task.detached(priority: .userInitiated) {
+                if let emoticonTabs {
+                    let columns = try HanTabColumns.emoticons(
+                        text: snapshot.text,
+                        range: key.range,
+                        metrics: emoticonTabs,
+                        deadline: deadline
+                    )
+                    return EditorWideTabLayout.Entry(columns: nil, han: nil, hanTabs: columns, status: nil)
+                }
                 if rightToLeft {
                     let hebrew = try PlainHebrewLine(
                         text: snapshot.text,
@@ -822,6 +864,7 @@ extension EditorView {
                     }
                 }
                 if !rightToLeft, wrappingColumns == nil, measured.columns == nil, measured.han == nil,
+                    emoticonTabs == nil,
                     measured.narrow == nil, measured.combining == nil,
                     let self, self.wideTabKey(key.range) == key
                 {

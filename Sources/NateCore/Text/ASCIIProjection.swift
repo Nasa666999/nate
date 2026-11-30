@@ -75,8 +75,24 @@ extension PieceTree {
             && containsOnly(
                 in: range,
                 cached: \.printableASCIIAndEmoticons,
-                leafMatches: PieceNode.onlyPrintableASCIIAndEmoticons
+                leafMatches: { PieceNode.onlyPrintableASCIIAndEmoticons($0) }
             )
+    }
+
+    /// 业务作用：为真实制表混排确认整条原文，只有包含表情与 Tab 的合格行才进入后台测量。
+    /// 参数说明:
+    /// - range: 当前快照中的完整逻辑行原字节。
+    /// 返回：实际含表情和 Tab，且其它原文仅包含可打印 ASCII 时为真。
+    public func containsOnlyTabbedEmoticonText(in range: ByteRange) -> Bool {
+        guard !range.isEmpty, let start = utf16Offset(byte: range.lower),
+            let end = utf16Offset(byte: range.upper),
+            end >= start, range.count > end - start
+        else {
+            return false
+        }
+        return containsOnly(in: range, cached: \.printableASCIIEmoticonsAndTabs) {
+            PieceNode.onlyPrintableASCIIAndEmoticons($0, permitsTabs: true)
+        } && !containsOnlyPrintableASCIIAndEmoticons(in: range)
     }
 
     /// 业务作用：复用共享子树验证完整范围内的独立半角假名，为当前字体选择正确的原生步距。

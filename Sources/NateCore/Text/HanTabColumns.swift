@@ -247,10 +247,11 @@ public struct HanTabColumns: Sendable {
         /// 业务作用：宽字形只占一个逻辑列，同时按已经验证的字体独立累计实际距离。
         /// 参数说明:
         /// - byteCount: 当前字形的完整原始 UTF-8 字节数。
+        /// - utf16Count: 当前完整字形占用的 UTF-16 单元数。
         /// - measuredAsHangul: 当前混排行内已经被确认为采用独立韩文字距的预组音节。
         /// 返回：随后续真实 Tab 共同参与计算的横坐标前缀。
-        mutating func addHan(byteCount: Int = 3, measuredAsHangul: Bool = false) {
-            character += 1
+        mutating func addHan(byteCount: Int = 3, utf16Count: Int = 1, measuredAsHangul: Bool = false) {
+            character += utf16Count
             if measuredAsHangul {
                 hangul += 1
             }
@@ -286,7 +287,11 @@ public struct HanTabColumns: Sendable {
             mixedCombining: Bool = false,
             adjacent: AdjacentScriptCoverage? = nil
         ) {
-            if index + 1 < bytes.count,
+            if bytes[index] == 0xF0, index + 3 < bytes.count {
+                // 只有已验证的表情源能把四字节标量交给此游标，两个代理项仍占一个编辑列。
+                addHan(byteCount: 4, utf16Count: 2)
+            }
+            else if index + 1 < bytes.count,
                 hebrew && PlainHebrewLine.mark(bytes[index], following: bytes[index + 1]) != nil
                     || mixedCombining && PlainCombiningLine.isMarkLead(bytes[index])
             {
@@ -329,6 +334,7 @@ public struct HanTabColumns: Sendable {
     public let containsExtendedIdeographs: Bool
     public let usesHangulFont: Bool
     public let containsTab: Bool
+    public let usesEmoticons: Bool
     public let narrowScalars: [UInt16]
     public let hebrewMarkedPairs: [UInt32]
     public let hebrewMarkedDoubles: [UInt64]
@@ -558,6 +564,34 @@ public struct HanTabColumns: Sendable {
         )
     }
 
+    /// 业务作用：通过同一制表索引保留独立表情、可打印 ASCII 和实际 Tab 的视觉与编辑列。
+    /// 参数说明:
+    /// - source: 当前不可变正文。
+    /// - range: 含实际 Tab 和表情的完整物理行正文范围。
+    /// - metrics: 同一视图的 ASCII、彩色表情步距及当前 Tab 设置。
+    /// - deadline: 本次测量与失权检查共用的截止。
+    /// 返回：全部原字节证据一致时交付完整索引；不合格、超时或取消时拒绝发布。
+    public static func emoticons(
+        text source: PieceTree,
+        range: ByteRange,
+        metrics: Metrics,
+        deadline: ContinuousClock.Instant
+    ) throws -> Self? {
+        guard metrics.hangulAdvance == nil, source.containsOnlyTabbedEmoticonText(in: range) else {
+            return nil
+        }
+        return try Self(
+            text: source,
+            range: range,
+            metrics: metrics,
+            permitsFullWidthCharacters: false,
+            permitsTablessMixedText: false,
+            hebrewLetters: false,
+            usesEmoticons: true,
+            deadline: deadline
+        )
+    }
+
     /// 业务作用：为已经确认字体的文字建立共享稀疏索引，独立验证实际栅格和允许的原始标量。
     /// 参数说明:
     /// - source: 当前固定正文树。
@@ -572,6 +606,7 @@ public struct HanTabColumns: Sendable {
     /// - permitsHangulSyllables: 第二字距是否绑定预组韩文音节，开启时只允许基础 ASCII 作为窄字形。
     /// - combiningLine: 与当前真实行绑定的汉字与窄组合字形资格证据。
     /// - adjacent: 允许原生相邻字形级联时使用的实际字体完整覆盖。
+    /// - usesEmoticons: 整行已确认只含可打印 ASCII、Tab 与独立表情。
     /// - deadline: 本次资格检查共用的截止。
     /// 返回：整行已确认时提供索引。缺少字符、宽度或来源证据时为空。
     private init?(
@@ -587,6 +622,7 @@ public struct HanTabColumns: Sendable {
         permitsHangulSyllables: Bool = false,
         combiningLine: PlainCombiningLine? = nil,
         adjacent: AdjacentScriptCoverage? = nil,
+        usesEmoticons: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.count <= ASCIITabColumns.maximumBytes,
@@ -642,6 +678,10 @@ public struct HanTabColumns: Sendable {
                         foundTab = foundTab || byte == 9
                         clusters.begin(nil)
                         scriptInRun = nil
+                    }
+                    else if usesEmoticons, byte == 0xF0, index + 3 < bytes.count {
+                        foundSecondWidth = true
+                        size = 4
                     }
                     else if hebrewLetters {
                         guard index + 1 < bytes.count else {
@@ -727,7 +767,8 @@ public struct HanTabColumns: Sendable {
                         mixedCombining: combiningLine != nil,
                         adjacent: adjacent
                     )
-                    if cursor.character.isMultiple(of: Self.interval) {
+                    // 跨过检查点的代理项对从后端登记，半代理项不会被后续查询采用。
+                    if cursor.character / Self.interval > (checkpoints.last?.character ?? 0) / Self.interval {
                         checkpoints.append(cursor)
                     }
                     index += size
@@ -751,10 +792,11 @@ public struct HanTabColumns: Sendable {
         characterCount = cursor.character
         logicalColumnCount = cursor.logical
         width = cursor.distance(using: metrics)
-        hasFullWidthCharacters = foundSecondWidth && !hebrewLetters
+        hasFullWidthCharacters = foundSecondWidth && !hebrewLetters && !usesEmoticons
         self.containsExtendedIdeographs = containsExtendedIdeographs
         usesHangulFont = permitsHangulSyllables
         containsTab = foundTab
+        self.usesEmoticons = usesEmoticons
         narrowScalars = narrow.sorted()
         hebrewMarkedPairs = clusters.pairs.sorted()
         hebrewMarkedDoubles = clusters.doubles.sorted()
