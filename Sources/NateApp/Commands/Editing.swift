@@ -122,27 +122,34 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：上移下移选区涉及的整行，行内容和换行位置分别保留。
+    /// 业务作用：移动主选区所涉及的物理行或插入空行。菜单和宏按实际正文读取同一位置与换行规则。
     /// 参数说明:
-    /// - command: 移动或插入空行动作。
-    /// 返回：一次可撤销行事务，不作用于无关全文。
-    func lineCommand(_ command: String) {
-        guard let active, let selection = active.buffer.primarySelection else {
-            return
+    /// - command: 用户明确选择或宏归档中的行命令。
+    /// 返回：实际提交可撤销事务时为真并录制语义；没有可移目标、来源无效或失败时为假。
+    @discardableResult
+    func lineCommand(_ command: LineEditCommand) -> Bool {
+        // 候选尚未安全提交时不能沿旧选区计算整行范围，宏也不能使用另一个视图的焦点。
+        guard mainWindow?.editor.finishComposition() != false,
+            let (active, _, editor) = quickFindContext(), let selection = active.buffer.primarySelection
+        else {
+            return false
         }
         let tree = active.buffer.text
         let first = tree.lineNumber(at: selection.range.lower)
         let last = tree.lineNumber(at: max(selection.range.lower, selection.range.upper - 1))
         do {
-            if command == "blankAbove" || command == "blankBelow" {
-                let offset = command == "blankAbove" ? tree.lineStart(first) : tree.lineRange(last).upper
-                let ending = mainWindow?.editor.newline ?? "\n"
-                try active.buffer.commit([TextEdit(ByteRange(offset, offset), ending)], name: "插入空行")
-            }
-            else {
-                let up = command == "moveLineUp"
+            let changed: Bool
+            switch command {
+            case .blankAbove, .blankBelow:
+                let offset = command == .blankAbove ? tree.lineStart(first) : tree.lineRange(last).upper
+                changed = try active.buffer.commit(
+                    [TextEdit(ByteRange(offset, offset), editor.newline)],
+                    name: "插入空行"
+                )
+            case .moveLineUp, .moveLineDown:
+                let up = command == .moveLineUp
                 guard up ? first > 0 : last + 1 < tree.lineCount else {
-                    return
+                    return false
                 }
                 let a = up ? first - 1 : first
                 let b = up ? last : last + 1
@@ -158,7 +165,7 @@ extension ApplicationController {
                 for i in rows.indices {
                     rows[i].ending = endings[i]
                 }
-                try active.buffer.commit(
+                changed = try active.buffer.commit(
                     [
                         TextEdit(
                             range,
@@ -170,11 +177,25 @@ extension ApplicationController {
                     name: "移动行"
                 )
             }
-            mainWindow?.editor.refresh(reveal: true)
+            // 没有实际正文变化就没有可录制的行事务，不能给后续宏动作授予继续资格。
+            guard changed else {
+                return false
+            }
+            if macroRecording && !macroPlaying {
+                appendRecordedMacroAction(.command(command.rawValue))
+            }
+            editor.refresh(reveal: true)
             didEdit()
+            return true
         }
         catch {
-            SystemIntegration.alert("行操作", error.localizedDescription)
+            if macroPlaying {
+                mainWindow?.status.stringValue = "宏已停止：" + error.localizedDescription
+            }
+            else {
+                SystemIntegration.alert("行操作", error.localizedDescription)
+            }
+            return false
         }
     }
 

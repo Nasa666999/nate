@@ -48,6 +48,10 @@ extension ApplicationController {
             return
         }
         noteUnrecordedMacroCommand(id)
+        if let command = LineEditCommand(rawValue: id) {
+            lineCommand(command)
+            return
+        }
         if id.hasPrefix("workspacePanelPlacement:") {
             applyWorkspacePanelCommand(id)
             return
@@ -487,7 +491,6 @@ extension ApplicationController {
             cancelMultipleSelection()
             refreshUI()
         case "multipleSelectionCase", "multipleSelectionWord": toggleMultipleSelectionOption(id)
-        case "moveLineUp", "moveLineDown", "blankAbove", "blankBelow": lineCommand(id)
         case "dateTime": insertDateTime(.custom)
         case "dateTimeShort": insertDateTime(.short)
         case "dateTimeLong": insertDateTime(.long)

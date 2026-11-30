@@ -131,10 +131,9 @@ extension ApplicationController: NSMenuItemValidation {
         add(sorts, "完整排序选项…", "lineSort")
         add(sorts, "取消排序准备", "cancelLineSort")
         attach(sorts, to: lines)
-        add(lines, "上移行", "moveLineUp")
-        add(lines, "下移行", "moveLineDown")
-        add(lines, "上方插入空行", "blankAbove")
-        add(lines, "下方插入空行", "blankBelow")
+        for command in LineEditCommand.allCases {
+            add(lines, command.title, command.rawValue)
+        }
         attach(lines, to: edit)
         let whitespace = NSMenu(title: "空白与缩进")
         for (title, command) in [

@@ -10,6 +10,25 @@ public enum TextCommand: String, Sendable, CaseIterable {
     case eolLF, eolCRLF, eolCR, maskBlocks, maskDots
 }
 
+public enum LineEditCommand: String, Sendable, CaseIterable {
+    case moveLineUp
+    case moveLineDown
+    case blankAbove
+    case blankBelow
+
+    /// 业务作用：菜单与宏详情以同一名称解释针对主选区物理行的操作。
+    /// 参数说明: 无。
+    /// 返回：对应的显示名称，归档仍使用稳定命令标识。
+    public var title: String {
+        switch self {
+        case .moveLineUp: return "上移行"
+        case .moveLineDown: return "下移行"
+        case .blankAbove: return "上方插入空行"
+        case .blankBelow: return "下方插入空行"
+        }
+    }
+}
+
 extension TextCommand {
     /// 业务作用：已有行命令使用与完整排序表单相同的数值、长度和锚点语义。
     /// 参数说明: 无。

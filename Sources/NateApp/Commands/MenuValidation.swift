@@ -19,6 +19,9 @@ extension ApplicationController {
         if id == "previousEditLocation" || id == "nextEditLocation" {
             return quickFindContext(allowingStaleRectangle: true) != nil
         }
+        if LineEditCommand(rawValue: id) != nil {
+            return quickFindContext()?.0.buffer.isReadOnly == false
+        }
         if id == "hideSelectedLines" || id == "showManuallyHiddenLines" {
             guard let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) else {
                 return false
