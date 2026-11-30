@@ -1,8 +1,24 @@
 import Foundation
 
-public enum ColumnInsertionValue: Sendable {
+public enum ColumnInsertionValue: Sendable, Codable {
     case text(String)
     case numbers(ColumnNumberFormat)
+
+    static let maximumTextBytes = 1_048_576
+
+    /// 业务作用：录制与播放前验证完整列编辑意图，不需要读取或改变当前正文。
+    /// 参数说明: 无。
+    /// 返回：原始文字或数字格式完整有效时继续，非法或超量时拒绝。
+    func validate() throws {
+        switch self {
+        case .text(let text):
+            guard (1...Self.maximumTextBytes).contains(text.utf8.count) else {
+                throw NateError.message("固定列文本须为一至 1 MiB，未截断输入。")
+            }
+        case .numbers(let format):
+            try format.validate()
+        }
+    }
 }
 
 public struct PreparedColumnInsertion: Sendable {
@@ -32,9 +48,7 @@ public struct PreparedColumnInsertion: Sendable {
         let values: [String]
         switch value {
         case .text(let text):
-            guard !text.isEmpty, text.utf8.count <= 1_048_576 else {
-                throw NateError.message("固定列文本须为一至 1 MiB，未截断输入。")
-            }
+            try value.validate()
             values = Array(repeating: text, count: targets.count)
         case .numbers(let format):
             values = try format.render(count: targets.count, deadline: deadline)

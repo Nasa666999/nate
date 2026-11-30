@@ -11,6 +11,7 @@ public enum MacroAction: Codable, Sendable {
     case pairInput(PairInputCommand)
     case completion(CompletionInputCommand)
     case jump(DocumentJump)
+    case columnInsertion(ColumnInsertionValue)
 
     /// 业务作用：临时录制和命名宏统一估计原文及片段索引占用，空片段也必须计入保留容量。
     /// 参数说明: 无。
@@ -18,6 +19,8 @@ public enum MacroAction: Codable, Sendable {
     public func retainedByteEstimate() -> Int {
         var bytes = MemoryLayout<MacroAction>.stride
         switch self {
+        case .columnInsertion(.text(let text)): bytes += text.utf8.count
+        case .columnInsertion(.numbers): break
         case .completion(let command): bytes += command.prefix.utf8.count + command.replacement.utf8.count
         case .pairInput(let command):
             bytes +=
@@ -42,6 +45,8 @@ public enum MacroAction: Codable, Sendable {
     /// 返回：动作名称、输入容量和区域参数合法时继续，未知命令或超量内容时拒绝整份动作列表。
     public func validateSupport() throws {
         switch self {
+        case .columnInsertion(let value):
+            try value.validate()
         case .search(let action):
             try action.validateSupport()
         case .jump(let destination):

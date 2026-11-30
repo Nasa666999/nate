@@ -43,6 +43,20 @@ public struct ColumnNumberFormat: Sendable, Codable, Equatable {
         self.uppercase = uppercase
     }
 
+    /// 业务作用：生成和宏预检复用固定数字格式门禁，不能按未知进制或非法填充执行。
+    /// 参数说明:
+    /// - count: 本次真实编辑目标数量；没有待生成目标时为零。
+    /// - maximumBytes: 本轮可接收的完整 ASCII 输出容量。
+    /// 返回：配置和容量边界合法时继续；目标过多或参数不合法时整批拒绝。
+    func validate(count: Int = 0, maximumBytes: Int = 268_435_456) throws {
+        guard (0...100_000).contains(count), [2, 8, 10, 16].contains(radix),
+            repetitions > 0, (0...4096).contains(minimumWidth),
+            (0...268_435_456).contains(maximumBytes)
+        else {
+            throw NateError.message("列数字参数无效，数量最多十万项，填充宽度最多 4096。")
+        }
+    }
+
     /// 业务作用：按文档顺序准备完整数字序列，逐组相加避免中间乘法溢出误拒绝合法的跨零序列。
     /// 参数说明:
     /// - count: 本次真实编辑目标数量，最多十万项。
@@ -54,12 +68,7 @@ public struct ColumnNumberFormat: Sendable, Codable, Equatable {
         maximumBytes: Int = 268_435_456,
         deadline: ContinuousClock.Instant? = nil
     ) throws -> [String] {
-        guard (0...100_000).contains(count), [2, 8, 10, 16].contains(radix),
-            repetitions > 0, (0...4096).contains(minimumWidth),
-            (0...268_435_456).contains(maximumBytes)
-        else {
-            throw NateError.message("列数字参数无效，数量最多十万项，填充宽度最多 4096。")
-        }
+        try validate(count: count, maximumBytes: maximumBytes)
         let ownDeadline = ContinuousClock.now.advanced(by: .seconds(5))
         let deadline = min(deadline ?? ownDeadline, ownDeadline)
         try checkpoint(deadline)

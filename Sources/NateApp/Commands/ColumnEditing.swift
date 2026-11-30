@@ -2,13 +2,15 @@ import AppKit
 import NateCore
 import NateUI
 
+typealias ColumnInsertionResult = (proof: MacroPlaybackProof, generation: UUID)
+
 @MainActor
 final class ColumnEditingRuntime {
     var generation = UUID()
-    var task: Task<Void, Never>?
+    var task: Task<ColumnInsertionResult?, Never>?
     var lastValue: ColumnInsertionValue?
 
-    /// 业务作用：列编辑保留独立取消身份和上次明确参数，不把数值表单当成可执行宏。
+    /// 业务作用：列编辑保留独立取消身份和上次明确参数，表单本身不授予正文发布权。
     /// 参数说明: 无。
     /// 返回：尚无正文发布权的初始运行状态。
     init() {}
@@ -65,13 +67,42 @@ extension ApplicationController {
         columnEditing.task = nil
     }
 
+    /// 业务作用：宏使用归档中的列编辑参数和当前选区，完整事务发布后才继续。
+    /// 参数说明:
+    /// - value: 固定文字或全部数字生成参数。
+    /// 返回：正文或选区实际更新且发布证据仍有效时为真，取消、失权或没有进展时为假。
+    func playColumnInsertion(_ value: ColumnInsertionValue) async -> Bool {
+        guard !Task.isCancelled, let pending = performColumnInsertion(value, rememberFormValue: false) else {
+            return false
+        }
+        // 停止宏只撤销它自己的计划，后来由用户明确启动的列编辑仍有独立任务。
+        let result = await withTaskCancellationHandler(
+            operation: {
+                await pending.value
+            },
+            onCancel: {
+                pending.cancel()
+            }
+        )
+        // 文本提交到宏接续之间仍可能发生新操作，下一项只能使用本次列编辑发布的证据。
+        guard let result, columnEditing.generation == result.generation else {
+            return false
+        }
+        return result.proof.matches(self)
+    }
+
     /// 业务作用：后台完整生成目标、数字、空白和正文，全部证据仍有效时一次发布列编辑。
     /// 参数说明:
     /// - value: 用户明确确认的完整固定文字或数字格式。
-    /// 返回：一个可撤销事务与清零后的真实光标；取消、过期、只读或容量不足不提交部分目标。
-    func performColumnInsertion(_ value: ColumnInsertionValue) {
+    /// - rememberFormValue: 原生表单确认后更新默认值；宏使用归档参数而不改默认值。
+    /// 返回：追踪完整事务及实际选区的任务；取消、过期、只读或容量不足不提交部分目标。
+    @discardableResult
+    func performColumnInsertion(
+        _ value: ColumnInsertionValue,
+        rememberFormValue: Bool = true
+    ) -> Task<ColumnInsertionResult?, Never>? {
         guard let (document, window, editor) = quickFindContext(), !document.buffer.isReadOnly else {
-            return
+            return nil
         }
         cancelColumnInsertion()
         cancelMultipleSelection()
@@ -79,9 +110,13 @@ extension ApplicationController {
         cancelLineSort()
         cancelQuickFind()
         let runtime = columnEditing
-        runtime.lastValue = value
+        if rememberFormValue {
+            runtime.lastValue = value
+        }
+        let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
         let request = runtime.generation
         let snapshot = document.buffer.snapshot, selections = editor.viewSelections
+        let original = editor.viewSelectionState
         let selection = editor.selectionGeneration, focus = editor.focusGeneration
         let tabWidth = editor.tabSettings.width, tabGeneration = editor.tabSettingsGeneration
         let movement = searchNavigationGeneration, query = queryGeneration
@@ -105,7 +140,7 @@ extension ApplicationController {
             }
             return true
         }
-        runtime.task = Task {
+        let task = Task { () -> ColumnInsertionResult? in
             defer {
                 if runtime.generation == request {
                     runtime.task = nil
@@ -130,21 +165,38 @@ extension ApplicationController {
                 )
                 // 只在完整计划和原调用上下文同时成立后发布，不能先写前几行再复验剩余目标。
                 guard current() else {
-                    return
+                    return nil
                 }
                 let changed = try document.buffer.commit(plan.transaction)
                 editor.refresh()
                 if changed {
+                    // 已提交的计划先退出准备状态，再撤销其它使用旧修订的任务。
+                    runtime.task = nil
                     self.didEdit()
                 }
+                guard changed || editor.viewSelectionState != original else {
+                    window.status.stringValue = "列编辑未改变正文或选区。"
+                    return nil
+                }
+                // 迟到的实际操作只能属于它启动时的录制，已结束的录制不能重新取得动作。
+                if let recording, self.macroRecordingGeneration == recording {
+                    self.appendRecordedMacroAction(.columnInsertion(value))
+                }
                 window.status.stringValue = "列编辑已完成，共 \(plan.count) 个目标。"
+                return (
+                    proof: MacroPlaybackProof(document: document, window: window, editor: editor),
+                    generation: runtime.generation
+                )
             }
             catch {
                 if current() {
                     window.status.stringValue = error.localizedDescription
                 }
+                return nil
             }
         }
+        runtime.task = task
         window.status.stringValue = "正在准备完整列编辑，可从编辑菜单取消…"
+        return task
     }
 }

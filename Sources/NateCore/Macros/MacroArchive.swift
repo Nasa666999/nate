@@ -24,6 +24,7 @@ private struct LegacyMacroFields: Decodable {
     let input: Value<String>?
     let command: Value<String>?
     let lineSort: Value<LineSortOptions>?
+    let columnInsertion: Value<ColumnInsertionValue>?
     let editor: Value<String>?
     let clipboard: Clipboard?
 }
@@ -57,6 +58,9 @@ public enum MacroArchive {
             try budget.check()
             try action.validateSupport()
             switch action {
+            case .columnInsertion(let value):
+                writer.unsigned(UInt8(10))
+                try writer.columnInsertion(value)
             case .jump(let destination):
                 writer.unsigned(UInt8(9))
                 switch destination {
@@ -201,6 +205,8 @@ public enum MacroArchive {
             try budget.check()
             let action: MacroAction
             switch try reader.unsigned(UInt8.self) {
+            case 10:
+                action = .columnInsertion(try reader.columnInsertion())
             case 9:
                 let kind = try reader.unsigned(UInt8.self)
                 guard let position = Int(exactly: try reader.unsigned(UInt64.self)) else {
@@ -350,6 +356,29 @@ public enum MacroArchive {
             let saved = decoded[index]
             let action: MacroAction
             switch kind {
+            case "columnInsertion":
+                guard Set(fields.keys) == ["_0"], let value = fields["_0"] as? [String: Any],
+                    value.count == 1, let (mode, parameters) = value.first,
+                    let configuration = parameters as? [String: Any], Set(configuration.keys) == ["_0"],
+                    let insertion = saved.columnInsertion
+                else {
+                    throw MacroArchiveError.unsupportedFormat
+                }
+                switch (mode, insertion._0) {
+                case ("text", .text):
+                    break
+                case ("numbers", .numbers):
+                    guard let format = configuration["_0"] as? [String: Any],
+                        Set(format.keys) == [
+                            "start", "step", "radix", "repetitions", "padding", "minimumWidth", "uppercase",
+                        ]
+                    else {
+                        throw MacroArchiveError.unsupportedFormat
+                    }
+                default:
+                    throw MacroArchiveError.unsupportedFormat
+                }
+                action = .columnInsertion(insertion._0)
             case "jump":
                 guard Set(fields.keys) == ["_0"], let encoded = fields["_0"] as? [String: Any],
                     encoded.count == 1, let (unit, parameters) = encoded.first,

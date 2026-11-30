@@ -283,6 +283,11 @@ extension ApplicationController {
                     guard await playLineSort(options) else {
                         return
                     }
+                case .columnInsertion(let value):
+                    searchContinuation = nil
+                    guard await playColumnInsertion(value) else {
+                        return
+                    }
                 case .clipboard(let payload, let adapt):
                     searchContinuation = nil
                     guard let editor = quickFindContext()?.2,

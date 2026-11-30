@@ -8,6 +8,8 @@ public enum MacroActionPresentation {
     /// 返回：用于列表的有界说明；完整内容另由详情读取。
     public static func summary(_ action: MacroAction) -> String {
         switch action {
+        case .columnInsertion(.text): return "列编辑 · 固定文字"
+        case .columnInsertion(.numbers): return "列编辑 · 数字序列"
         case .jump(let destination):
             switch destination {
             case .line(let row, let column):
@@ -80,6 +82,20 @@ public enum MacroActionPresentation {
     /// 返回：包含原始 Unicode、NUL 与换行身份的只读详情，不取得播放资格。
     public static func detail(_ action: MacroAction) -> String {
         switch action {
+        case .columnInsertion(.text(let text)):
+            return summary(action) + " · \(text.utf8.count) 字节\n按当前选区和 Tab 规则插入或替换。\n\n" + visible(text)
+        case .columnInsertion(.numbers(let format)):
+            let padding: String
+            switch format.padding {
+            case .none: padding = "无"
+            case .zeros: padding = "前导零"
+            case .spaces: padding = "前导空格"
+            }
+            return summary(action) + "\n按当前目标的文档顺序逐项生成。"
+                + "\n起始值（十进制）\(format.start)\n步长（十进制）\(format.step)"
+                + "\n输出进制 \(format.radix)\n每值重复次数 \(format.repetitions)"
+                + "\n填充 \(padding)\n最小总宽度 \(format.minimumWidth)"
+                + "\n十六进制字母 " + (format.uppercase ? "大写" : "小写")
         case .jump:
             return summary(action) + "\n按播放时的当前正文计算位置。字节边界无效时停止后续动作。"
         case .completion(let command):

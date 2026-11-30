@@ -129,6 +129,7 @@ extension ApplicationController {
             "pasteAsPlainText", "clipboardHistory", "cancelClipboard", "macroLibrary",
             "pasteHTMLSource", "pasteRTFSource", "pasteBinary", "copyBinary", "cutBinary",
             "lineSort", "cancelLineSort", "selectionChanged", "typingAssistance", "compositionBegan",
+            "columnEditor", "cancelColumnEditor",
             "compositionEnded", "clipboardBegan", "unrecordedEditorCommand",
             "dateTime", "dateTimeShort", "dateTimeLong",
         ]
