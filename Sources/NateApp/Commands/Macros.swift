@@ -276,6 +276,11 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let location = DocumentLocationCopyCommand(rawValue: name) {
+                        guard copyDocumentLocation(location) else {
+                            return
+                        }
+                    }
                     else if let clear = DocumentMarkClearCommand(rawValue: name) {
                         guard clearDocumentStyles(clear) else {
                             return

@@ -149,6 +149,12 @@ extension ApplicationController {
         if let enabled = validateClipboardMenu(menuItem, id: id) {
             return enabled
         }
+        if let location = DocumentLocationCopyCommand(rawValue: id) {
+            guard let (document, _, _) = quickFindContext(allowingStaleRectangle: true) else {
+                return false
+            }
+            return document.copyableLocation(location) != nil
+        }
         if id == "cancelTextTool" {
             return textTools.task != nil || digests.task != nil
         }

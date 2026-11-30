@@ -69,13 +69,28 @@ public enum SystemIntegration {
         alert.runModal()
     }
 
-    /// 业务作用：只在应用主动复制时收集剪贴板内容。
+    /// 业务作用：将调用方明确选择的文本作为普通文本写入系统剪贴板。
     /// 参数说明:
     /// - text: 当前复制文本，保留 NUL。
-    /// 返回：系统剪贴板更新，其他应用不会被持续采集。
+    /// 返回：尝试发布一次普通文本。
     public static func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        publishPlainText(text)
+    }
+
+    /// 业务作用：先构建完整普通文本条目，再请求系统接受本次剪贴板发布。
+    /// 参数说明:
+    /// - text: 用户明确复制的完整文本，保留控制字符和原有换行。
+    /// 返回：系统接受条目时为真；准备失败时保留原剪贴板。
+    @discardableResult
+    public static func publishPlainText(_ text: String) -> Bool {
+        let item = NSPasteboardItem()
+        // 完整文本能够交给系统后才释放原剪贴板内容。
+        guard item.setString(text, forType: .string) else {
+            return false
+        }
+        let board = NSPasteboard.general
+        board.clearContents()
+        return board.writeObjects([item])
     }
 }
 

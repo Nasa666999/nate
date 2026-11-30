@@ -62,6 +62,9 @@ public enum MacroActionPresentation {
             if let command = DocumentFoldCommand(rawValue: name) {
                 return command.title
             }
+            if let command = DocumentLocationCopyCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }
@@ -170,6 +173,9 @@ public enum MacroActionPresentation {
             }
             if let command = DocumentFoldCommand(rawValue: name) {
                 return command.title + "\n使用播放时的语言结构和当前视图。折叠投影实际改变后继续。"
+            }
+            if let command = DocumentLocationCopyCommand(rawValue: name) {
+                return command.title + "\n读取播放时的当前文档。系统接受完整文本后继续。"
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"

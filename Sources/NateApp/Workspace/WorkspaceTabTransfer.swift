@@ -1,5 +1,4 @@
 import AppKit
-import NatePlatform
 import NateUI
 
 extension ApplicationController {
@@ -220,9 +219,7 @@ extension ApplicationController {
             document.pinned.toggle()
             refreshUI()
         case "copyPath":
-            if let path = document.url?.path {
-                SystemIntegration.copy(path)
-            }
+            copyDocumentLocation(.path, from: document)
         case "reveal":
             if let url = document.url {
                 NSWorkspace.shared.activateFileViewerSelecting([url])

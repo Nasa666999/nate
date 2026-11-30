@@ -100,6 +100,11 @@ extension ApplicationController: NSMenuItemValidation {
             add(specialPaste, title, id)
         }
         attach(specialPaste, to: edit)
+        let locations = NSMenu(title: "文件名与路径")
+        for command in DocumentLocationCopyCommand.allCases {
+            add(locations, command.title, command.rawValue)
+        }
+        attach(locations, to: edit)
         add(edit, "取消剪贴板准备", "cancelClipboard")
         let cases = NSMenu(title: "大小写")
         for (title, command) in [

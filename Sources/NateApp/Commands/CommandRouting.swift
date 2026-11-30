@@ -60,6 +60,10 @@ extension ApplicationController {
             selectMatches(command)
             return
         }
+        if let command = DocumentLocationCopyCommand(rawValue: id) {
+            copyDocumentLocation(command)
+            return
+        }
         if id.hasPrefix("workspacePanelPlacement:") {
             applyWorkspacePanelCommand(id)
             return
