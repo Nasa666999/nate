@@ -16,6 +16,7 @@ final class ArabicLineWindow: VisualLineProjection {
         var directionBands: [NativeArabicDirectionBand]? = nil
         var confirmedUpperByte: Int? = nil
         var confirmedHeight: CGFloat? = nil
+        var usesDirectionBandsForSelection = false
 
         /// 业务作用：可见字符扫描只读取通过当前断点复验的原生行。
         /// 参数说明: 无。
@@ -151,8 +152,9 @@ final class ArabicLineWindow: VisualLineProjection {
         }
         switch source {
         case .unwrapped(let index):
-            let first = index.section(atDistance: Double(width - viewport.maxX))
-            let last = index.section(atDistance: Double(width - viewport.minX))
+            let gridRight = width + CGFloat(index.rightOverhang)
+            let first = index.section(atDistance: Double(gridRight - viewport.maxX))
+            let last = index.section(atDistance: Double(gridRight - viewport.minX))
             project(first...last)
         case .wrapped(let index):
             project(index.row(at: viewport.minY)...index.row(at: viewport.maxY))
@@ -178,7 +180,7 @@ final class ArabicLineWindow: VisualLineProjection {
                     return 0
                 }
             }
-            section = index.section(atDistance: Double(width - point.x))
+            section = index.section(atDistance: Double(width - point.x) + index.rightOverhang)
         case .wrapped(let index):
             section = index.row(at: point.y)
         }
@@ -306,7 +308,23 @@ final class ArabicLineWindow: VisualLineProjection {
         guard start < end else {
             return []
         }
-        return window.native.selectionRects(ByteRange(start, end)).map {
+        let rects: [NSRect]
+        if window.usesDirectionBandsForSelection, let bands = window.directionBands,
+            let row = window.native.nativeLines.first,
+            let lower = snapshot.text.utf16Offset(byte: start),
+            let upper = snapshot.text.utf16Offset(byte: end)
+        {
+            let origin = window.native.originUTF16
+            rects = NativeArabicDirectionBand.selectionRects(
+                (lower - origin)..<(upper - origin),
+                bands: bands,
+                row: row
+            )
+        }
+        else {
+            rects = window.native.selectionRects(ByteRange(start, end))
+        }
+        return rects.map {
             $0.offsetBy(dx: window.offset.x, dy: window.offset.y)
         }
     }
@@ -532,10 +550,14 @@ final class ArabicLineWindow: VisualLineProjection {
         else {
             return nil
         }
+        let terminalOverhang = end.character == index.characterCount ? CGFloat(index.rightOverhang) : 0
         let right =
             index.hasMixedDirection && !(index.isTabbed && first > 0)
-            ? row.bounds.maxX : native.caret(at: 0).minX
-        guard right.isFinite else {
+            ? row.bounds.maxX + terminalOverhang : native.caret(at: 0).minX
+        // 尾部窗口必须从实际字形重新确认网格右端，避免原空白使选区和光标沿不同的横坐标发布。
+        guard right.isFinite,
+            !index.isTabbed || abs(right - row.bounds.maxX - terminalOverhang) < 0.03
+        else {
             return nil
         }
         for anchor in anchors[(first + 1)...(last + 1)] {
@@ -546,7 +568,8 @@ final class ArabicLineWindow: VisualLineProjection {
             else {
                 position = native.caret(at: anchor.character - start.character).minX
             }
-            guard abs(right - position - CGFloat(anchor.distance - start.distance)) < 0.03 else {
+            let correction = anchor.character == index.characterCount ? terminalOverhang : 0
+            guard abs(right - position - CGFloat(anchor.distance - start.distance) - correction) < 0.03 else {
                 return nil
             }
         }
@@ -564,8 +587,10 @@ final class ArabicLineWindow: VisualLineProjection {
         return Window(
             native: native,
             sections: sections,
-            offset: CGPoint(x: width - CGFloat(start.distance) - right, y: 0),
-            directionBands: bands
+            offset: CGPoint(x: width + CGFloat(index.rightOverhang - start.distance) - right, y: 0),
+            directionBands: bands,
+            // 尾随 Tab 改变 TextKit 的选择投影，末尾窗口沿已经核实的实际字形确认屏幕选区。
+            usesDirectionBandsForSelection: terminalOverhang > 0
         )
     }
 

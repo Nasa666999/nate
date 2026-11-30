@@ -54,17 +54,21 @@ public struct ArabicLineIndex: Sendable {
         public let width: Double
         public let vertical: VerticalMetrics
         public let distances: [Double]
+        public let rightOverhang: Double
 
         /// 业务作用：一次原生整形同时取得相邻接缝和后续原文起点的实际位置。
         /// 参数说明:
         /// - width: 同一原文窗口的实际总宽度。
         /// - vertical: 当前整形所得的完整垂直字形度量。
         /// - distances: 按请求位置给出的实际右到左距离。
+        /// - rightOverhang: 尾随 Tab 造成的制表网格右端与原生边界间距。
         /// 返回：来自同一字体、相位与原文的原生证据。
-        public init(width: Double, vertical: VerticalMetrics, distances: [Double]) {
+        public init(width: Double, vertical: VerticalMetrics, distances: [Double], rightOverhang: Double = 0)
+        {
             self.width = width
             self.vertical = vertical
             self.distances = distances
+            self.rightOverhang = rightOverhang
         }
     }
 
@@ -87,6 +91,7 @@ public struct ArabicLineIndex: Sendable {
     public let characterCount: Int
     public let anchors: [Anchor]
     public let hasMixedDirection: Bool
+    public let rightOverhang: Double
     private let tabInterval: Double?
     private let identity: UUID
     private static let targetCharacters = 2048
@@ -134,12 +139,12 @@ public struct ArabicLineIndex: Sendable {
         hasMixedDirection = evidence.mixed
         identity = source.sourceIdentity
         if evidence.tabbed {
-            // 尾随 Tab 会改变 TextKit 量出的整行右端，常规制表位不能用来推断这类尾部的原生坐标。
-            guard !evidence.trailingTabs, let tabs, tabs.interval.isFinite, tabs.interval > 0,
+            guard let tabs, tabs.interval.isFinite, tabs.interval > 0,
                 let confirmed = try Self.tabAnchors(
                     in: source,
                     boundaries: boundaries,
                     interval: tabs.interval,
+                    trailingTabs: evidence.trailingTabs,
                     deadline: deadline,
                     measure: tabs.measure
                 )
@@ -147,10 +152,12 @@ public struct ArabicLineIndex: Sendable {
                 return nil
             }
             tabInterval = tabs.interval
-            anchors = confirmed
+            anchors = confirmed.anchors
+            rightOverhang = confirmed.rightOverhang
             return
         }
         tabInterval = nil
+        rightOverhang = 0
         var anchors = [
             Anchor(
                 character: 0,
@@ -223,22 +230,25 @@ public struct ArabicLineIndex: Sendable {
     /// - source: 当前物理行所属的不可变原文。
     /// - boundaries: 原字节和强方向已确认的连续切分端点。
     /// - interval: 当前实际字体和语言的制表间距。
+    /// - trailingTabs: 原物理行末尾空白中含有真实 Tab 时为真。
     /// - deadline: 完整正文和原生接缝共用的截止。
     /// - measure: 固定当前字体及方向的原生整形器。
-    /// 返回：相邻段的实际像素距离和值域全都吻合时提供完整锚点，否则为空。
+    /// 返回：接缝像素距离一致时提供完整锚点及行末空白对应的制表网格偏移。
     private static func tabAnchors(
         in source: PieceTree,
         boundaries: [Boundary],
         interval: Double,
+        trailingTabs: Bool,
         deadline: ContinuousClock.Instant,
         measure: (String, [Int], Double?) -> TabMeasurement?
-    ) throws -> [Anchor]? {
+    ) throws -> (anchors: [Anchor], rightOverhang: Double)? {
         let terminal = boundaries[boundaries.count - 1].byte
         var anchors = [Anchor(character: 0, byte: boundaries[0].byte, distance: 0, contextEndByte: nil)]
         anchors.reserveCapacity(boundaries.count)
         var cache: [TabMeasurementKey: TabMeasurement] = [:]
         var preceding: (character: Int, byte: Int, distance: Double)?
         var metrics: VerticalMetrics?
+        var rightOverhang = 0.0
         for (start, end) in zip(boundaries, boundaries.dropFirst()) {
             try requireTime(until: deadline)
             let current = anchors[anchors.count - 1]
@@ -257,8 +267,11 @@ public struct ArabicLineIndex: Sendable {
                 firstTabStop: firstTab
             )
             let offered = cache[key] ?? measure(contents, positions, firstTab)
+            let terminalTabs = trailingTabs && end.byte == terminal
             guard let shape = offered, shape.distances.count == positions.count,
-                metrics == nil || metrics == shape.vertical, shape.width.isFinite, shape.width > 0
+                metrics == nil || metrics == shape.vertical, shape.width.isFinite, shape.width > 0,
+                shape.rightOverhang.isFinite, shape.rightOverhang >= 0,
+                terminalTabs || shape.rightOverhang == 0
             else {
                 return nil
             }
@@ -291,6 +304,10 @@ public struct ArabicLineIndex: Sendable {
                 return nil
             }
             metrics = shape.vertical
+            // 尾随 Tab 的全行边界与制表网格的右端分开保存，内部锚点仍使用同一实际制表网格。
+            if terminalTabs {
+                rightOverhang = shape.rightOverhang
+            }
             anchors.append(
                 Anchor(
                     character: end.character,
@@ -301,7 +318,7 @@ public struct ArabicLineIndex: Sendable {
             )
         }
         try requireTime(until: deadline)
-        return anchors
+        return (anchors, rightOverhang)
     }
 
     /// 业务作用：保留分界后第一个实际阿拉伯词，使原生引擎按内部 Tab 而非段落末尾计算。

@@ -5,6 +5,7 @@ struct NativeArabicDirectionBand {
     let units: NSRange
     let left: CGFloat
     let right: CGFloat
+    let rightToLeft: Bool
 
     /// 业务作用：缓存真实方向字形所占的区间，视口读取无需逐次扫描所有插入点。
     /// 参数说明:
@@ -76,11 +77,93 @@ struct NativeArabicDirectionBand {
                     Self(
                         units: NSRange(location: index, length: limit - index),
                         left: left,
-                        right: right
+                        right: right,
+                        rightToLeft: rtl
                     )
                 )
             }
         }
         return bands.isEmpty ? nil : bands
+    }
+
+    /// 业务作用：沿实际绘制字形取得尾随 Tab 段落的选区，避免原生段落边界将选区移到相邻字形。
+    /// 参数说明:
+    /// - selection: 当前真实原文所选的连续 UTF-16 范围。
+    /// - bands: 与本次原生绘制核准的字形范围。
+    /// - row: 同一片段的真实单行插入点和垂直度量。
+    /// 返回：与实际绘制和命中一致的可见选区矩形。
+    @MainActor
+    static func selectionRects(
+        _ selection: Range<Int>,
+        bands: [Self],
+        row: NativeLineGeometry
+    ) -> [NSRect] {
+        var selected: [NSRect] = []
+        var direction: Bool?
+        var sharesDirection = true
+        for band in bands {
+            let end = NSMaxRange(band.units)
+            let lower = max(selection.lowerBound, band.units.location)
+            let upper = min(selection.upperBound, end)
+            guard lower < upper else {
+                continue
+            }
+            var left = band.left
+            var right = band.right
+            // 连写和附标的字形步距可以越过整个字形簇的原生插入点。选区只在实际选中边缘收至同一字形内的停靠点。
+            if lower == selection.lowerBound {
+                let caret = row.caret(at: lower).minX
+                if lower > band.units.location || left < caret && caret < right {
+                    let edge = min(right, max(left, caret))
+                    if band.rightToLeft {
+                        right = edge
+                    }
+                    else {
+                        left = edge
+                    }
+                }
+            }
+            if upper == selection.upperBound {
+                let caret = row.caret(at: upper).minX
+                if upper < end || left < caret && caret < right {
+                    let edge = min(right, max(left, caret))
+                    if band.rightToLeft {
+                        left = edge
+                    }
+                    else {
+                        right = edge
+                    }
+                }
+            }
+            guard right > left else {
+                continue
+            }
+            sharesDirection = sharesDirection && (direction == nil || direction == band.rightToLeft)
+            direction = band.rightToLeft
+            selected.append(
+                NSRect(x: left, y: row.bounds.minY, width: right - left, height: row.bounds.height)
+            )
+        }
+        var rects: [NSRect] = []
+        for rect in selected.sorted(by: { $0.minX < $1.minX }) {
+            if let previous = rects.last, rect.minX <= previous.maxX + 0.03 {
+                rects[rects.count - 1] = previous.union(rect)
+            }
+            else {
+                rects.append(rect)
+            }
+        }
+        if sharesDirection, rects.count == 1 {
+            // 单向字形簇可由多个级联字形组成。两侧插入点都落在已确认范围时，原生停靠决定整组实际选区边缘。
+            let rect = rects[0]
+            let a = row.caret(at: selection.lowerBound).minX
+            let b = row.caret(at: selection.upperBound).minX
+            let left = min(a, b)
+            let right = max(a, b)
+            if right > left, left >= rect.minX - 0.03, right <= rect.maxX + 0.03 {
+                return [NSRect(x: left, y: rect.minY, width: right - left, height: rect.height)]
+            }
+        }
+        return rects
     }
 }

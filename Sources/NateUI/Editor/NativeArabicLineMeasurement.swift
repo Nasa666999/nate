@@ -68,17 +68,27 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
             string: text,
             attributes: [.font: font, .paragraphStyle: style]
         )
-        return measure(attributed, boundaries: boundaries)
+        let hasTrailingTabs = text.utf8.reversed().first { $0 != 32 } == 9
+        if hasTrailingTabs {
+            // 实际强阿拉伯段首的插入点对应制表网格右端，弱字串或前置 Tab 无法提供此证据。
+            guard let first = text.utf16.first, ArabicLineIndex.isStrongArabicLetter(first) else {
+                return nil
+            }
+        }
+        return measure(attributed, boundaries: boundaries, hasTrailingTabs: hasTrailingTabs)
     }
 
     /// 业务作用：从实际形态提取可用于完整原文坐标的字宽、行高和接缝位置。
     /// 参数说明:
     /// - attributed: 已固定实际字体、方向及制表属性的原文。
     /// - boundaries: 需要确认的原文 UTF-16 位置。
+    /// - hasTrailingTabs: 段末真实制表符会使原生边界和网格右端不同。
     /// 返回：原生度量与接缝方向一致时交付证据，否则为空。
-    private func measure(_ attributed: NSAttributedString, boundaries: [Int]) -> ArabicLineIndex
-        .TabMeasurement?
-    {
+    private func measure(
+        _ attributed: NSAttributedString,
+        boundaries: [Int],
+        hasTrailingTabs: Bool = false
+    ) -> ArabicLineIndex.TabMeasurement? {
         let line = CTLineCreateWithAttributedString(attributed)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
@@ -88,12 +98,14 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
         let physicalRight = width - trailing
         let start = CTLineGetOffsetForStringIndex(line, 0, nil)
         let end = CTLineGetOffsetForStringIndex(line, attributed.length, nil)
+        let overhang = hasTrailingTabs ? max(0, Double(start) - physicalRight) : 0
+        let gridRight = physicalRight + overhang
         // Core Text 的右到左尾随空格向零点左侧延伸，拉丁段首也可能在右边缘内侧。沿真实物理范围检查停靠点。
         guard width.isFinite, width > 0, start.isFinite, end.isFinite,
             ascent.isFinite, descent.isFinite, leading.isFinite,
             trailing.isFinite, trailing >= 0, physicalRight >= 0,
             Double(start) >= -trailing - 0.01, Double(end) >= -trailing - 0.01,
-            Double(start) <= physicalRight + 0.01, Double(end) <= physicalRight + 0.01
+            Double(start) <= gridRight + 0.01, Double(end) <= gridRight + 0.01
         else {
             return nil
         }
@@ -109,12 +121,13 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
             guard primary.isFinite, secondary.isFinite, abs(primary - secondary) < 0.01 else {
                 return nil
             }
-            offsets.append(physicalRight - Double(primary))
+            offsets.append(gridRight - Double(primary))
         }
         return ArabicLineIndex.TabMeasurement(
             width: width,
             vertical: .init(ascent: Double(ascent), descent: Double(descent), leading: Double(leading)),
-            distances: offsets
+            distances: offsets,
+            rightOverhang: overhang
         )
     }
 }
