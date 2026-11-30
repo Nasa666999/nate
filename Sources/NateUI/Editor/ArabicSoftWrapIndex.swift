@@ -316,7 +316,8 @@ struct ArabicSoftWrapIndex: Sendable {
             let start = native.nativeLines[first].lower
             let end = native.nativeLines[count - 1].upper
             // 开括号在候选区间外时，局部插入点吻合也不能保证后续镜像方向。
-            guard !openPairs[first - 1], start > 0, start < end, end <= units.count, units[start - 1] == 32,
+            guard !openPairs[first - 1], start > 0, start < end, end <= units.count,
+                units[start - 1] == 32 || units[start - 1] == 9,
                 units[start..<end].contains(where: {
                     (65...90).contains($0) || (97...122).contains($0)
                         || ArabicLineIndex.isStrongArabicLetter($0)
@@ -353,7 +354,7 @@ struct ArabicSoftWrapIndex: Sendable {
         var nextRow = 0
         repeat {
             let unit = source.next()
-            if unit == nil || unit == 32 {
+            if unit == nil || unit == 32 || unit == 9 {
                 if containsPunctuation {
                     while nextRow < rows, native.nativeLines[nextRow].upper <= start {
                         nextRow += 1
@@ -379,12 +380,14 @@ struct ArabicSoftWrapIndex: Sendable {
     /// 参数说明:
     /// - text: 同一物理行所属的原始正文。
     /// - character: 原文中实际的 UTF-16 断点。
-    /// 返回：断点前紧接实际普通空格时为真。
-    static func followsSpace(in text: PieceTree, at character: Int) -> Bool {
-        guard let byte = text.byteOffset(utf16: character), byte > 0 else {
+    /// 返回：断点前紧接实际普通空格或制表符时为真。
+    static func followsWordSeparator(in text: PieceTree, at character: Int) -> Bool {
+        guard let byte = text.byteOffset(utf16: character), byte > 0,
+            let previous = text.byte(at: byte - 1)
+        else {
             return false
         }
-        return text.byte(at: byte - 1) == 32
+        return previous == 32 || previous == 9
     }
 
     /// 业务作用：软换行裁剪从实际强字母开始，保留前置数字依赖的原文字母方向。
@@ -394,7 +397,7 @@ struct ArabicSoftWrapIndex: Sendable {
     /// - mixed: 原物理行是否有需要强方向上下文的拉丁字串或数字。
     /// 返回：此原文起点能够单独接续排版时为真。
     static func hasStableStart(in text: PieceTree, at character: Int, mixed: Bool) -> Bool {
-        guard followsSpace(in: text, at: character) else {
+        guard followsWordSeparator(in: text, at: character) else {
             return false
         }
         guard mixed else {

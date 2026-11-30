@@ -32,6 +32,7 @@ final class ArabicLineWindow: VisualLineProjection {
     private let appearance: NSAppearance
     private let theme: EditorThemeDefinition?
     private let language: String?
+    private let tabWidth: Int
     private let fontZoomAdjustment: CGFloat
     private let originUTF16: Int
     private let empty: LineLayout
@@ -70,6 +71,7 @@ final class ArabicLineWindow: VisualLineProjection {
     /// - fontZoomAdjustment: 当前视图的实际点数增量。
     /// - rightEdge: 当前编辑器正文的真实右边缘。
     /// - containerWidth: 原生软换行采用的当前正文宽度。
+    /// - tabWidth: 当前语言采用的实际制表间距。
     /// 返回：首个 TextKit 片段也能确认当前度量时提供完整逻辑行的投影。
     init?(
         snapshot: DocumentSnapshot,
@@ -81,7 +83,8 @@ final class ArabicLineWindow: VisualLineProjection {
         language: String?,
         fontZoomAdjustment: CGFloat,
         rightEdge: CGFloat,
-        containerWidth: CGFloat
+        containerWidth: CGFloat,
+        tabWidth: Int = 4
     ) {
         guard let origin = snapshot.text.utf16Offset(byte: range.lower) else {
             return nil
@@ -112,6 +115,7 @@ final class ArabicLineWindow: VisualLineProjection {
         self.appearance = appearance
         self.theme = theme
         self.language = language
+        self.tabWidth = tabWidth
         self.fontZoomAdjustment = fontZoomAdjustment
         originUTF16 = origin
         empty = LineLayout(
@@ -584,7 +588,7 @@ final class ArabicLineWindow: VisualLineProjection {
         }
         while upperRow < index.rows.count - 1,
             index.rows[upperRow].openPairAfter
-                || !ArabicSoftWrapIndex.followsSpace(
+                || !ArabicSoftWrapIndex.followsWordSeparator(
                     in: snapshot.text,
                     at: originUTF16 + index.rows[upperRow].upper
                 )
@@ -676,6 +680,7 @@ final class ArabicLineWindow: VisualLineProjection {
             rtl: true,
             appearance: appearance,
             softWrapping: wraps,
+            tabWidth: tabWidth,
             theme: theme,
             language: language
         )

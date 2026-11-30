@@ -336,6 +336,7 @@ public struct ArabicLineIndex: Sendable {
     /// - permitsLatinAndDigits: 是否允许有界的数字、拉丁字母及数字标点混排。
     /// - permitsNumericPunctuation: 调用方会复验当前排版中的数字标点时为真。
     /// - permitsPairedPunctuation: 当前排版会复验保留完整配对的 ASCII 括号时为真。
+    /// - permitsTabs: 当前排版会按实际视觉行复验真实制表位时为真。
     /// 返回：已确认的原字节边界、混排状态及括号证据；方向或配对超出证据时为空。
     public static func sourceSections(
         in source: PieceTree,
@@ -343,7 +344,8 @@ public struct ArabicLineIndex: Sendable {
         deadline: ContinuousClock.Instant,
         permitsLatinAndDigits: Bool,
         permitsNumericPunctuation: Bool = false,
-        permitsPairedPunctuation: Bool = false
+        permitsPairedPunctuation: Bool = false,
+        permitsTabs: Bool = false
     ) throws -> (boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool)? {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             range.count <= ASCIITabColumns.maximumBytes,
@@ -372,7 +374,9 @@ public struct ArabicLineIndex: Sendable {
                 while offset < bytes.count {
                     let first = bytes[offset]
                     characters += 1
-                    if first == 32 {
+                    if first == 32 || permitsTabs && first == 9 {
+                        // Tab 分隔原文，但可能移动相邻方向字串。使用混排锚点保留实际强方向。
+                        hasMixed = hasMixed || first == 9
                         word = 0
                         acceptsMark = false
                         offset += 1

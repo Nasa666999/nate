@@ -133,7 +133,8 @@ final class LineLayout {
                 language: language,
                 fontZoomAdjustment: fontZoomAdjustment,
                 rightEdge: unwrappedRightEdge ?? 0,
-                containerWidth: width
+                containerWidth: width,
+                tabWidth: tabWidth
             )
         }
         else if !nativeASCII, rtl, !mustWrap, tokens.isEmpty, viewport != nil, let hebrewSource {

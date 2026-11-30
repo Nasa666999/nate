@@ -867,7 +867,8 @@ extension EditorView {
                 deadline: deadline,
                 permitsLatinAndDigits: true,
                 permitsNumericPunctuation: true,
-                permitsPairedPunctuation: true
+                permitsPairedPunctuation: true,
+                permitsTabs: true
             )
         }
         let evidence = try await withTaskCancellationHandler(
@@ -884,6 +885,7 @@ extension EditorView {
         let appearance = effectiveAppearance
         let theme = editorTheme?.definition
         let language = self.language?.id
+        let tabWidth = tabSettings.width
         return try await ArabicSoftWrapIndex.measure(
             snapshot: snapshot,
             range: key.range,
@@ -902,6 +904,7 @@ extension EditorView {
                 rtl: true,
                 appearance: appearance,
                 softWrapping: true,
+                tabWidth: tabWidth,
                 theme: theme,
                 language: language
             )
