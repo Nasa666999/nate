@@ -141,7 +141,9 @@ extension ApplicationController {
                 document.savedEncoding = encoding
                 document.lastSavedRevision = snapshot.revision
                 document.failure = nil
+                // 原路径已确认持久化，先前失败的等待已失效；后继输入应按正常周期保存。
                 document.retryCount = 0
+                document.nextRetry = .now
                 document.state = "已保存"
                 // 保存 B 在途时撤销回 A，完成后仍需把 A 安排到后续周期。
                 document.evaluateDirty()
