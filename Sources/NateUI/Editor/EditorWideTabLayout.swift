@@ -91,9 +91,8 @@ extension EditorView {
         }
         let printable = snapshot.text.isPrintableASCII(in: range)
         if !rtl,
-            wrapLines
-                ? snapshot.text.isAlphanumericASCII(in: range)
-                : printable || snapshot.text.containsOnlyEmoticons(in: range)
+            (wrapLines ? snapshot.text.isAlphanumericASCII(in: range) : printable)
+                || snapshot.text.containsOnlyEmoticons(in: range)
         {
             return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
         }
