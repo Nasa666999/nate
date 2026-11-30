@@ -417,7 +417,6 @@ extension ApplicationController {
                     url,
                     encoding: encoding,
                     catalog: catalog,
-                    identifyingVolume: monitoring,
                     permit: {
                         !token.isCancelled
                     }

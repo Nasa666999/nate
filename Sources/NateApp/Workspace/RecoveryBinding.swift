@@ -49,7 +49,8 @@ extension ApplicationController {
                 else {
                     return
                 }
-                guard loaded.baseline == expected else {
+                // 旧记录经原有证据复验后用全新基线绑定；已经记录的卷 UUID 不可被新卷替换。
+                guard let expected, loaded.baseline.matchesRecoveredBaseline(expected) else {
                     throw NateError.message("原文件已经变化，恢复正文保持独立，需比较或另存为。")
                 }
                 // 恢复核验可能晚于用户主动打开；原文件只能有一个可写缓冲区。

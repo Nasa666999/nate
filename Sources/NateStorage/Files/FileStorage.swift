@@ -8,6 +8,18 @@ public struct DiskBaseline: Sendable, Codable, Equatable {
     public var inode: UInt64
     public var digest: String
     public var resolvedPath: String
+    public var volumeUUID: UUID? = nil
+
+    /// 业务作用：从旧恢复记录重新确认原路径，已持久记录的磁盘卷必须延续到本次绑定。
+    /// 参数说明:
+    /// - archived: 恢复记录保存的磁盘证据，旧归档可能没有卷身份。
+    /// 返回：原身份、路径和摘要均一致且已记录的卷身份未变化时为真；通过后应使用本次全新基线。
+    public func matchesRecoveredBaseline(_ archived: DiskBaseline) -> Bool {
+        // 缺少卷 UUID 的旧归档继续按原有设备与字节证据核验，重新绑定时立即取得本次卷证据。
+        device == archived.device && inode == archived.inode
+            && digest == archived.digest && resolvedPath == archived.resolvedPath
+            && (archived.volumeUUID == nil || volumeUUID == archived.volumeUUID)
+    }
 }
 
 public struct LoadedFile: Sendable {
@@ -62,7 +74,7 @@ public enum FileStorage {
         try observeBaseline(url, permit: permit).baseline
     }
 
-    /// 业务作用：为只读文件监视从同一描述符获得身份、完整摘要及实际原字节长度。
+    /// 业务作用：从同次读取获得可用于原路径匹配的基线与实际原字节长度。
     /// 参数说明:
     /// - url: 当前监视的原路径。
     /// - permit: 完整证据读取仍有效的请求权限。
@@ -73,19 +85,17 @@ public enum FileStorage {
             true
         }
     ) throws -> (baseline: DiskBaseline, byteCount: Int64) {
-        let observation = try observeFile(url, identifyingVolume: false, permit: permit)
+        let observation = try observeFile(url, permit: permit)
         return (observation.baseline, observation.byteCount)
     }
 
-    /// 业务作用：从同一已打开描述符取得监视身份与完整摘要，换卷后相同设备号不能继承原权限。
+    /// 业务作用：从同一已打开描述符取得卷身份与完整摘要，换卷后相同设备号不能继承原权限。
     /// 参数说明:
     /// - url: 待观察的真实文件。
-    /// - identifyingVolume: 监视时读取可获取的文件系统卷 UUID。
     /// - permit: 观察期间仍有效的请求权限。
     /// 返回：字节长度、磁盘基线及已证实卷身份；读取中变化时拒绝。
     public static func observeFile(
         _ url: URL,
-        identifyingVolume: Bool,
         permit: @Sendable () -> Bool = {
             true
         }
@@ -94,7 +104,6 @@ public enum FileStorage {
             url,
             collectBytes: false,
             maximumBytes: Int.max,
-            identifyingVolume: identifyingVolume,
             permit: permit
         ).observation
     }
@@ -108,9 +117,8 @@ public enum FileStorage {
     /// - fallbackEncoding: 可选的传统文件回退编码，严格 UTF-8 失败时才使用。
     /// - suggestsLegacyEncoding: 缺少其它编码证据时是否为手动重新解释提供统计候选。
     /// - maximumBytes: 原字节读取上限，超过时在分配完整正文前拒绝。
-    /// - identifyingVolume: 监视载入同时固定同一描述符所在卷的身份。
     /// - permit: 等待与读取期间有效的请求权限。
-    /// 返回：正文、原始字节与可靠基线；读取中变化时失败。
+    /// 返回：正文、原始字节与同描述符的身份及摘要；读取中变化时失败。
     public static func load(
         _ url: URL,
         encoding: TextEncoding? = nil,
@@ -119,7 +127,6 @@ public enum FileStorage {
         fallbackEncoding: TextEncoding? = nil,
         suggestsLegacyEncoding: Bool = false,
         maximumBytes: Int = Int.max,
-        identifyingVolume: Bool = false,
         permit: @Sendable () -> Bool = {
             true
         }
@@ -136,7 +143,6 @@ public enum FileStorage {
             url,
             collectBytes: true,
             maximumBytes: maximumBytes,
-            identifyingVolume: identifyingVolume,
             consume: { stream.consume($0) },
             permit: permit
         )
@@ -309,6 +315,10 @@ public enum FileStorage {
         guard fstat(directory, &directoryIdentity) == 0 else {
             throw posix("无法确认目标目录身份，原文件未覆盖")
         }
+        // 目录打开期间也可能换卷。新卷不能接收借原文件授权创建的临时正文。
+        if let originalVolume = expected?.volumeUUID, volumeUUID(of: directory) != originalVolume {
+            throw NateError.message("外部冲突：目标目录已换卷或原卷身份不可用，原文件未覆盖。")
+        }
         guard permit() else {
             throw CancellationError()
         }
@@ -357,7 +367,8 @@ public enum FileStorage {
             // 元数据来源必须仍是授权原文件，不跟随发布前临时改向的链接。
             guard fstat(source, &metadata) == 0,
                 UInt64(UInt32(bitPattern: metadata.st_dev)) == expected.device,
-                metadata.st_ino == expected.inode, metadata.st_nlink <= 1
+                metadata.st_ino == expected.inode, metadata.st_nlink <= 1,
+                volumeUUID(of: source) == expected.volumeUUID
             else {
                 throw NateError.message("原文件元数据身份发生外部变化，覆盖已停止。")
             }
@@ -458,6 +469,7 @@ public enum FileStorage {
             result.device == UInt64(UInt32(bitPattern: publishedMetadata.st_dev)),
             result.inode == publishedMetadata.st_ino,
             result.resolvedPath == publishedPath,
+            result.volumeUUID == volumeUUID(of: fd),
             result.digest == expectedDigest
         else {
             throw NateError.message("内容已发布，但确认时检测到外部变化；本地正文保留，原文件保存尚未确认。")

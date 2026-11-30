@@ -233,14 +233,14 @@ extension ApplicationController {
             }
             do {
                 let stamp = try await readIO.read {
-                    try FileStorage.stamp(url, identifyingVolume: monitoring)
+                    try FileStorage.stamp(url, identifyingVolume: true)
                 }
                 if !force && externalStamps[document.buffer.id] == stamp {
                     continue
                 }
                 let current = try await readIO.read {
                     try self.fileAccess.withRead(at: url) { _ in
-                        try FileStorage.observeFile(url, identifyingVolume: monitoring)
+                        try FileStorage.observeFile(url)
                     }
                 }
                 // 读取期间被关闭、改绑或接受了新的磁盘基线时，旧证据没有资格更新正文或保护状态。
@@ -250,12 +250,18 @@ extension ApplicationController {
                 // 轻量观察与完整读取之间也可能换卷，不能缓存另一份文件的跳读资格。
                 guard current.volumeUUID == stamp.volumeUUID else {
                     externalStamps.removeValue(forKey: document.buffer.id)
-                    recordMonitoringIssue(document, reason: "观察期间监视目标切换了磁盘卷，原正文保留。")
+                    if monitoring {
+                        recordMonitoringIssue(document, reason: "观察期间监视目标切换了磁盘卷，原正文保留。")
+                    }
+                    else {
+                        document.conflict = true
+                        document.failure = "观察期间目标切换了磁盘卷，原正文保留，自动覆盖已暂停。"
+                    }
                     continue
                 }
                 externalStamps[document.buffer.id] = stamp
                 // 即使新卷复用了设备号、inode 和完整内容，也不能继承已经固定的监视来源。
-                if monitoring, let source, current.volumeUUID != source.volumeUUID {
+                if monitoring, current.volumeUUID != expected.volumeUUID {
                     recordMonitoringIssue(document, reason: "监视路径已指向不同磁盘卷或原卷身份不可用。请检查后重新载入。")
                     continue
                 }
@@ -275,7 +281,7 @@ extension ApplicationController {
                 if monitoring && !document.isDirty {
                     // 新 inode 或路径可能是日志轮转或别名改向，原窗口应继续提供最后可读版本。
                     // 同一个已核验卷重新出现时，系统可以为它重新分配设备号。
-                    guard source?.volumeUUID != nil || current.baseline.device == expected.device,
+                    guard expected.volumeUUID != nil || current.baseline.device == expected.device,
                         current.baseline.inode == expected.inode,
                         current.baseline.resolvedPath == expected.resolvedPath
                     else {
@@ -431,7 +437,7 @@ extension ApplicationController {
                         let result = try FileStorage.baseline(target)
                         // 移动后的文件必须仍是原内容和身份，否则不能把新路径发布为可信保存点。
                         guard result.device == baseline?.device, result.inode == baseline?.inode,
-                            result.digest == baseline?.digest
+                            result.digest == baseline?.digest, result.volumeUUID == baseline?.volumeUUID
                         else {
                             throw NateError.message("重命名后的目标内容或身份已经变化，请核验目标。")
                         }

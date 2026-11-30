@@ -17,7 +17,13 @@ public struct FileStamp: Sendable, Equatable {
 public struct FileObservation: Sendable, Equatable {
     public let baseline: DiskBaseline
     public let byteCount: Int64
-    public let volumeUUID: UUID?
+
+    /// 业务作用：从已验证基线提供观察来源的卷身份，避免监视与保存读取不同证据。
+    /// 参数说明: 无。
+    /// 返回：原文件所在卷提供的 UUID，不可取得时为空。
+    public var volumeUUID: UUID? {
+        baseline.volumeUUID
+    }
 }
 
 extension FileStorage {
@@ -37,7 +43,7 @@ extension FileStorage {
     /// 业务作用：持续观察只检查轻量元数据，发生变化后再读取完整内容证据。
     /// 参数说明:
     /// - url: 当前绑定的原始路径，符号链接每次重新解析。
-    /// - identifyingVolume: 监视中的目标同时核对当前描述符所在卷，防止设备编号复用。
+    /// - identifyingVolume: 需要核对卷身份时从当前描述符取值，防止设备编号复用。
     /// 返回：包含纳秒修改与状态时间的观察标记；缺失目标明确失败。
     public static func stamp(_ url: URL, identifyingVolume: Bool = false) throws -> FileStamp {
         try validateFileURL(url)
@@ -82,7 +88,7 @@ extension FileStorage {
 
     /// 业务作用：从固定文件描述符取得文件系统卷身份，设备号和 inode 复用时仍能区分已确认的原卷。
     /// 参数说明:
-    /// - descriptor: 已打开且仍由本次读取持有的原文件。
+    /// - descriptor: 已打开且仍由当前文件操作持有的文件或目录。
     /// 返回：卷提供完整非零 UUID 时返回该值；文件系统缺少属性或读取失败时为空。
     static func volumeUUID(of descriptor: Int32) -> UUID? {
         var attributes = attrlist()

@@ -46,7 +46,7 @@ extension ApplicationController {
             return false
         }
         // 保存点或原字节证据任一不同都视为外部变化，不能用恢复草稿覆盖另一份定义。
-        guard loaded.baseline == expected, loaded.definition == saved else {
+        guard loaded.baseline.matchesRecoveredBaseline(expected), loaded.definition == saved else {
             throw NateError.message("原定义文件与恢复保存点不一致，未取得覆盖权；请重新载入或另存为。")
         }
         // 只解除已完成原文件复验的恢复暂停；真正保存仍按相同基线、目标占用和单次发布权限执行。
