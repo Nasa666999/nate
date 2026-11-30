@@ -1,7 +1,33 @@
 import Foundation
 
+struct KanaWidthCorrection: Sendable {
+    private(set) var width = 0.0
+    private var error = 0.0
+
+    /// 业务作用：累计全角假名字形的少量实测宽度差，同时抵消长前缀逐字累加的舍入误差。
+    /// 参数说明:
+    /// - delta: 分解组合相对实际基字原生宽度的差值。
+    /// 返回：可继续用于同一正文前缀的累计差值。
+    mutating func add(_ delta: Double) {
+        let corrected = delta - error
+        let updated = width + corrected
+        error = (updated - width) - corrected
+        width = updated
+    }
+}
+
 public struct FullwidthKanaMetrics: Sendable, Equatable {
+    public struct MarkedKana: Hashable, Sendable {
+        public let base: UInt16
+        public let mark: UInt16
+    }
+
+    public static let supportedMarkedKana: [MarkedKana] =
+        PlainHanLine.voicedKanaBases.sorted().map { MarkedKana(base: $0, mark: 0x3099) }
+        + PlainHanLine.semivoicedKanaBases.sorted().map { MarkedKana(base: $0, mark: 0x309A) }
+
     let glyphs: EastAsianGlyphMetrics
+    private let corrections: [MarkedKana: Double]
 
     /// 业务作用：让全角假名窗口读取已按真实段首确认的主步距。
     /// 参数说明: 无。
@@ -15,21 +41,63 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
     /// - advances: 每个受支持标量在同一原生字体设置下确认的横向步距。
     /// 返回：完整集合采用一或两种有限正步距时建立度量。缺字或更多步距时为空。
     public init?(advances: [UInt16: Double]) {
-        guard let glyphs = EastAsianGlyphMetrics(
-            advances: advances, scalars: PlainHanLine.fullwidthKanaScalars, maximumGroups: 2
-        )
+        guard
+            let glyphs = EastAsianGlyphMetrics(
+                advances: advances,
+                scalars: PlainHanLine.fullwidthKanaScalars,
+                maximumGroups: 2
+            )
         else {
             return nil
         }
         self.glyphs = glyphs
+        corrections = [:]
     }
 
     /// 业务作用：在纯假名索引对外提供现有的步距检查入口。
     /// 参数说明:
     /// - glyphs: 已经按纯全角假名完整集合验证的字形步距。
+    /// - corrections: 当前原生分解组合相对基字的实测距离差。
     /// 返回：同一测量的纯假名度量。
-    init(glyphs: EastAsianGlyphMetrics) {
+    init(glyphs: EastAsianGlyphMetrics, corrections: [MarkedKana: Double] = [:]) {
         self.glyphs = glyphs
+        self.corrections = corrections
+    }
+
+    /// 业务作用：为当前原生字体记录分解组合的实际宽度，防止将附标位置误当成对应预组字形。
+    /// 参数说明:
+    /// - advances: 所有已知分解组合从当前原生段落获得的总宽度。
+    /// 返回：原生宽度完整且在排版上限内时得到可复验的度量，否则为空。
+    public func measuringMarks(_ advances: [MarkedKana: Double]) -> Self? {
+        guard advances.count == Self.supportedMarkedKana.count else {
+            return nil
+        }
+        var measured: [MarkedKana: Double] = [:]
+        for word in Self.supportedMarkedKana {
+            guard let advance = advances[word], advance.isFinite, advance > 0, advance <= 4096 else {
+                return nil
+            }
+            var counts = EastAsianGlyphMetrics.Counts()
+            counts.add(glyphs.group(of: word.base))
+            let delta = advance - glyphs.distance(total: 1, counts: counts)
+            // 只有完成组合后的前缀保持有序，横向查找才可复用同一稀疏索引。
+            guard delta >= -0.000_000_001 else {
+                return nil
+            }
+            if delta > 0.000_000_001 {
+                measured[word] = delta
+            }
+        }
+        return Self(glyphs: glyphs, corrections: measured)
+    }
+
+    /// 业务作用：将已确认的分解字形宽度与同一位置的实际基字距离联系起来。
+    /// 参数说明:
+    /// - base: 原文紧邻的基字。
+    /// - mark: 原文附标。
+    /// 返回：在当前原生字体下测得的组合宽度差。
+    func correction(for base: UInt16, mark: UInt16) -> Double {
+        corrections[MarkedKana(base: base, mark: mark)] ?? 0
     }
 
     /// 业务作用：同一步距时继续复用正文的固定坐标，避免扫描不需要宽度索引的长行。
@@ -55,6 +123,42 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
             return nil
         }
         return glyphs.caretPositions(in: units)
+    }
+
+    /// 业务作用：用实际基字步距核对分解假名，附标处保留原始 UTF-16 单元且不产生独立插入点。
+    /// 参数说明:
+    /// - units: 当前完整全角假名片段的原始 UTF-16，保留实际附标。
+    /// 返回：以原文位置对齐的几何，完整字形内的端点为空；任何未确认组合使整份结果为空。
+    public func markedCaretPositions(in units: String.UTF16View) -> [Double?]? {
+        guard units.count <= 65_536 else {
+            return nil
+        }
+        var previous: UInt16 = 0
+        var glyphCount = 0
+        var counts = EastAsianGlyphMetrics.Counts()
+        var correction = KanaWidthCorrection()
+        var positions: [Double?] = []
+        positions.reserveCapacity(units.count + 1)
+        for scalar in units {
+            if PlainHanLine.isFullwidthKanaMark(scalar) {
+                guard PlainHanLine.permitsFullwidthKanaMark(scalar, after: previous) else {
+                    return nil
+                }
+                positions.append(nil)
+                correction.add(self.correction(for: previous, mark: scalar))
+            }
+            else {
+                guard PlainHanLine.usesFullwidthKana(scalar) else {
+                    return nil
+                }
+                positions.append(glyphs.distance(total: glyphCount, counts: counts) + correction.width)
+                glyphCount += 1
+                counts.add(glyphs.group(of: scalar))
+            }
+            previous = scalar
+        }
+        positions.append(glyphs.distance(total: glyphCount, counts: counts) + correction.width)
+        return positions
     }
 
 }
@@ -90,11 +194,47 @@ struct EastAsianGlyphDistances: Sendable {
     private struct Checkpoint: Sendable {
         var counts = EastAsianGlyphMetrics.Counts()
         var context = EastAsianGlyphMetrics.KanaContext.ordinary
+        var marks = 0
+        var previous: UInt16 = 0
+        var correction = KanaWidthCorrection()
+
+        /// 业务作用：在同一不可变前缀中记录实际字形宽度及其所占的原始附标数。
+        /// 参数说明:
+        /// - scalar: 已确认原字形的一个 UTF-16 单元。
+        /// - metrics: 当前原文字体与已确认步距。
+        /// - markedKana: 当前原文已确认的分解假名宽度。
+        /// 返回：前缀累计位置更新，附标保留原文字位置。
+        mutating func append(
+            _ scalar: UInt16,
+            metrics: EastAsianGlyphMetrics,
+            markedKana: FullwidthKanaMetrics?
+        ) {
+            if let markedKana, PlainHanLine.isFullwidthKanaMark(scalar) {
+                marks += 1
+                correction.add(markedKana.correction(for: previous, mark: scalar))
+            }
+            else {
+                counts.add(metrics.group(of: scalar, context: &context))
+            }
+            if markedKana != nil {
+                previous = scalar
+            }
+        }
+
+        /// 业务作用：把索引记录的基字宽度和真实分解字体的附标差值共同换算为全行坐标。
+        /// 参数说明:
+        /// - character: 前缀已读取的原始 UTF-16 单元数。
+        /// - metrics: 已确认的基字实际步距。
+        /// 返回：该前缀的完整原生横向距离。
+        func distance(through character: Int, metrics: EastAsianGlyphMetrics) -> Double {
+            metrics.distance(total: character - marks, counts: counts) + correction.width
+        }
     }
 
     let metrics: EastAsianGlyphMetrics
     let width: Double
     private let text: PieceTree
+    let markedKana: FullwidthKanaMetrics?
     private let checkpoints: [Checkpoint]
     private static let interval = 1024
 
@@ -102,9 +242,15 @@ struct EastAsianGlyphDistances: Sendable {
     /// 参数说明:
     /// - text: 已由共享正文证明为对应独立三字节字形集合的行切片。
     /// - metrics: 当前原生字形证明的步距及分组。
+    /// - markedKana: 已取证的分解假名实际度量，独立字形行为空。
     /// - deadline: 同一行布局的完整测量截止。
     /// 返回：只有整个原文计数成功才交付索引，取消和超时抛出错误。
-    init(text: PieceTree, metrics: EastAsianGlyphMetrics, deadline: ContinuousClock.Instant) throws {
+    init(
+        text: PieceTree,
+        metrics: EastAsianGlyphMetrics,
+        markedKana: FullwidthKanaMetrics? = nil,
+        deadline: ContinuousClock.Instant
+    ) throws {
         let count = text.byteCount / 3
         var prefix = Checkpoint()
         var checkpoints = [prefix]
@@ -115,8 +261,11 @@ struct EastAsianGlyphDistances: Sendable {
             try PlainHanLine.requireTime(until: deadline)
             let bytes = chunk.bytes()
             for index in stride(from: 0, to: bytes.count, by: 3) {
-                let group = metrics.group(of: Self.scalar(in: bytes, at: index), context: &prefix.context)
-                prefix.counts.add(group)
+                prefix.append(
+                    Self.scalar(in: bytes, at: index),
+                    metrics: metrics,
+                    markedKana: markedKana
+                )
                 character += 1
                 if character.isMultiple(of: Self.interval) {
                     checkpoints.append(prefix)
@@ -126,8 +275,9 @@ struct EastAsianGlyphDistances: Sendable {
         try PlainHanLine.requireTime(until: deadline)
         self.text = text
         self.metrics = metrics
+        self.markedKana = markedKana
         self.checkpoints = checkpoints
-        width = metrics.distance(total: count, counts: prefix.counts)
+        width = prefix.distance(through: count, metrics: metrics)
     }
 
     /// 业务作用：从固定行首到任意真实字符端点求完整距离，只读取一个索引间隔的原文。
@@ -142,7 +292,7 @@ struct EastAsianGlyphDistances: Sendable {
         if character == count {
             return width
         }
-        return metrics.distance(total: character, counts: prefix(at: character).counts)
+        return prefix(at: character).distance(through: character, metrics: metrics)
     }
 
     /// 业务作用：裁剪发生在假名段内部时，沿原文恢复窗口起点继承的级联。
@@ -165,8 +315,11 @@ struct EastAsianGlyphDistances: Sendable {
         var prefix = checkpoints[block]
         let bytes = text.bytes(in: ByteRange(block * Self.interval * 3, character * 3))
         for index in stride(from: 0, to: bytes.count, by: 3) {
-            let group = metrics.group(of: Self.scalar(in: bytes, at: index), context: &prefix.context)
-            prefix.counts.add(group)
+            prefix.append(
+                Self.scalar(in: bytes, at: index),
+                metrics: metrics,
+                markedKana: markedKana
+            )
         }
         return prefix
     }
@@ -187,7 +340,8 @@ struct EastAsianGlyphDistances: Sendable {
         var upper = checkpoints.count
         while lower + 1 < upper {
             let middle = lower + (upper - lower) / 2
-            let distance = metrics.distance(total: middle * Self.interval, counts: checkpoints[middle].counts)
+            // 二分与块内扫描使用同一完整宽度，避免累计附标位移让命中越过原字形。
+            let distance = checkpoints[middle].distance(through: middle * Self.interval, metrics: metrics)
             if distance <= x {
                 lower = middle
             }
@@ -199,9 +353,12 @@ struct EastAsianGlyphDistances: Sendable {
         var prefix = checkpoints[lower]
         let bytes = text.bytes(in: ByteRange(character * 3, min(count, character + Self.interval) * 3))
         for index in stride(from: 0, to: bytes.count, by: 3) {
-            let group = metrics.group(of: Self.scalar(in: bytes, at: index), context: &prefix.context)
-            prefix.counts.add(group)
-            if metrics.distance(total: character + 1, counts: prefix.counts) > x {
+            prefix.append(
+                Self.scalar(in: bytes, at: index),
+                metrics: metrics,
+                markedKana: markedKana
+            )
+            if prefix.distance(through: character + 1, metrics: metrics) > x {
                 break
             }
             character += 1

@@ -634,6 +634,7 @@ extension EditorView {
                     allowsHalfwidthKana: true,
                     allowsHalfwidthKanaMarks: true,
                     allowsFullwidthKana: true,
+                    allowsFullwidthKanaMarks: true,
                     allowsHanAndKana: true,
                     allowsHangulAndKana: true
                 )
@@ -754,7 +755,7 @@ extension EditorView {
                         language: self.language?.id,
                         adjustment: self.fontZoomAdjustment
                     )
-                    // 只有当前物理行的真实级联有多种宽度时才扫描全文，沿用本次布局的取消和截止。
+                    // 多种实际步距或共用基字步距的附标需要全文索引，沿用本次布局的取消和截止。
                     let measurement: (@Sendable () throws -> PlainHanLine?)?
                     if let companion = plain.kanaCompanion {
                         if let metrics = NativeHanLineFont.mixedKana(
@@ -770,9 +771,14 @@ extension EditorView {
                             measurement = nil
                         }
                     }
-                    else if let metrics = NativeHanLineFont.fullwidthKana(from: actual, first: first)?
-                        .kanaMetrics,
-                        !metrics.isUniform
+                    else if let metrics = plain.containsFullwidthKanaMarks
+                        ? NativeFullwidthKanaFont.markedMetrics(
+                            from: actual,
+                            first: first,
+                            appearance: self.effectiveAppearance
+                        )
+                        : NativeHanLineFont.fullwidthKana(from: actual, first: first)?.kanaMetrics,
+                        !metrics.isUniform || plain.containsFullwidthKanaMarks
                     {
                         measurement = {
                             try plain.measuringFullwidthKana(with: metrics, deadline: deadline)

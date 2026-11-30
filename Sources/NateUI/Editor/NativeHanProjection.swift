@@ -150,13 +150,17 @@ struct NativeHanProjection {
         else if let plain, let first = plain.firstFullwidthKanaScalar {
             // 原文字宽索引绑定实际段首和字体证据，局部视口不能从自己的首字符推断级联。
             guard let kana = NativeHanLineFont.fullwidthKana(from: base, first: first),
-                let metrics = kana.kanaMetrics,
-                plain.fullwidthKanaMetrics == (metrics.isUniform ? nil : metrics)
+                let metrics = plain.containsFullwidthKanaMarks
+                    ? NativeFullwidthKanaFont.markedMetrics(from: base, first: first, appearance: appearance)
+                    : kana.kanaMetrics,
+                plain.fullwidthKanaMetrics
+                    == (metrics.isUniform && !plain.containsFullwidthKanaMarks ? nil : metrics)
             else {
                 return nil
             }
             source = .plain(plain, kana.advance)
-            font = kana
+            // 保留原始分解字符的字体级联，预组字形可能来自不同字体，不能用来绘制原组合。
+            font = plain.containsFullwidthKanaMarks ? nil : kana
         }
         else if let plain {
             let script: NativeHanLineFont.Script
@@ -218,28 +222,31 @@ struct NativeHanProjection {
     var includesKana: Bool {
         if case .plain(let line, _) = source {
             return line.containsHalfwidthKanaMarks || line.containsOnlyFullwidthKana
-                || line.kanaCompanion != nil
+                || line.containsFullwidthKanaMarks || line.kanaCompanion != nil
         }
         return false
     }
 
-    /// 业务作用：区分需要回到完整半角组合边缘的原文，避免系统命中返回组合内部。
+    /// 业务作用：区分需要回到完整假名组合边缘的原文，避免系统命中返回组合内部。
     /// 参数说明: 无。
-    /// 返回：原行采用已证实的单附标半角投影时为真。
-    var hasHalfwidthKanaMarks: Bool {
+    /// 返回：原行采用已证实的单附标假名投影时为真。
+    var hasKanaMarks: Bool {
         if case .plain(let line, _) = source {
-            return line.containsHalfwidthKanaMarks
+            return line.containsHalfwidthKanaMarks || line.containsFullwidthKanaMarks
         }
         return false
     }
 
-    /// 业务作用：将半角组合内部位置收束到实际能够排版的字形端点。
+    /// 业务作用：将假名组合内部位置收束到实际能够排版的字形端点。
     /// 参数说明:
     /// - character: 整行相对 UTF-16 位置。
     /// - forward: 沿后端收束时为真。
     /// 返回：所请求方向的完整字形边界；无需调整时沿用原端点。
     func kanaBoundary(at character: Int, forward: Bool) -> Int {
-        guard case .plain(let line, _) = source, line.isInsideHalfwidthKanaCluster(at: character) else {
+        guard case .plain(let line, _) = source,
+            line.isInsideHalfwidthKanaCluster(at: character)
+                || line.isInsideFullwidthKanaCluster(at: character)
+        else {
             return character
         }
         return character + (forward ? 1 : -1)
@@ -272,6 +279,23 @@ struct NativeHanProjection {
             }
             return row.provesHalfwidthKanaCarets(in: units[...], advance: advance)
         }
+        if plain.containsFullwidthKanaMarks {
+            guard let row = layout.nativeLines.first, row.lower == 0,
+                let positions = plain.fullwidthKanaMetrics?.markedCaretPositions(
+                    in: layout.content.rendered.string.utf16
+                ),
+                positions.count == row.upper + 1
+            else {
+                return false
+            }
+            let origin = row.caret(at: 0).minX
+            return positions.enumerated().allSatisfy { offset, position in
+                guard let position else {
+                    return true
+                }
+                return abs(row.caret(at: offset).minX - origin - position) < 0.04
+            }
+        }
         guard let metrics = plain.hanKanaMetrics else {
             return true
         }
@@ -298,7 +322,7 @@ struct NativeHanProjection {
         if case .tabbed(let line) = source, line.adjacentScripts != nil {
             return HanTabColumns.maximumAdjacentScriptContext
         }
-        return hasHalfwidthKanaMarks ? 2 : 0
+        return hasKanaMarks ? 2 : 0
     }
 
     /// 业务作用：使有界原生段落从能复现首字级联的实际原字开始，原正文是唯一坐标来源。
@@ -310,7 +334,7 @@ struct NativeHanProjection {
             return line.projectionStart(at: character)
         }
         // 从已存在的前一个组合起排，裁剪首字不需要把附标当作独立段首。
-        if hasHalfwidthKanaMarks {
+        if hasKanaMarks {
             return kanaBoundary(at: max(0, character - 1), forward: false)
         }
         return character

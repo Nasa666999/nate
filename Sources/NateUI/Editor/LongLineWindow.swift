@@ -284,7 +284,7 @@ final class LongLineWindow: LongLineProjection {
     /// - approximate: 由已验证前缀步距定位的相邻字符。
     /// 返回：最接近位置的原生插入点；等距时选前一个真实端点。
     private func nearestInsertion(to x: CGFloat, around approximate: Int) -> Int {
-        let usesClusters = combining != nil || han?.hasHalfwidthKanaMarks == true
+        let usesClusters = combining != nil || han?.hasKanaMarks == true
         let following = clusterBoundary(at: min(characterCount, approximate + 1), forward: true)
         guard ensureColumn(approximate), ensureColumn(following) else {
             return 0
@@ -436,7 +436,7 @@ final class LongLineWindow: LongLineProjection {
             // 窗口从真实停靠位起排，局部 Tab 才与完整逻辑行共享同一原生制表网格。
             lower = tabs.offset(atOrBefore: startColumn - startColumn % tabs.tabWidth) ?? 0
         }
-        if combining != nil || han?.hasHalfwidthKanaMarks == true {
+        if combining != nil || han?.hasKanaMarks == true {
             // 窗口切边必须落在组合字形两侧，独立布局才不会将方才的附标当作另一字形。
             lower = clusterBoundary(at: lower, forward: false)
             let requiredEnd = clusterBoundary(at: column, forward: true)

@@ -13,6 +13,12 @@ struct HalfwidthKanaContent: Sendable {
     let hasMarks: Bool
 }
 
+struct FullwidthKanaContent: Sendable {
+    let first: UInt16
+    let last: UInt16
+    let hasMarks: Bool
+}
+
 /// 不可变节点允许快照和历史共享正文；仅修改路径上的节点需要重新建立。
 final class PieceNode: Sendable {
     let identity = UUID()
@@ -35,6 +41,7 @@ final class PieceNode: Sendable {
     let independentHalfwidthKana: Bool
     let halfwidthKanaContent: HalfwidthKanaContent?
     let independentFullwidthKana: Bool
+    let fullwidthKanaContent: FullwidthKanaContent?
     let eastAsianLineContent: EastAsianLineContent?
     let horizontalASCIIWhitespace: Bool
     let onlyASCIITabs: Bool
@@ -79,8 +86,9 @@ final class PieceNode: Sendable {
         halfwidthKanaContent =
             mayHaveThreeByteStride && bytes.first == 239 ? Self.inspectHalfwidthKana(bytes[...]) : nil
         independentHalfwidthKana = halfwidthKanaContent?.hasMarks == false
-        independentFullwidthKana =
-            mayHaveThreeByteStride && bytes.first == 227 && Self.onlyFullwidthKana(bytes[...])
+        fullwidthKanaContent =
+            mayHaveThreeByteStride && bytes.first == 227 ? Self.inspectFullwidthKana(bytes[...]) : nil
+        independentFullwidthKana = fullwidthKanaContent?.hasMarks == false
         if ideographs == false, !bytes.isEmpty {
             eastAsianLineContent = .han
         }
@@ -136,6 +144,19 @@ final class PieceNode: Sendable {
             halfwidthKanaContent = nil
         }
         independentFullwidthKana = left.independentFullwidthKana && right.independentFullwidthKana
+        if let before = left.fullwidthKanaContent, let after = right.fullwidthKanaContent,
+            !PlainHanLine.isFullwidthKanaMark(after.first)
+                || PlainHanLine.permitsFullwidthKanaMark(after.first, after: before.last)
+        {
+            fullwidthKanaContent = FullwidthKanaContent(
+                first: before.first,
+                last: after.last,
+                hasMarks: before.hasMarks || after.hasMarks
+            )
+        }
+        else {
+            fullwidthKanaContent = nil
+        }
         if let before = left.eastAsianLineContent, let after = right.eastAsianLineContent {
             eastAsianLineContent = before.union(after)
         }
@@ -227,19 +248,46 @@ final class PieceNode: Sendable {
     /// - bytes: 端点已经通过 UTF-8 校验的完整叶片范围。
     /// 返回：非空且每个原标量都属于固定步距可能支持的全角假名集合时为真。
     static func onlyFullwidthKana(_ bytes: ArraySlice<UInt8>) -> Bool {
+        inspectFullwidthKana(bytes)?.hasMarks == false
+    }
+
+    /// 业务作用：确认全角假名或已知分解字形的原顺序，保留跨下一个分块复验所需的原边缘。
+    /// 参数说明:
+    /// - bytes: 源分块上已经验证的完整 UTF-8 标量。
+    /// 返回：全角假名和已知基字附标组合的证明；分块开端的附标须检查左邻分块。
+    static func inspectFullwidthKana(_ bytes: ArraySlice<UInt8>) -> FullwidthKanaContent? {
         guard !bytes.isEmpty, bytes.count.isMultiple(of: 3) else {
-            return false
+            return nil
         }
+        var first: UInt16?
+        var previous: UInt16 = 0
+        var hasMarks = false
         for index in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
             guard bytes[index] == 227 else {
-                return false
+                return nil
             }
-            let scalar = Self.fullwidthKanaScalar(second: bytes[index + 1], third: bytes[index + 2])
-            guard PlainHanLine.usesFullwidthKana(scalar) else {
-                return false
+            let scalar = fullwidthKanaScalar(second: bytes[index + 1], third: bytes[index + 2])
+            if PlainHanLine.isFullwidthKanaMark(scalar) {
+                // 已知字形只能有一个该基字允许的附标，不能把重复附标借用为同一排版模式。
+                guard first == nil || PlainHanLine.permitsFullwidthKanaMark(scalar, after: previous) else {
+                    return nil
+                }
+                hasMarks = true
             }
+            else if !PlainHanLine.usesFullwidthKana(scalar) {
+                return nil
+            }
+            first = first ?? scalar
+            previous = scalar
         }
-        return true
+        guard let first else {
+            return nil
+        }
+        return FullwidthKanaContent(
+            first: first,
+            last: previous,
+            hasMarks: hasMarks
+        )
     }
 
     /// 业务作用：直接从不可变正文的三个实际字节取得假名原标量，避免文本重编码改变字形索引。

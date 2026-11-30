@@ -497,7 +497,7 @@ public struct ASCIIWordWrapIndex: Sendable {
     ) throws {
         // 韩文和假名有各自的字体与断行条件，不能沿用汉字的标点模型。
         guard !han.containsHangulSyllables, !han.containsOnlyHalfwidthKana, !han.containsHalfwidthKanaMarks,
-            !han.containsOnlyFullwidthKana, !han.containsHanAndKana
+            !han.containsOnlyFullwidthKana, !han.containsFullwidthKanaMarks, !han.containsHanAndKana
         else {
             return nil
         }

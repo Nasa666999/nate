@@ -8,6 +8,15 @@ struct NativeFullwidthKanaFont {
     let rendering: NativeEastAsianGlyphFont
     private static var profiles: [NSFont: [UInt16: Self]] = [:]
 
+    private struct MarkedProof: Hashable {
+        let font: NSFont
+        let first: UInt16
+        let appearance: NSAppearance.Name
+    }
+
+    private static var markedProfiles: [MarkedProof: FullwidthKanaMetrics] = [:]
+    private static var rejectedMarkedProfiles: Set<MarkedProof> = []
+
     /// 业务作用：复用同一基础字体和物理段首标量的原生级联证据。
     /// 参数说明:
     /// - base: 实际主题与字号所用的基础字体。
@@ -25,6 +34,106 @@ struct NativeFullwidthKanaFont {
         return measured[first]
     }
 
+    /// 业务作用：从当前原生 AppKit 环境确认分解假名的真实步距，继承实际视图的字体与外观。
+    /// 参数说明:
+    /// - base: 当前视图正在使用的实际基础字体。
+    /// - first: 完整物理行的原始首字符。
+    /// - appearance: 当前显示环境的原生视图外观。
+    /// 返回：已验证全部分解组合并可重用的实际度量；环境或字形证据不足时为空。
+    static func markedMetrics(from base: NSFont, first: UInt16, appearance: NSAppearance)
+        -> FullwidthKanaMetrics?
+    {
+        let key = MarkedProof(font: base, first: first, appearance: appearance.name)
+        if let metrics = markedProfiles[key] {
+            return metrics
+        }
+        guard !rejectedMarkedProfiles.contains(key), let ordinary = resolve(from: base, first: first)?.metrics
+        else {
+            return nil
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        let measured = measureMarks(
+            from: base,
+            first: first,
+            appearance: appearance,
+            ordinary: ordinary,
+            deadline: deadline
+        )
+        // 临时超时不能成为字体不适用的证据，下次布局仍可重新测量。
+        guard ContinuousClock.now < deadline else {
+            return nil
+        }
+        if let measured {
+            if markedProfiles.count >= 32 {
+                markedProfiles.removeAll()
+            }
+            markedProfiles[key] = measured
+        }
+        else {
+            if rejectedMarkedProfiles.count >= 32 {
+                rejectedMarkedProfiles.removeAll()
+            }
+            rejectedMarkedProfiles.insert(key)
+        }
+        return measured
+    }
+
+    /// 业务作用：用实际 TextKit 字形片段核对同一分解组合，不以预组字体或脱离窗口的字体推断替代。
+    /// 参数说明:
+    /// - font: 当前真实基础字体。
+    /// - first: 完整原始物理行的首标量。
+    /// - appearance: 当前实窗使用的原生外观。
+    /// - ordinary: 已通过实际级联证明的独立基字步距。
+    /// - deadline: 本次原生字体测量的共同截止。
+    /// 返回：同一组合能在真实段首及当前允许的相邻字形中复现宽度时得到完整度量。
+    private static func measureMarks(
+        from font: NSFont,
+        first: UInt16,
+        appearance: NSAppearance,
+        ordinary: FullwidthKanaMetrics,
+        deadline: ContinuousClock.Instant
+    ) -> FullwidthKanaMetrics? {
+        let head = String(decoding: [first], as: UTF16.self)
+        var advances: [FullwidthKanaMetrics.MarkedKana: Double] = [:]
+        for pair in FullwidthKanaMetrics.supportedMarkedKana {
+            // 缺少任一实测组合时不能试用其它相似字形宽度，避免误交付后继光标位置。
+            guard ContinuousClock.now < deadline else {
+                return nil
+            }
+            let cluster = String(decoding: [pair.base, pair.mark], as: UTF16.self)
+            var widths: [Double] = []
+            let contexts =
+                pair.base == first
+                ? [("", "あ"), (head, ""), (head + "ア", "ぁ"), (head + "う\u{3099}", "カ")]
+                : [(head, ""), (head + "ア", "ぁ"), (head + "う\u{3099}", "カ")]
+            for (before, after) in contexts {
+                let text = PieceTree(before + cluster + after)
+                let candidate = LineLayout(
+                    snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: text),
+                    range: ByteRange(0, text.byteCount),
+                    font: font,
+                    width: 64_000,
+                    tokens: [],
+                    rtl: false,
+                    appearance: appearance,
+                    nativeASCII: true
+                )
+                let lower = before.utf16.count
+                guard candidate.isSingleVisualLine else {
+                    return nil
+                }
+                widths.append(Double(candidate.caret(at: lower + 2).minX - candidate.caret(at: lower).minX))
+            }
+            guard let canonicalWidth = widths.first, canonicalWidth.isFinite,
+                widths.allSatisfy({ abs($0 - canonicalWidth) < 0.000_000_01 })
+            else {
+                return nil
+            }
+            advances[pair] = canonicalWidth
+        }
+        return ordinary.measuringMarks(advances)
+    }
+
     /// 业务作用：逐个确认真实段首对全角假名字形的级联影响，并让等效的段首共享完整证明。
     /// 参数说明:
     /// - base: 当前实际基础字体。
@@ -34,7 +143,9 @@ struct NativeFullwidthKanaFont {
         var accepted: [UInt16: Self] = [:]
         var contexts: [(glyphs: [NativeEastAsianGlyphFont.Glyph], layout: Self?)] = []
         for (index, first) in characters.enumerated() {
-            guard let reference = NativeEastAsianGlyphFont.glyphs([first] + characters, from: base), let firstGlyph = reference.first else {
+            guard let reference = NativeEastAsianGlyphFont.glyphs([first] + characters, from: base),
+                let firstGlyph = reference.first
+            else {
                 continue
             }
             let alphabet = Array(reference.dropFirst())
@@ -54,7 +165,12 @@ struct NativeFullwidthKanaFont {
             guard contexts.count < 4 else {
                 continue
             }
-            let proof = measureContext(first: first, firstFont: firstGlyph.font, alphabet: alphabet, base: base)
+            let proof = measureContext(
+                first: first,
+                firstFont: firstGlyph.font,
+                alphabet: alphabet,
+                base: base
+            )
             contexts.append((alphabet, proof))
             accepted[first] = proof
         }
@@ -89,9 +205,13 @@ struct NativeFullwidthKanaFont {
         guard let metrics = FullwidthKanaMetrics(advances: advances) else {
             return nil
         }
-        guard let rendering = NativeEastAsianGlyphFont(
-            base: base, alphabet: PlainHanLine.fullwidthKanaScalars, shapes: alphabet
-        ) else {
+        guard
+            let rendering = NativeEastAsianGlyphFont(
+                base: base,
+                alphabet: PlainHanLine.fullwidthKanaScalars,
+                shapes: alphabet
+            )
+        else {
             return nil
         }
         let layout = Self(
@@ -124,10 +244,11 @@ struct NativeFullwidthKanaFont {
             (0x3071, 0x30D1),
             (0x30FC, 0x30A2),
         ]
-        return characters + contexts.flatMap { before, after in
-            characters.flatMap { character in
-                [before, character, after]
+        return characters
+            + contexts.flatMap { before, after in
+                characters.flatMap { character in
+                    [before, character, after]
+                }
             }
-        }
     }
 }

@@ -8,6 +8,7 @@ public struct PlainHanLine: Sendable {
     public let containsOnlyHalfwidthKana: Bool
     public let containsHalfwidthKanaMarks: Bool
     public let containsOnlyFullwidthKana: Bool
+    public let containsFullwidthKanaMarks: Bool
     public enum KanaCompanion: Sendable, Equatable, Hashable {
         case han
         case hangul
@@ -32,6 +33,8 @@ public struct PlainHanLine: Sendable {
     public static let fullwidthKanaScalars = fullwidthKanaRanges.flatMap {
         Array($0)
     }
+    static let voicedKanaBases = Set("かきくけこさしすせそたちつてとはひふへほうカキクケコサシスセソタチツテトハヒフヘホウワヰヱヲ".utf16)
+    static let semivoicedKanaBases = Set("はひふへほハヒフヘホ".utf16)
     public static let basicHanScalars = Array(UInt16(0x4E00)...UInt16(0x9FFF))
     public static let precomposedHangulScalars = Array(UInt16(0xAC00)...UInt16(0xD7A3))
     static let hanAndKanaScalars = fullwidthKanaScalars + basicHanScalars
@@ -49,6 +52,7 @@ public struct PlainHanLine: Sendable {
     /// - allowsHalfwidthKana: 当前视口可以为纯半角假名单独确认实际级联和独立字形。
     /// - allowsHalfwidthKanaMarks: 当前横向视口保留单附标的完整组合及实际原生位置。
     /// - allowsFullwidthKana: 当前视口可以为纯全角假名单独确认实际级联和独立字形。
+    /// - allowsFullwidthKanaMarks: 当前横向视口能复验全角基字与已知分解附标的原生位置。
     /// - allowsHanAndKana: 当前视口会确认基本汉字与全角假名共用的实际级联和步距。
     /// - allowsHangulAndKana: 当前视口会确认预组韩文与全角假名共用的实际级联和步距。
     /// 返回：原标量、已启用的完整组合与有界查找证据；未知组合、方向控制和超限正文不能取得此布局资格。
@@ -59,6 +63,7 @@ public struct PlainHanLine: Sendable {
         allowsHalfwidthKana: Bool = false,
         allowsHalfwidthKanaMarks: Bool = false,
         allowsFullwidthKana: Bool = false,
+        allowsFullwidthKanaMarks: Bool = false,
         allowsHanAndKana: Bool = false,
         allowsHangulAndKana: Bool = false
     ) throws {
@@ -80,6 +85,11 @@ public struct PlainHanLine: Sendable {
             && kanaEvidence?.hasMarks == true && kanaEvidence?.startsWithMark == false
         let onlyHalfwidthKana = allowsHalfwidthKana && slice.root.independentHalfwidthKana
         let onlyFullwidthKana = allowsFullwidthKana && slice.root.independentFullwidthKana
+        let hasFullwidthKanaMarks =
+            allowsFullwidthKana && allowsFullwidthKanaMarks
+            && slice.root.fullwidthKanaContent.map {
+                $0.hasMarks && !Self.isFullwidthKanaMark($0.first)
+            } == true
         let companion: KanaCompanion?
         if allowsHanAndKana && slice.root.eastAsianLineContent == [.han, .kana] {
             companion = .han
@@ -91,7 +101,7 @@ public struct PlainHanLine: Sendable {
             companion = nil
         }
         if onlyIdeographs || onlyHangul || onlyHalfwidthKana || hasHalfwidthKanaMarks || onlyFullwidthKana
-            || companion != nil
+            || hasFullwidthKanaMarks || companion != nil
         {
             // 固定三字节宽度已由不可变节点确认，可跳过逐块构建检查点，仍保留同一正文和时限门禁。
             try Self.requireTime(until: deadline)
@@ -104,6 +114,7 @@ public struct PlainHanLine: Sendable {
             containsOnlyHalfwidthKana = onlyHalfwidthKana
             containsHalfwidthKanaMarks = hasHalfwidthKanaMarks
             containsOnlyFullwidthKana = onlyFullwidthKana
+            containsFullwidthKanaMarks = hasFullwidthKanaMarks
             kanaCompanion = companion
             containsHangulSyllables = onlyHangul || companion == .hangul
             containsExtendedIdeographs = slice.root.extendedIdeographs
@@ -199,6 +210,7 @@ public struct PlainHanLine: Sendable {
         containsOnlyHalfwidthKana = false
         containsHalfwidthKanaMarks = false
         containsOnlyFullwidthKana = false
+        containsFullwidthKanaMarks = false
         kanaCompanion = nil
         containsHangulSyllables = needsHangulFont
         self.containsExtendedIdeographs = containsExtendedIdeographs
@@ -220,13 +232,46 @@ public struct PlainHanLine: Sendable {
         return lastByte == 158 || lastByte == 159
     }
 
+    /// 业务作用：从原始全角假名的 UTF-16 端点辨认分解附标，以便裁剪和命中只使用完整字形两边。
+    /// 参数说明:
+    /// - character: 行首起算的 UTF-16 端点。
+    /// 返回：当前端点恰好位于可用全角基字与附标之间时为真。
+    public func isInsideFullwidthKanaCluster(at character: Int) -> Bool {
+        guard containsFullwidthKanaMarks, character > 0, character < characterCount,
+            let second = text.byte(at: character * 3 + 1), let third = text.byte(at: character * 3 + 2)
+        else {
+            return false
+        }
+        return Self.isFullwidthKanaMark(PieceNode.fullwidthKanaScalar(second: second, third: third))
+    }
+
+    /// 业务作用：区分会与全角基字同一排版的两个附标，不把独立的浊音符号误并入当前字形。
+    /// 参数说明:
+    /// - scalar: 原文 UTF-16 单元。
+    /// 返回：U+3099 或 U+309A 时为真。
+    static func isFullwidthKanaMark(_ scalar: UInt16) -> Bool {
+        scalar == 0x3099 || scalar == 0x309A
+    }
+
+    /// 业务作用：只允许已知全角分解组合进入完整字形宽度的字体复验。
+    /// 参数说明:
+    /// - mark: 原始附标。
+    /// - base: 实际紧邻在前的假名基字。
+    /// 返回：两者属于已知全角分解组合时为真。
+    static func permitsFullwidthKanaMark(_ mark: UInt16, after base: UInt16) -> Bool {
+        if mark == 0x3099 {
+            return voicedKanaBases.contains(base)
+        }
+        return mark == 0x309A && semivoicedKanaBases.contains(base)
+    }
+
     /// 业务作用：为已确认同一字形类别的纯正文复用原字节比例与固定断点。
     /// 参数说明: 无。
     /// 返回：已确认的三字节原文按标量定位，半角附标的内部端点依然不作为独立字形边界。
     public var hasFixedByteStride: Bool {
         containsOnlyUnifiedIdeographs || containsOnlyHangulSyllables
             || containsOnlyHalfwidthKana || containsHalfwidthKanaMarks || containsOnlyFullwidthKana
-            || kanaCompanion != nil
+            || containsFullwidthKanaMarks || kanaCompanion != nil
     }
 
     /// 业务作用：保留已有汉字和假名断行入口的专用资格。
@@ -255,18 +300,19 @@ public struct PlainHanLine: Sendable {
         with metrics: FullwidthKanaMetrics,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard containsOnlyFullwidthKana else {
+        guard containsOnlyFullwidthKana || containsFullwidthKanaMarks else {
             return nil
         }
         try Self.requireTime(until: deadline)
         var measured = self
-        if metrics.isUniform {
+        if metrics.isUniform && !containsFullwidthKanaMarks {
             measured.glyphDistances = nil
         }
         else {
             measured.glyphDistances = try EastAsianGlyphDistances(
                 text: text,
                 metrics: metrics.glyphs,
+                markedKana: containsFullwidthKanaMarks ? metrics : nil,
                 deadline: deadline
             )
         }
@@ -277,10 +323,10 @@ public struct PlainHanLine: Sendable {
     /// 参数说明: 无。
     /// 返回：该行已固定的双步距度量，固定步距行为空。
     public var fullwidthKanaMetrics: FullwidthKanaMetrics? {
-        guard containsOnlyFullwidthKana, let glyphDistances else {
+        guard containsOnlyFullwidthKana || containsFullwidthKanaMarks, let glyphDistances else {
             return nil
         }
-        return FullwidthKanaMetrics(glyphs: glyphDistances.metrics)
+        return glyphDistances.markedKana ?? FullwidthKanaMetrics(glyphs: glyphDistances.metrics)
     }
 
     /// 业务作用：为汉字与全角假名混排行保留按实际段首测得的前缀宽度。
@@ -354,7 +400,7 @@ public struct PlainHanLine: Sendable {
     /// 参数说明: 无。
     /// 返回：已确认的纯全角假名物理行的首个原标量，其它行为空。
     public var firstFullwidthKanaScalar: UInt16? {
-        guard containsOnlyFullwidthKana else {
+        guard containsOnlyFullwidthKana || containsFullwidthKanaMarks else {
             return nil
         }
         let first = text.bytes(in: ByteRange(0, 3))
