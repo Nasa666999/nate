@@ -54,7 +54,7 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
         .TabMeasurement?
     {
         if firstStop == nil, !text.utf8.contains(9) {
-            // 无真实 Tab 的隔离片段复用同一不可变方向样式，以原字体和全部原字节验证接缝。
+            // 无实际 Tab 的方向片段复用同一不可变段落样式，以原字体和全部原字节验证接缝。
             return measure(directionalText(text), boundaries: boundaries)
         }
         let style = NSMutableParagraphStyle()
@@ -80,7 +80,7 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
     /// 参数说明:
     /// - requests: 同一逻辑行中需要复验的有限原文片段及其原插入点。
     /// 返回：按原请求顺序交付原生度量，任一片段缺少证据时相应位置为空。
-    func measureIsolatedContexts(_ requests: [ArabicLineIndex.ContextRequest]) -> [ArabicLineIndex
+    func measureDirectionalContexts(_ requests: [ArabicLineIndex.ContextRequest]) -> [ArabicLineIndex
         .TabMeasurement?]
     {
         let shapes = OSAllocatedUnfairLock(

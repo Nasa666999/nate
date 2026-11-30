@@ -97,12 +97,13 @@ public struct ArabicLineIndex: Sendable {
     public let anchors: [Anchor]
     public let hasMixedDirection: Bool
     public let includesDirectionalIsolates: Bool
+    public let includesDirectionalEmbeddings: Bool
     public let rightOverhang: Double
     private let tabInterval: Double?
     private let identity: UUID
     private static let targetCharacters = 2048
     private static let targetTabbedCharacters = 256
-    private static let targetIsolatedCharacters = 1024
+    private static let targetDirectionalCharacters = 1024
     private static let contextBatchSize = 8
     private static let contextWords = 3
     private static let maximumMixedSectionCharacters = 8192
@@ -118,7 +119,8 @@ public struct ArabicLineIndex: Sendable {
     /// - deadline: 资格验证与全部整形衡量共同使用的截止。
     /// - permitsLatinAndDigits: 允许横向窗口保留拉丁字母、数字及支持的数字标点。
     /// - permitsDirectionalIsolates: 调用方会按真实原文恢复完整隔离及其外部方向时为真。
-    /// - tabs: 当前字体的实际制表间距，以及可复验完整制表或隔离上下文的测量器。
+    /// - permitsDirectionalEmbeddings: 调用方会保留以 PDF 闭合的嵌入和覆盖范围时为真。
+    /// - tabs: 当前字体的实际制表间距，以及可复验完整制表或显式方向上下文的测量器。
     /// - measureIndependentContexts: 可选的原生批量测量器，只接收不依赖制表相位的原文。
     /// - measure: 原生字形工具，第二参数为复验接缝所在的逻辑 UTF-16 位置。
     /// 返回：所有分段与相邻位置均能复现时提供完整索引，未知方向、组合或字体时为空。
@@ -128,6 +130,7 @@ public struct ArabicLineIndex: Sendable {
         deadline: ContinuousClock.Instant,
         permitsLatinAndDigits: Bool = false,
         permitsDirectionalIsolates: Bool = false,
+        permitsDirectionalEmbeddings: Bool = false,
         tabs: (interval: Double, measure: (String, [Int], Double?) -> TabMeasurement?)? = nil,
         measureIndependentContexts: (([ContextRequest]) -> [TabMeasurement?])? = nil,
         measure: (String, Int?) -> Measurement?
@@ -142,9 +145,9 @@ public struct ArabicLineIndex: Sendable {
                 permitsPairedPunctuation: permitsLatinAndDigits,
                 permitsTabs: tabs != nil,
                 permitsDirectionalIsolates: permitsDirectionalIsolates,
-                permitsDirectionalEmbeddings: false,
+                permitsDirectionalEmbeddings: permitsDirectionalEmbeddings,
                 tabAnchorCharacters: Self.targetTabbedCharacters,
-                directionalAnchorCharacters: Self.targetIsolatedCharacters
+                directionalAnchorCharacters: Self.targetDirectionalCharacters
             )
         else {
             return nil
@@ -154,8 +157,9 @@ public struct ArabicLineIndex: Sendable {
         characterCount = boundaries[boundaries.count - 1].character
         hasMixedDirection = evidence.mixed
         includesDirectionalIsolates = evidence.isolates
+        includesDirectionalEmbeddings = evidence.embeddings
         identity = source.sourceIdentity
-        if evidence.tabbed || evidence.isolates {
+        if evidence.tabbed || evidence.isolates || evidence.embeddings {
             guard let tabs, tabs.interval.isFinite, tabs.interval > 0,
                 let confirmed = try Self.contextAnchors(
                     in: source,
@@ -243,7 +247,7 @@ public struct ArabicLineIndex: Sendable {
         self.anchors = anchors
     }
 
-    /// 业务作用：为制表或隔离范围建立横向索引，保留断点前后真实强词及其实际原生方向。
+    /// 业务作用：为制表或显式方向范围建立横向索引，保留断点前后真实强词及其实际原生方向。
     /// 参数说明:
     /// - source: 当前物理行所属的不可变原文。
     /// - boundaries: 原字节和强方向已确认的连续切分端点。
@@ -273,7 +277,7 @@ public struct ArabicLineIndex: Sendable {
             try requireTime(until: deadline)
             if interval == nil, let measureIndependentContexts, ordinal.isMultiple(of: contextBatchSize) {
                 let upper = min(boundaries.count - 1, ordinal + contextBatchSize)
-                // 无真实 Tab 的隔离片段没有前段相位依赖。先测一组原文，后续仍按顺序复验每个实际接缝。
+                // 无真实 Tab 的片段可以独立整形。先测一组原文，再沿原顺序复验每个接缝。
                 guard
                     premeasureContexts(
                         in: source,
@@ -362,7 +366,7 @@ public struct ArabicLineIndex: Sendable {
         return (anchors, rightOverhang)
     }
 
-    /// 业务作用：在有限原文窗口内预取独立隔离度量，避免把逐段整形附加到接缝发布顺序。
+    /// 业务作用：在有限原文窗口内预取独立方向度量，减少接缝验证前等待原生整形的时间。
     /// 参数说明:
     /// - source: 拥有所有输入端点的同一不可变正文。
     /// - boundaries: 原文强方向已经核定的合法原文边界。
@@ -446,18 +450,20 @@ public struct ArabicLineIndex: Sendable {
         return (ContextRequest(text: text, positions: positions), tail > end.byte ? tail : nil)
     }
 
-    /// 业务作用：保留分界后的实际阿拉伯词，使制表或隔离边缘沿完整段落的上下文整形。
+    /// 业务作用：保留分界后的实际阿拉伯词，使制表及显式方向边缘沿完整段落的上下文整形。
     /// 参数说明:
     /// - source: 含字节位置的原文。
     /// - boundary: 已从强阿拉伯字母起步的原分界。
     /// - terminal: 原物理行实际末端。
-    /// 返回：原词的尾端，位于分隔符、后续隔离边界或物理行末。
+    /// 返回：原词的尾端，位于分隔符、后续方向边界或物理行末。
     private static func contextEnd(in source: PieceTree, from boundary: Int, through terminal: Int) -> Int {
         var end = boundary
         while end < terminal, let byte = source.byte(at: end), byte != 32, byte != 9 {
             // 保留开始于强字母的真实词头，避免证据附带一个无法在当前片段闭合的方向范围。
-            if byte == 0xE2, terminal - end >= 3, source.byte(at: end + 1) == 0x81,
-                let last = source.byte(at: end + 2), (0xA6...0xA9).contains(last)
+            if byte == 0xE2, terminal - end >= 3, let second = source.byte(at: end + 1),
+                let third = source.byte(at: end + 2),
+                directionalScope(second: second, third: third, permitsIsolates: true, permitsEmbeddings: true)
+                    != nil
             {
                 break
             }

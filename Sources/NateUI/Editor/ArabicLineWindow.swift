@@ -580,7 +580,8 @@ final class ArabicLineWindow: VisualLineProjection {
                 let measured = NativeArabicDirectionBand.measure(
                     in: native,
                     row: row,
-                    retainsDirectionalIsolates: index.includesDirectionalIsolates
+                    retainsDirectionalControls: index.includesDirectionalIsolates
+                        || index.includesDirectionalEmbeddings
                 )
             else {
                 return nil

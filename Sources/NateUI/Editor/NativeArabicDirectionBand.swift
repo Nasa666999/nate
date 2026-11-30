@@ -12,13 +12,13 @@ struct NativeArabicDirectionBand {
     /// 参数说明:
     /// - document: 与实际阿拉伯文屏幕片段对应的 TextKit 段落。
     /// - row: 当前片段中已经复验的单条原生视觉行。
-    /// - retainsDirectionalIsolates: 片段可能包含完整隔离及零宽控制字符的原生停靠。
+    /// - retainsDirectionalControls: 片段可能包含显式方向控制字符及其零宽停靠位置。
     /// 返回：视觉位置与原始 UTF-16 的映射；字体、宽度或方向证据不符时为空。
     @MainActor
     static func measure(
         in document: LineLayout,
         row: NativeLineGeometry,
-        retainsDirectionalIsolates: Bool = false
+        retainsDirectionalControls: Bool = false
     ) -> [Self]? {
         let line = CTLineCreateWithAttributedString(document.content.rendered)
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
@@ -32,7 +32,7 @@ struct NativeArabicDirectionBand {
         var bands: [Self] = []
         bands.reserveCapacity(CTLineGetGlyphCount(line))
         let origin = row.bounds.minX + CGFloat(trailing)
-        let source = retainsDirectionalIsolates ? Array(document.content.rendered.string.utf16) : []
+        let source = retainsDirectionalControls ? Array(document.content.rendered.string.utf16) : []
         var checkedRTL = false
         var checkedLTR = false
         for run in runs {
@@ -72,11 +72,12 @@ struct NativeArabicDirectionBand {
                     let hit = row.character(at: CGPoint(x: (left + right) / 2, y: row.bounds.midY))
                     var agrees = (index...limit).contains(hit)
                     if !agrees {
-                        // 隔离边界处的真实鼠标命中可能落到零宽控制符。改用当前字形内部的其它点，或以同方向后续字形验证。
+                        // 控制符旁的真实鼠标命中可能落到零宽边界。改用当前字形内部的其它点，或以同方向后续字形验证。
                         guard
                             [index - 1, index, limit, end, hit - 1, hit].contains(where: {
                                 source.indices.contains($0)
-                                    && ArabicLineIndex.directionalIsolateDepthChange(source[$0]) != 0
+                                    && (ArabicLineIndex.directionalIsolateDepthChange(source[$0]) != 0
+                                        || ArabicLineIndex.directionalEmbeddingDepthChange(source[$0]) != 0)
                             })
                         else {
                             return nil
