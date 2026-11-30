@@ -571,18 +571,23 @@ final class ArabicLineWindow: VisualLineProjection {
         var lowerRow = requested.lowerBound
         var upperRow = requested.upperBound
         let original = index.measuredContext(for: requested)
-        // 真实视觉行可以从连写词内部开始。把窗口两端推至原空格，保留窄容器中相邻视觉行的字形语境。
+        // 视觉行可能落在连写词或括号对内部。向两侧保留原词和整对括号，让实际连写与镜像继续使用原方向。
         while lowerRow > original.rows.lowerBound,
-            !ArabicSoftWrapIndex.hasStableStart(
-                in: snapshot.text,
-                at: originUTF16 + index.rows[lowerRow - 1].upper,
-                mixed: index.hasMixedDirection
-            )
+            index.rows[lowerRow - 1].openPairAfter
+                || !ArabicSoftWrapIndex.hasStableStart(
+                    in: snapshot.text,
+                    at: originUTF16 + index.rows[lowerRow - 1].upper,
+                    mixed: index.hasMixedDirection
+                )
         {
             lowerRow -= 1
         }
         while upperRow < index.rows.count - 1,
-            !ArabicSoftWrapIndex.followsSpace(in: snapshot.text, at: originUTF16 + index.rows[upperRow].upper)
+            index.rows[upperRow].openPairAfter
+                || !ArabicSoftWrapIndex.followsSpace(
+                    in: snapshot.text,
+                    at: originUTF16 + index.rows[upperRow].upper
+                )
         {
             upperRow += 1
         }

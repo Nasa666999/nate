@@ -866,7 +866,8 @@ extension EditorView {
                 range: key.range,
                 deadline: deadline,
                 permitsLatinAndDigits: true,
-                permitsNumericPunctuation: true
+                permitsNumericPunctuation: true,
+                permitsPairedPunctuation: true
             )
         }
         let evidence = try await withTaskCancellationHandler(
@@ -888,6 +889,7 @@ extension EditorView {
             range: key.range,
             boundaries: evidence.boundaries,
             hasMixedDirection: evidence.mixed,
+            protectsPairedPunctuation: evidence.pairedPunctuation,
             deadline: deadline
         ) { range in
             LineLayout(

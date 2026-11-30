@@ -504,6 +504,21 @@ public struct ArabicLineIndex: Sendable {
             || scalar == 0x060C || (0x066A...0x066C).contains(scalar) || scalar == 0x2212
     }
 
+    /// 业务作用：让软换行沿已确认的原文括号范围恢复完整双向配对。
+    /// 参数说明:
+    /// - scalar: 真实原文中的一个 UTF-16 单元。
+    /// 返回：支持的开括号为一、闭括号为负一，其它原字形不改变配对上下文。
+    public static func pairedPunctuationDepthChange(_ scalar: UInt16) -> Int {
+        guard scalar < 128 else {
+            return 0
+        }
+        let byte = UInt8(scalar)
+        if asciiBracketPairs[byte] != nil {
+            return 1
+        }
+        return asciiBracketClosers.contains(byte) ? -1 : 0
+    }
+
     /// 业务作用：在保留真实阿拉伯文上下文时，区分强方向字母、附标及数字。
     /// 参数说明:
     /// - scalar: 当前原文的 Unicode 标量。

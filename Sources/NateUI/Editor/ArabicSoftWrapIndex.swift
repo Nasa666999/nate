@@ -6,6 +6,7 @@ struct ArabicSoftWrapIndex: Sendable {
         let upper: Int
         let leading: CGFloat
         let trailing: CGFloat
+        let openPairAfter: Bool
     }
 
     struct MeasuredSegment: Sendable {
@@ -32,6 +33,7 @@ struct ArabicSoftWrapIndex: Sendable {
     /// - range: 原始物理行正文范围。
     /// - boundaries: 同一正文中经确认的原文空格边界。
     /// - hasMixedDirection: 原物理行包含经确认的拉丁字串和数字。
+    /// - protectsPairedPunctuation: 原文含完整括号对，裁剪不能拆开原配对的作用域。
     /// - deadline: 原文确认、原生排版与接缝复验共用的截止。
     /// - layout: 使用当前字体、方向和容器排版有界窗口的实际 TextKit 调用。
     /// 返回：完整视觉行及原文定位；原文、时间及接缝证据不足时不交付部分索引。
@@ -41,6 +43,7 @@ struct ArabicSoftWrapIndex: Sendable {
         range: ByteRange,
         boundaries: [ArabicLineIndex.Boundary],
         hasMixedDirection: Bool = false,
+        protectsPairedPunctuation: Bool = false,
         deadline: ContinuousClock.Instant,
         layout: (ByteRange) -> LineLayout
     ) async throws -> Self? {
@@ -58,7 +61,7 @@ struct ArabicSoftWrapIndex: Sendable {
         var overlap = 0
         var previous: LineLayout?
         var previousStart = 0
-        var measurements: [Data: (layout: LineLayout, preservesWords: Bool)] = [:]
+        var measurements: [Data: (layout: LineLayout, preservesWords: Bool, openPairs: [Bool])] = [:]
         var continuationStarts: [Data: Int] = [:]
         var cachedCharacters = 0
         while before < end.character {
@@ -77,7 +80,7 @@ struct ArabicSoftWrapIndex: Sendable {
                 return nil
             }
             let source = ByteRange(a, cut.byte)
-            let measurement: (layout: LineLayout, preservesWords: Bool)
+            let measurement: (layout: LineLayout, preservesWords: Bool, openPairs: [Bool])
             let key = Data(snapshot.text.text(in: source).utf8)
             if let cached = measurements[key] {
                 measurement = cached
@@ -88,7 +91,10 @@ struct ArabicSoftWrapIndex: Sendable {
                 }
                 measurement = (
                     native,
-                    !hasMixedDirection || Self.preservesNumericWords(native)
+                    !hasMixedDirection || Self.preservesNumericWords(native),
+                    protectsPairedPunctuation
+                        ? Self.openPairs(after: native.nativeLines, text: native.content.rendered.string)
+                        : Array(repeating: false, count: native.nativeLines.count)
                 )
                 let length = cut.character - before
                 if cachedCharacters + length > EditorNativeLayoutPolicy.maximumWindowCharacters
@@ -118,13 +124,14 @@ struct ArabicSoftWrapIndex: Sendable {
             var nextStart = 0
             if !terminal {
                 nextStart = max(0, complete - 2)
-                // 容器过窄时一个连写词可能跨多条视觉行。下一片段从词前的真实断点恢复字形。
+                // 连写词和括号作用域可能跨越多条视觉行。只从原文方向明确且没有悬空括号的断点续排。
                 while nextStart > 0,
-                    !Self.hasStableStart(
-                        in: snapshot.text,
-                        at: origin + before + native.nativeLines[nextStart].lower,
-                        mixed: hasMixedDirection
-                    )
+                    measurement.openPairs[nextStart - 1]
+                        || !Self.hasStableStart(
+                            in: snapshot.text,
+                            at: origin + before + native.nativeLines[nextStart].lower,
+                            mixed: hasMixedDirection
+                        )
                 {
                     nextStart -= 1
                 }
@@ -136,6 +143,7 @@ struct ArabicSoftWrapIndex: Sendable {
                         nextStart = try Self.confirmBeginning(
                             native,
                             count: complete,
+                            openPairs: measurement.openPairs,
                             cut: cut.byte,
                             text: snapshot.text,
                             origin: origin + before,
@@ -196,7 +204,8 @@ struct ArabicSoftWrapIndex: Sendable {
                     // 重叠视觉行逐个复验插入点；字体改变连写或切片改变断点时，整段不可交给光标导航。
                     guard let previous, previous.nativeLines.indices.contains(previousStart + index),
                         Self.sameInsertions(previous.nativeLines[previousStart + index], row),
-                        records[records.count - overlap + index].upper == before + row.upper
+                        records[records.count - overlap + index].upper == before + row.upper,
+                        records[records.count - overlap + index].openPairAfter == measurement.openPairs[index]
                     else {
                         return nil
                     }
@@ -206,7 +215,8 @@ struct ArabicSoftWrapIndex: Sendable {
                         Row(
                             upper: before + row.upper,
                             leading: leading,
-                            trailing: trailing
+                            trailing: trailing,
+                            openPairAfter: measurement.openPairs[index]
                         )
                     )
                 }
@@ -256,10 +266,30 @@ struct ArabicSoftWrapIndex: Sendable {
         )
     }
 
+    /// 业务作用：保存每个实际软换行位置尚未闭合的原文括号证据。
+    /// 参数说明:
+    /// - rows: 同一有界原文的 TextKit 视觉行。
+    /// - text: 已确认从配对作用域之外开始的实际原文。
+    /// 返回：对应各视觉行末端的配对状态，供原生窗口恢复完整方向。
+    @MainActor
+    private static func openPairs(after rows: [NativeLineGeometry], text: String) -> [Bool] {
+        var source = text.utf16.makeIterator()
+        var position = 0
+        var depth = 0
+        return rows.map { row in
+            while position < row.upper, let unit = source.next() {
+                depth += ArabicLineIndex.pairedPunctuationDepthChange(unit)
+                position += 1
+            }
+            return depth != 0
+        }
+    }
+
     /// 业务作用：原生视行全从数字或标点开始时，用已排版的重叠范围验证可复用的替代段首。
     /// 参数说明:
     /// - native: 当前已知原文的真实 TextKit 布局。
     /// - count: 当前可比较的完整视觉行数。
+    /// - openPairs: 每个原生断点仍需保留的括号配对状态。
     /// - cut: 当前已排列片段的实际字节终点。
     /// - text: 所有原始文字所属的不可变正文。
     /// - origin: 当前片段原文的绝对 UTF-16 起点。
@@ -270,6 +300,7 @@ struct ArabicSoftWrapIndex: Sendable {
     private static func confirmBeginning(
         _ native: LineLayout,
         count: Int,
+        openPairs: [Bool],
         cut: Int,
         text: PieceTree,
         origin: Int,
@@ -284,7 +315,8 @@ struct ArabicSoftWrapIndex: Sendable {
             }
             let start = native.nativeLines[first].lower
             let end = native.nativeLines[count - 1].upper
-            guard start > 0, start < end, end <= units.count, units[start - 1] == 32,
+            // 开括号在候选区间外时，局部插入点吻合也不能保证后续镜像方向。
+            guard !openPairs[first - 1], start > 0, start < end, end <= units.count, units[start - 1] == 32,
                 units[start..<end].contains(where: {
                     (65...90).contains($0) || (97...122).contains($0)
                         || ArabicLineIndex.isStrongArabicLetter($0)
