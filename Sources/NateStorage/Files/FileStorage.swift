@@ -14,10 +14,17 @@ public struct LoadedFile: Sendable {
     public let url: URL
     public let tree: PieceTree
     public let encoding: TextEncoding
-    public let baseline: DiskBaseline
+    public let observation: FileObservation
     public let originalBytes: Data
     public let inferred: Bool
     public let lineEnding: LineEnding
+
+    /// 业务作用：保留载入正文所对应的原磁盘基线，普通调用方与卷证据共享一次读取。
+    /// 参数说明: 无。
+    /// 返回：已验证的身份、原路径和完整原字节摘要。
+    public var baseline: DiskBaseline {
+        observation.baseline
+    }
 
     /// 业务作用：需要完整字符串的调用方可读取原正文，正常文件打开直接使用分块正文树。
     /// 参数说明: 无。
@@ -66,8 +73,30 @@ public enum FileStorage {
             true
         }
     ) throws -> (baseline: DiskBaseline, byteCount: Int64) {
-        let evidence = try readEvidence(url, collectBytes: false, maximumBytes: Int.max, permit: permit)
-        return (evidence.baseline, evidence.totalByteCount)
+        let observation = try observeFile(url, identifyingVolume: false, permit: permit)
+        return (observation.baseline, observation.byteCount)
+    }
+
+    /// 业务作用：从同一已打开描述符取得监视身份与完整摘要，换卷后相同设备号不能继承原权限。
+    /// 参数说明:
+    /// - url: 待观察的真实文件。
+    /// - identifyingVolume: 监视时读取可获取的文件系统卷 UUID。
+    /// - permit: 观察期间仍有效的请求权限。
+    /// 返回：字节长度、磁盘基线及已证实卷身份；读取中变化时拒绝。
+    public static func observeFile(
+        _ url: URL,
+        identifyingVolume: Bool,
+        permit: @Sendable () -> Bool = {
+            true
+        }
+    ) throws -> FileObservation {
+        try readEvidence(
+            url,
+            collectBytes: false,
+            maximumBytes: Int.max,
+            identifyingVolume: identifyingVolume,
+            permit: permit
+        ).observation
     }
 
     /// 业务作用：固定描述符读取并复验路径，防止将多个外部修订拼为同一缓冲区。
@@ -79,6 +108,7 @@ public enum FileStorage {
     /// - fallbackEncoding: 可选的传统文件回退编码，严格 UTF-8 失败时才使用。
     /// - suggestsLegacyEncoding: 缺少其它编码证据时是否为手动重新解释提供统计候选。
     /// - maximumBytes: 原字节读取上限，超过时在分配完整正文前拒绝。
+    /// - identifyingVolume: 监视载入同时固定同一描述符所在卷的身份。
     /// - permit: 等待与读取期间有效的请求权限。
     /// 返回：正文、原始字节与可靠基线；读取中变化时失败。
     public static func load(
@@ -89,6 +119,7 @@ public enum FileStorage {
         fallbackEncoding: TextEncoding? = nil,
         suggestsLegacyEncoding: Bool = false,
         maximumBytes: Int = Int.max,
+        identifyingVolume: Bool = false,
         permit: @Sendable () -> Bool = {
             true
         }
@@ -105,11 +136,11 @@ public enum FileStorage {
             url,
             collectBytes: true,
             maximumBytes: maximumBytes,
+            identifyingVolume: identifyingVolume,
             consume: { stream.consume($0) },
             permit: permit
         )
         let data = bytes.data
-        let baseline = bytes.baseline
         let decoded: (tree: PieceTree, encoding: TextEncoding, inferred: Bool)
         // 只有整次原字节读取经复验且请求仍有效时，才可完成解码并准备发布。
         guard permit() else {
@@ -143,7 +174,7 @@ public enum FileStorage {
             }
             throw FileDecodingFailure(
                 reason: error.localizedDescription,
-                baseline: baseline,
+                baseline: bytes.baseline,
                 suggestedEncoding: suggestion
             )
         }
@@ -154,7 +185,7 @@ public enum FileStorage {
             url: url.standardizedFileURL,
             tree: decoded.tree,
             encoding: decoded.encoding,
-            baseline: baseline,
+            observation: bytes.observation,
             originalBytes: data,
             inferred: decoded.inferred,
             lineEnding: LineEnding.detect(decoded.tree)

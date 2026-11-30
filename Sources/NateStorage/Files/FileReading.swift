@@ -17,6 +17,18 @@ struct FileReadEvidence {
     let data: Data
     let baseline: DiskBaseline
     let totalByteCount: Int64
+    let volumeUUID: UUID?
+
+    /// 业务作用：把同次读取的原路径、完整摘要、容量和卷身份交给后继监视。
+    /// 参数说明: 无。
+    /// 返回：独立于正文存储的完整观察证据。
+    var observation: FileObservation {
+        FileObservation(
+            baseline: baseline,
+            byteCount: totalByteCount,
+            volumeUUID: volumeUUID
+        )
+    }
 }
 
 extension FileStorage {
@@ -73,6 +85,7 @@ extension FileStorage {
     /// - maximumCaptureBytes: 最多保留的原字节前缀，摘要仍涵盖完整文件。
     /// - resolvingLinks: 用户原文件可解析符号链接；私有恢复记录直接拒绝链接。
     /// - directory: 已经锚定的父目录描述符；指定后只在该目录读取及复验单个原目录项。
+    /// - identifyingVolume: 是否为监视从同一描述符取得并复验卷身份。
     /// - consume: 同步分块接收者，默认忽略；用于有限内存复制，不得保留块内指针。
     /// - permit: 请求仍有效的权限。
     /// 返回：精确基线和可选正文；任一身份或时间观察变化时失败。
@@ -83,6 +96,7 @@ extension FileStorage {
         maximumCaptureBytes: Int = Int.max,
         resolvingLinks: Bool = true,
         directory: Int32? = nil,
+        identifyingVolume: Bool = false,
         consume: (UnsafeRawBufferPointer) throws -> Void = {
             _ in
         },
@@ -123,6 +137,7 @@ extension FileStorage {
         guard metadata.st_size <= Int64(maximumBytes) else {
             throw NateError.message("文件超过 \(maximumBytes) 字节读取预算。")
         }
+        let volume = identifyingVolume ? volumeUUID(of: descriptor) : nil
         var hasher = SHA256()
         var data = Data()
         if collectBytes {
@@ -179,7 +194,8 @@ extension FileStorage {
             pathResult = resolvingLinks ? stat(resolved.path, &path) : lstat(resolved.path, &path)
         }
         guard descriptorResult == 0, pathResult == 0,
-            sameObservation(metadata, after), sameObservation(after, path)
+            sameObservation(metadata, after), sameObservation(after, path),
+            !identifyingVolume || volumeUUID(of: descriptor) == volume
         else {
             throw NateError.message("获取磁盘证据期间文件发生变化。")
         }
@@ -193,7 +209,8 @@ extension FileStorage {
                 }.joined(),
                 resolvedPath: resolved.path
             ),
-            totalByteCount: metadata.st_size
+            totalByteCount: metadata.st_size,
+            volumeUUID: volume
         )
     }
 }

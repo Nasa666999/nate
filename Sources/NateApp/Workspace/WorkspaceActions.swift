@@ -220,31 +220,47 @@ extension ApplicationController {
                 continue
             }
             let generation = document.targetGeneration
+            let monitoring = document.monitoring
+            let monitoringGeneration = document.monitoringGeneration
+            let source = document.monitoringSource
             let ownsObservation = {
                 !self.closing && !document.closing && document.saveTask == nil && !document.bindingChange
                     && document.targetGeneration == generation && document.url == url
                     && document.baseline == expected
+                    && document.monitoringGeneration == monitoringGeneration
+                    && document.monitoringSource == source
                     && self.documents.contains { $0 === document }
             }
             do {
                 let stamp = try await readIO.read {
-                    try FileStorage.stamp(url)
+                    try FileStorage.stamp(url, identifyingVolume: monitoring)
                 }
                 if !force && externalStamps[document.buffer.id] == stamp {
                     continue
                 }
                 let current = try await readIO.read {
                     try self.fileAccess.withRead(at: url) { _ in
-                        try FileStorage.observeBaseline(url)
+                        try FileStorage.observeFile(url, identifyingVolume: monitoring)
                     }
                 }
                 // 读取期间被关闭、改绑或接受了新的磁盘基线时，旧证据没有资格更新正文或保护状态。
                 guard ownsObservation() else {
                     continue
                 }
+                // 轻量观察与完整读取之间也可能换卷，不能缓存另一份文件的跳读资格。
+                guard current.volumeUUID == stamp.volumeUUID else {
+                    externalStamps.removeValue(forKey: document.buffer.id)
+                    recordMonitoringIssue(document, reason: "观察期间监视目标切换了磁盘卷，原正文保留。")
+                    continue
+                }
                 externalStamps[document.buffer.id] = stamp
+                // 即使新卷复用了设备号、inode 和完整内容，也不能继承已经固定的监视来源。
+                if monitoring, let source, current.volumeUUID != source.volumeUUID {
+                    recordMonitoringIssue(document, reason: "监视路径已指向不同磁盘卷或原卷身份不可用。请检查后重新载入。")
+                    continue
+                }
                 if current.baseline == expected {
-                    if document.monitoring {
+                    if monitoring {
                         // 只有原路径、身份和摘要重新完全一致时，才能解除失联或截断后的监视保护。
                         document.monitoringSource = current
                         if document.conflict {
@@ -256,9 +272,10 @@ extension ApplicationController {
                     continue
                 }
                 document.evaluateDirty()
-                if document.monitoring && !document.isDirty {
+                if monitoring && !document.isDirty {
                     // 新 inode 或路径可能是日志轮转或别名改向，原窗口应继续提供最后可读版本。
-                    guard current.baseline.device == expected.device,
+                    // 同一个已核验卷重新出现时，系统可以为它重新分配设备号。
+                    guard source?.volumeUUID != nil || current.baseline.device == expected.device,
                         current.baseline.inode == expected.inode,
                         current.baseline.resolvedPath == expected.resolvedPath
                     else {
@@ -266,7 +283,7 @@ extension ApplicationController {
                         continue
                     }
                     // 长度必须和旧基线来自同一原文件。较短正文可能是截断过程中的临时状态，不能获得发布权。
-                    guard let source = document.monitoringSource, source.baseline == expected else {
+                    guard let source, source.baseline == expected else {
                         recordMonitoringIssue(document, reason: "原文件已变化，尚无法确认监视起点。请检查后重新载入。")
                         continue
                     }
@@ -274,7 +291,7 @@ extension ApplicationController {
                         recordMonitoringIssue(document, reason: "监视文件已截断。请检查后重新载入。")
                         continue
                     }
-                    await reload(document, monitoredBaseline: current.baseline)
+                    await reload(document, monitoredFile: current)
                 }
                 else {
                     document.conflict = true

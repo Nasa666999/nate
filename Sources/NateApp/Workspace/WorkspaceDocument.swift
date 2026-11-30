@@ -73,8 +73,15 @@ final class WorkspaceDocument {
     var dirtyHint = false
     var nextRetry = ContinuousClock.now
     var retryCount = 0
-    var monitoring = false
-    var monitoringSource: (baseline: DiskBaseline, byteCount: Int64)?
+    var monitoring = false {
+        didSet {
+            if monitoring != oldValue {
+                monitoringGeneration = UUID()
+            }
+        }
+    }
+    private(set) var monitoringGeneration = UUID()
+    var monitoringSource: FileObservation?
     var readOnlyBeforeMonitoring = false
     var isDirty: Bool {
         dirtyHint || encoding != savedEncoding

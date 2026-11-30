@@ -109,6 +109,7 @@ public struct CoordinatedFileAccess: Sendable {
     /// - fallbackEncoding: 本次固定的传统文件回退编码。
     /// - suggestsLegacyEncoding: 缺少编码证据时是否为原请求计算统计候选。
     /// - maximumBytes: 同一描述符读取的原字节上限。
+    /// - identifyingVolume: 是否同次取得监视需要的卷身份。
     /// - permit: 请求等待与读取的取消权限。
     /// 返回：与原目标一致的完整载入；协调期间移动目标时要求重新打开。
     public func load(
@@ -119,6 +120,7 @@ public struct CoordinatedFileAccess: Sendable {
         fallbackEncoding: TextEncoding? = nil,
         suggestsLegacyEncoding: Bool = false,
         maximumBytes: Int = Int.max,
+        identifyingVolume: Bool = false,
         permit: @escaping @Sendable () -> Bool = {
             true
         }
@@ -134,6 +136,7 @@ public struct CoordinatedFileAccess: Sendable {
                 fallbackEncoding: fallbackEncoding,
                 suggestsLegacyEncoding: suggestsLegacyEncoding,
                 maximumBytes: maximumBytes,
+                identifyingVolume: identifyingVolume,
                 permit: permit
             )
         }
