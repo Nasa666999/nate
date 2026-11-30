@@ -115,6 +115,7 @@ private enum MarkdownPreviewPage {
     static let maximumSourceBytes = 4_194_304
     static let maximumLines = 50_000
     static let capacityMessage = "Markdown 预览最多读取 4 MiB 正文及五万个物理行。"
+    private static let inlineSyntax = CharacterSet(charactersIn: "\\*_~`[<&")
 
     /// 业务作用：把已固定的 Markdown 行转为受限的被动页面，保留代码原文，禁止部分预览冒充完整内容。
     /// 参数说明:
@@ -146,7 +147,7 @@ private enum MarkdownPreviewPage {
                 block = escape(value) + "\n"
             }
             else {
-                block = textBlock(value) + "\n"
+                block = try textBlock(value, deadline: deadline) + "\n"
             }
             let blockBytes = block.utf8.count
             guard blockBytes <= maximumBodyBytes - bodyBytes else {
@@ -165,23 +166,73 @@ private enum MarkdownPreviewPage {
         return document(body: body + (code ? "</code></pre>" : ""))
     }
 
-    /// 业务作用：按明确的行首标记产生标题、条目、引用或正文，标记以外的部分始终作为文字。
+    /// 业务作用：按行首标记确定块结构，标题、条目和引用的内容沿用正文的行内语义。
     /// 参数说明:
     /// - value: 不含物理结束符的一行正文。
-    /// 返回：当前行的安全 HTML 片段。
-    private static func textBlock(_ value: String) -> String {
+    /// - deadline: 本次完整页面准备的共同截止。
+    /// 返回：当前行的安全 HTML 片段；取消或超时时整页停止准备。
+    private static func textBlock(_ value: String, deadline: ContinuousClock.Instant) throws -> String {
         let hashes = value.prefix { $0 == "#" }.count
         if (1...6).contains(hashes) {
             let title = String(value.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)
-            return "<h\(hashes)>\(escape(title))</h\(hashes)>"
+            return try "<h\(hashes)>\(inline(title, deadline: deadline))</h\(hashes)>"
         }
         if value.hasPrefix("- ") || value.hasPrefix("* ") {
-            return "<p>• \(escape(String(value.dropFirst(2))))</p>"
+            return try "<p>• \(inline(String(value.dropFirst(2)), deadline: deadline))</p>"
         }
         if value.hasPrefix("> ") {
-            return "<blockquote>\(escape(String(value.dropFirst(2))))</blockquote>"
+            return try "<blockquote>\(inline(String(value.dropFirst(2)), deadline: deadline))</blockquote>"
         }
-        return value.isEmpty ? "<br>" : "<p>\(escape(value))</p>"
+        return try value.isEmpty ? "<br>" : "<p>\(inline(value, deadline: deadline))</p>"
+    }
+
+    /// 业务作用：只把 Foundation 提取的行内意图生成样式，原始 HTML 和外部地址不会变成活动元素。
+    /// 参数说明:
+    /// - value: 已确定块类型后的原始行内文字。
+    /// - deadline: 整个 Markdown 页面共享的后台准备截止。
+    /// 返回：可显示的安全片段；超长或无法解析的行仍完整显示原文，取消或超时停止整页。
+    private static func inline(_ value: String, deadline: ContinuousClock.Instant) throws -> String {
+        // 系统行内解析调用不可中途撤销，因此先限制单次输入。较长原文保留为可选择的文字。
+        guard value.utf8.count <= 65_536, value.rangeOfCharacter(from: inlineSyntax) != nil else {
+            return escape(value)
+        }
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: false,
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .throwError
+        )
+        guard let attributed = try? AttributedString(markdown: value, options: options) else {
+            return escape(value)
+        }
+        var result = ""
+        for run in attributed.runs {
+            try Task.checkCancellation()
+            guard .now < deadline else {
+                throw NateError.message("Markdown 预览超过五秒，未显示部分正文。")
+            }
+            var text = escape(String(attributed[run.range].characters))
+            let intent = run.inlinePresentationIntent ?? []
+            if intent.contains(.code) {
+                text = "<code>" + text + "</code>"
+            }
+            if intent.contains(.emphasized) {
+                text = "<em>" + text + "</em>"
+            }
+            if intent.contains(.stronglyEmphasized) {
+                text = "<strong>" + text + "</strong>"
+            }
+            if intent.contains(.strikethrough) {
+                text = "<del>" + text + "</del>"
+            }
+            // 地址只作为可阅读的提示文字。页面没有链接导航或图像节点，无需访问外部资源。
+            if let target = run.imageURL ?? run.link {
+                text =
+                    "<span class=\"reference\" title=\"" + escape(target.absoluteString) + "\">" + text
+                    + "</span>"
+            }
+            result += text
+        }
+        return result
     }
 
     /// 业务作用：将来源文字保留在 HTML 文字位置，链接、标签及脚本外观不能成为活动页面内容。
@@ -200,7 +251,7 @@ private enum MarkdownPreviewPage {
     static func document(body: String) -> String {
         """
         <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-        <style>body{font:16px -apple-system;padding:32px;line-height:1.6;color:#243247}pre{background:#edf2f7;padding:16px;overflow:auto}blockquote{border-left:3px solid #3689df;padding-left:16px;color:#637386}h1,h2{border-bottom:1px solid #dae2ec}</style>
+        <style>body{font:16px -apple-system;padding:32px;line-height:1.6;color:#243247}pre{background:#edf2f7;padding:16px;overflow:auto}p,blockquote,h1,h2,h3,h4,h5,h6{white-space:pre-wrap;overflow-wrap:anywhere}code{background:#edf2f7}blockquote{border-left:3px solid #3689df;padding-left:16px;color:#637386}h1,h2{border-bottom:1px solid #dae2ec}.reference{text-decoration:underline dotted;text-underline-offset:.18em}</style>
         \(body)
         """
     }
