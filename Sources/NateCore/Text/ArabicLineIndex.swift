@@ -116,6 +116,7 @@ public struct ArabicLineIndex: Sendable {
     private static let maximumMixedSectionCharacters = 8192
     private static let maximumDirectionalScopeDepth = 62
     private static let asciiNumericPunctuation = Set("%+,-./:".utf8)
+    private static let asciiSentencePunctuation = Set("!?;".utf8)
     private static let asciiBracketPairs = Dictionary(uniqueKeysWithValues: zip("([{".utf8, ")]}".utf8))
     private static let asciiBracketClosers = Set(")]}".utf8)
 
@@ -934,7 +935,7 @@ public struct ArabicLineIndex: Sendable {
                     }
                     let asciiLatin = first < 128 && isStrongLatinLetter(UInt16(first))
                     if permitsLatinAndDigits,
-                        (48...57).contains(first) || asciiLatin
+                        (48...57).contains(first) || asciiLatin || asciiSentencePunctuation.contains(first)
                             || permitsNumericPunctuation && asciiNumericPunctuation.contains(first)
                     {
                         hasMixed = true
@@ -1016,9 +1017,10 @@ public struct ArabicLineIndex: Sendable {
                     let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
                     if permitsLatinAndDigits,
                         (0x0660...0x0669).contains(scalar) || (0x06F0...0x06F9).contains(scalar)
+                            || scalar == 0x061B || scalar == 0x061F || scalar == 0x06D4
                             || permitsNumericPunctuation && isNumericPunctuation(scalar)
                     {
-                        // 数字和原生分隔符共同参与真实双向解析，自身不构成长行整形锚点。
+                        // 阿拉伯语句末标点的强方向会影响相邻数字，由 TextKit 解析原文，但续排锚点仍使用可见阿拉伯字母。
                         hasMixed = true
                         markBase = nil
                         word += 1
