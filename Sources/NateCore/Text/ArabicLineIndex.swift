@@ -92,6 +92,11 @@ public struct ArabicLineIndex: Sendable {
         case unsupported
     }
 
+    private enum MarkBase: Equatable {
+        case arabic
+        case latin
+    }
+
     public let range: ByteRange
     public let characterCount: Int
     public let anchors: [Anchor]
@@ -798,7 +803,7 @@ public struct ArabicLineIndex: Sendable {
         var sectionStart = 0
         var mixedStart = 0
         var word = 0
-        var acceptsMark = false
+        var markBase: MarkBase?
         var chunkStart = range.lower
         var hasArabic = false
         var hasMixed = false
@@ -825,7 +830,7 @@ public struct ArabicLineIndex: Sendable {
                         hasTabs = hasTabs || first == 9
                         trailingTabs = trailingTabs || first == 9
                         word = 0
-                        acceptsMark = false
+                        markBase = nil
                         offset += 1
                         if characters - sectionStart >= targetCharacters {
                             sectionStart = characters
@@ -881,7 +886,7 @@ public struct ArabicLineIndex: Sendable {
                         hasMixed = true
                         hasIsolates = hasIsolates || control.isolates
                         hasEmbeddings = hasEmbeddings || !control.isolates
-                        acceptsMark = false
+                        markBase = nil
                         word += 1
                         offset += 3
                         continue
@@ -894,7 +899,7 @@ public struct ArabicLineIndex: Sendable {
                         // 标记改变原文方向而不占用字宽。续排切口仍要以实际可见阿拉伯字母为证据。
                         hasMixed = true
                         hasDirectionMarks = true
-                        acceptsMark = false
+                        markBase = nil
                         word += 1
                         offset += first == 0xD8 ? 2 : 3
                         continue
@@ -919,17 +924,18 @@ public struct ArabicLineIndex: Sendable {
                         }
                         hasMixed = true
                         hasPairs = true
-                        acceptsMark = false
+                        markBase = nil
                         word += 1
                         offset += 1
                         continue
                     }
+                    let asciiLatin = first < 128 && isStrongLatinLetter(UInt16(first))
                     if permitsLatinAndDigits,
-                        (48...57).contains(first) || first < 128 && isStrongLatinLetter(UInt16(first))
+                        (48...57).contains(first) || asciiLatin
                             || permitsNumericPunctuation && asciiNumericPunctuation.contains(first)
                     {
                         hasMixed = true
-                        acceptsMark = false
+                        markBase = asciiLatin ? .latin : nil
                         word += 1
                         offset += 1
                         continue
@@ -941,7 +947,17 @@ public struct ArabicLineIndex: Sendable {
                             throw Refusal.unsupported
                         }
                         hasMixed = true
-                        acceptsMark = false
+                        markBase = .latin
+                        word += 1
+                        offset += 2
+                        continue
+                    }
+                    if permitsLatinAndDigits, (0xCC...0xCD).contains(first), offset + 1 < bytes.count {
+                        let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
+                        // 原组合字形必须拥有同一词内的拉丁基字母，数字、分隔符和方向控制都不能提供附着证据。
+                        guard markBase == .latin, isLatinCombiningMark(scalar) else {
+                            throw Refusal.unsupported
+                        }
                         word += 1
                         offset += 2
                         continue
@@ -952,7 +968,7 @@ public struct ArabicLineIndex: Sendable {
                     {
                         // Unicode 负号参与原数字串的方向解析。保留 UTF-8 原字节和一个 UTF-16 单元。
                         hasMixed = true
-                        acceptsMark = false
+                        markBase = nil
                         word += 1
                         offset += 3
                         continue
@@ -967,7 +983,7 @@ public struct ArabicLineIndex: Sendable {
                     {
                         // 数字和原生分隔符共同参与真实双向解析，自身不构成长行整形锚点。
                         hasMixed = true
-                        acceptsMark = false
+                        markBase = nil
                         word += 1
                         offset += 2
                         continue
@@ -975,7 +991,7 @@ public struct ArabicLineIndex: Sendable {
                     let letter = isStrongArabicLetter(scalar)
                     let mark = (0x064B...0x065F).contains(scalar) || scalar == 0x0670
                     // 额外方向字符及孤立附标需要更长原生上下文；过大的整形词也不能在窗口边缘截断。
-                    guard letter || mark && acceptsMark else {
+                    guard letter || mark && markBase == .arabic else {
                         throw Refusal.unsupported
                     }
                     if permitsLatinAndDigits, letter, word == 0, closingBrackets.isEmpty,
@@ -1000,7 +1016,7 @@ public struct ArabicLineIndex: Sendable {
                         previousStrongWord = here
                     }
                     hasArabic = true
-                    acceptsMark = true
+                    markBase = .arabic
                     word += 1
                     offset += 2
                 }
@@ -1130,6 +1146,20 @@ public struct ArabicLineIndex: Sendable {
         (65...90).contains(scalar) || (97...122).contains(scalar)
             || (0x00C0...0x00D6).contains(scalar) || (0x00D8...0x00F6).contains(scalar)
             || (0x00F8...0x017F).contains(scalar)
+    }
+
+    /// 业务作用：识别常用拉丁字母规范分解产生的附标，保留真实组合字形的原字节。
+    /// 参数说明:
+    /// - scalar: 源文中候选组合附标的 Unicode 标量。
+    /// 返回：属于已支持的拉丁规范附标范围时为真，调用方还须确认附着字母。
+    private static func isLatinCombiningMark(_ scalar: UInt16) -> Bool {
+        switch scalar {
+        case 0x0300...0x0304, 0x0306...0x030C, 0x031B, 0x0323...0x0328, 0x032D...0x032E,
+            0x0330...0x0331:
+            return true
+        default:
+            return false
+        }
     }
 
     /// 业务作用：资格扫描和原生字形测量共享一次实际任务预算。
