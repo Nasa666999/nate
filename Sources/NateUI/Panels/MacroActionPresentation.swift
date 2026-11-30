@@ -68,6 +68,9 @@ public enum MacroActionPresentation {
             if let command = WritingDirectionCommand(rawValue: name) {
                 return command.title
             }
+            if let command = SoftWrappingCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }
@@ -183,6 +186,9 @@ public enum MacroActionPresentation {
             }
             if let command = WritingDirectionCommand(rawValue: name) {
                 return command.title + "\n把当前焦点视图设为此明确方向，已处于目标方向时直接继续。"
+            }
+            if let command = SoftWrappingCommand(rawValue: name) {
+                return command.title + "\n设置当前焦点视图的自动换行，重排后仍按原逻辑行定位。"
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"

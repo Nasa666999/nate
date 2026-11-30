@@ -232,6 +232,23 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             }
         }
     }
+
+    /// 业务作用：重排视图时尽量保留可见逻辑行，使切换软换行后用户仍能认出同一段正文。
+    /// 参数说明:
+    /// - enabled: 当前视图明确要求的自动换行状态。
+    /// 返回：实际更新和恢复逻辑滚动位置时为真；已是目标状态时保留当前视图并为假。
+    public func setSoftWrapping(_ enabled: Bool) -> Bool {
+        guard wrapLines != enabled else {
+            return false
+        }
+        let anchor = viewportAnchor()
+        // 更新字形投影前撤销旧几何参与的复制与布局，逻辑锚点只交给新的视觉映射。
+        wrapLines = enabled
+        refresh()
+        restoreViewportAnchor(anchor)
+        return true
+    }
+
     public var rtl = false {
         didSet {
             if oldValue != rtl {

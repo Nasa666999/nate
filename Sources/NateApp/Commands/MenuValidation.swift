@@ -292,6 +292,7 @@ extension ApplicationController {
         }
         if id == "wrap" {
             menuItem.state = mainWindow?.editor.wrapLines == true ? .on : .off
+            return quickFindContext(allowingStaleRectangle: true) != nil
         }
         if id == "rtl" {
             menuItem.state = mainWindow?.editor.rtl == true ? .on : .off

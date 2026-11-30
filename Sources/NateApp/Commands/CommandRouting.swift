@@ -426,8 +426,9 @@ extension ApplicationController {
                 editor.selectInsideConfiguredDelimiters(at: position)
             }
         case "wrap":
-            mainWindow?.editor.wrapLines.toggle()
-            mainWindow?.editor.refresh()
+            if let editor = mainWindow?.editor {
+                setEditorSoftWrapping(editor.wrapLines ? .disable : .enable)
+            }
         case "hideSelectedLines", "showManuallyHiddenLines":
             if let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) {
                 if id == "hideSelectedLines" {

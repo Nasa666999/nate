@@ -191,6 +191,7 @@ extension ApplicationController {
             let originalMarks = active.buffer.marks
             let originalFolds = trackingFolds ? editor.foldedRegions : []
             let originalDirection = editor.rtl
+            let originalWrapping = editor.wrapLines
             let originalContinuation = searchContinuation
             if untilDocumentEnd, editor.primarySelection?.head == active.buffer.text.byteCount {
                 mainWindow?.status.stringValue = "宏已到达文档末尾。"
@@ -287,6 +288,11 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let wrapping = SoftWrappingCommand(rawValue: name) {
+                        guard setEditorSoftWrapping(wrapping) else {
+                            return
+                        }
+                    }
                     else if let clear = DocumentMarkClearCommand(rawValue: name) {
                         guard clearDocumentStyles(clear) else {
                             return
@@ -377,6 +383,7 @@ extension ApplicationController {
                 && active.buffer.marks == originalMarks
                 && (!trackingFolds || editor.foldedRegions == originalFolds)
                 && editor.rtl == originalDirection
+                && editor.wrapLines == originalWrapping
                 && searchContinuation == originalContinuation
             {
                 mainWindow?.status.stringValue = "宏已停止：完整一轮的正文与编辑器状态均没有净进展。"
