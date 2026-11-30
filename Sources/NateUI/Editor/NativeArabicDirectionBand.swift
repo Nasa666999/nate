@@ -77,7 +77,8 @@ struct NativeArabicDirectionBand {
                             [index - 1, index, limit, end, hit - 1, hit].contains(where: {
                                 source.indices.contains($0)
                                     && (ArabicLineIndex.directionalIsolateDepthChange(source[$0]) != 0
-                                        || ArabicLineIndex.directionalEmbeddingDepthChange(source[$0]) != 0)
+                                        || ArabicLineIndex.directionalEmbeddingDepthChange(source[$0]) != 0
+                                        || ArabicLineIndex.isDirectionalMark(source[$0]))
                             })
                         else {
                             return nil

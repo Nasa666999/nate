@@ -98,6 +98,7 @@ public struct ArabicLineIndex: Sendable {
     public let hasMixedDirection: Bool
     public let includesDirectionalIsolates: Bool
     public let includesDirectionalEmbeddings: Bool
+    public let includesDirectionalMarks: Bool
     public let rightOverhang: Double
     private let tabInterval: Double?
     private let identity: UUID
@@ -120,6 +121,7 @@ public struct ArabicLineIndex: Sendable {
     /// - permitsLatinAndDigits: 允许横向窗口保留拉丁字母、数字及支持的数字标点。
     /// - permitsDirectionalIsolates: 调用方会按真实原文恢复完整隔离及其外部方向时为真。
     /// - permitsDirectionalEmbeddings: 调用方会保留由 PDF 或所属隔离的 PDI 闭合的嵌入与覆盖时为真。
+    /// - permitsDirectionalMarks: 调用方保留 ALM、LRM 与 RLM 的原文位置并复验其原生方向时为真。
     /// - tabs: 当前字体的实际制表间距，以及可复验完整制表或显式方向上下文的测量器。
     /// - measureIndependentContexts: 可选的原生批量测量器，只接收不依赖制表相位的原文。
     /// - measure: 原生字形工具，第二参数为复验接缝所在的逻辑 UTF-16 位置。
@@ -131,6 +133,7 @@ public struct ArabicLineIndex: Sendable {
         permitsLatinAndDigits: Bool = false,
         permitsDirectionalIsolates: Bool = false,
         permitsDirectionalEmbeddings: Bool = false,
+        permitsDirectionalMarks: Bool = false,
         tabs: (interval: Double, measure: (String, [Int], Double?) -> TabMeasurement?)? = nil,
         measureIndependentContexts: (([ContextRequest]) -> [TabMeasurement?])? = nil,
         measure: (String, Int?) -> Measurement?
@@ -146,6 +149,7 @@ public struct ArabicLineIndex: Sendable {
                 permitsTabs: tabs != nil,
                 permitsDirectionalIsolates: permitsDirectionalIsolates,
                 permitsDirectionalEmbeddings: permitsDirectionalEmbeddings,
+                permitsDirectionalMarks: permitsDirectionalMarks,
                 tabAnchorCharacters: Self.targetTabbedCharacters,
                 directionalAnchorCharacters: Self.targetDirectionalCharacters
             )
@@ -158,8 +162,9 @@ public struct ArabicLineIndex: Sendable {
         hasMixedDirection = evidence.mixed
         includesDirectionalIsolates = evidence.isolates
         includesDirectionalEmbeddings = evidence.embeddings
+        includesDirectionalMarks = evidence.marks
         identity = source.sourceIdentity
-        if evidence.tabbed || evidence.isolates || evidence.embeddings {
+        if evidence.tabbed || evidence.isolates || evidence.embeddings || evidence.marks {
             guard let tabs, tabs.interval.isFinite, tabs.interval > 0,
                 let confirmed = try Self.contextAnchors(
                     in: source,
@@ -708,6 +713,7 @@ public struct ArabicLineIndex: Sendable {
     /// - permitsTabs: 调用方采用实际 Tab 停靠时为真。
     /// - permitsDirectionalIsolates: 调用方会保留完整原文隔离范围时为真。
     /// - permitsDirectionalEmbeddings: 调用方会保留由 PDF 或所属隔离的 PDI 闭合的嵌入与覆盖时为真。
+    /// - permitsDirectionalMarks: 调用方让 TextKit 在原文位置解析 ALM、LRM 与 RLM 时为真。
     /// 返回：源端点、混排与实际成对范围的证据；原文不足以支持安全续排时为空。
     public static func sourceSections(
         in source: PieceTree,
@@ -718,7 +724,8 @@ public struct ArabicLineIndex: Sendable {
         permitsPairedPunctuation: Bool = false,
         permitsTabs: Bool = false,
         permitsDirectionalIsolates: Bool = false,
-        permitsDirectionalEmbeddings: Bool
+        permitsDirectionalEmbeddings: Bool,
+        permitsDirectionalMarks: Bool = false
     ) throws -> (
         boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool, isolates: Bool, embeddings: Bool
     )? {
@@ -733,6 +740,7 @@ public struct ArabicLineIndex: Sendable {
                 permitsTabs: permitsTabs,
                 permitsDirectionalIsolates: permitsDirectionalIsolates,
                 permitsDirectionalEmbeddings: permitsDirectionalEmbeddings,
+                permitsDirectionalMarks: permitsDirectionalMarks,
                 tabAnchorCharacters: targetCharacters,
                 directionalAnchorCharacters: targetCharacters
             )
@@ -756,6 +764,7 @@ public struct ArabicLineIndex: Sendable {
     /// - permitsTabs: 调用方可复验真实制表位置时为真。
     /// - permitsDirectionalIsolates: 调用方能按原文复验完整隔离范围时为真。
     /// - permitsDirectionalEmbeddings: 调用方能按原文复验完整嵌入与覆盖范围时为真。
+    /// - permitsDirectionalMarks: 调用方能保留零宽强方向标记及其相邻正文时为真。
     /// - tabAnchorCharacters: 发现真实制表符后，各段实际方向证据的目标字符数。
     /// - directionalAnchorCharacters: 无 Tab 显式方向范围的实际方向证据目标字符数。
     /// 返回：已确认的边界与行末制表证据；任意原文片段缺少资格时为空。
@@ -769,11 +778,12 @@ public struct ArabicLineIndex: Sendable {
         permitsTabs: Bool,
         permitsDirectionalIsolates: Bool,
         permitsDirectionalEmbeddings: Bool,
+        permitsDirectionalMarks: Bool,
         tabAnchorCharacters: Int,
         directionalAnchorCharacters: Int
     ) throws -> (
         boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool, tabbed: Bool, trailingTabs: Bool,
-        isolates: Bool, embeddings: Bool
+        isolates: Bool, embeddings: Bool, marks: Bool
     )? {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             range.count <= ASCIITabColumns.maximumBytes,
@@ -797,6 +807,7 @@ public struct ArabicLineIndex: Sendable {
         var trailingTabs = false
         var hasIsolates = false
         var hasEmbeddings = false
+        var hasDirectionMarks = false
         var previousStrongWord: (character: Int, byte: Int)?
         var closingBrackets: [UInt8] = []
         var directionScopes: [(isolates: Bool, bracketDepth: Int)] = []
@@ -875,6 +886,19 @@ public struct ArabicLineIndex: Sendable {
                         offset += 3
                         continue
                     }
+                    if permitsLatinAndDigits, permitsDirectionalMarks, bytes.count - offset >= 2,
+                        first == 0xD8 && bytes[offset + 1] == 0x9C
+                            || first == 0xE2 && bytes.count - offset >= 3 && bytes[offset + 1] == 0x80
+                                && (0x8E...0x8F).contains(bytes[offset + 2])
+                    {
+                        // 标记改变原文方向而不占用字宽。续排切口仍要以实际可见阿拉伯字母为证据。
+                        hasMixed = true
+                        hasDirectionMarks = true
+                        acceptsMark = false
+                        word += 1
+                        offset += first == 0xD8 ? 2 : 3
+                        continue
+                    }
                     if permitsLatinAndDigits, permitsPairedPunctuation,
                         asciiBracketPairs[first] != nil || asciiBracketClosers.contains(first)
                     {
@@ -947,7 +971,7 @@ public struct ArabicLineIndex: Sendable {
                         directionScopes.isEmpty
                     {
                         let here = (character: characters - 1, byte: chunkStart + offset)
-                        let needsContext = hasTabs || hasIsolates || hasEmbeddings
+                        let needsContext = hasTabs || hasIsolates || hasEmbeddings || hasDirectionMarks
                         let target =
                             hasTabs
                             ? tabAnchorCharacters
@@ -988,12 +1012,15 @@ public struct ArabicLineIndex: Sendable {
             else {
                 return nil
             }
-            return (mixedBoundaries, true, hasPairs, hasTabs, trailingTabs, hasIsolates, hasEmbeddings)
+            return (
+                mixedBoundaries, true, hasPairs, hasTabs, trailingTabs, hasIsolates, hasEmbeddings,
+                hasDirectionMarks
+            )
         }
         if result.last?.byte != range.upper {
             result.append(Boundary(character: characters, byte: range.upper))
         }
-        return (result, false, false, false, false, false, false)
+        return (result, false, false, false, false, false, false, false)
     }
 
     /// 业务作用：让资格扫描与实际软换行共用同一组需要保留原词的数字标点。
@@ -1044,6 +1071,14 @@ public struct ArabicLineIndex: Sendable {
         default:
             return 0
         }
+    }
+
+    /// 业务作用：识别会影响原文排序且可能与可见字符共用原生停靠位置的强方向标记。
+    /// 参数说明:
+    /// - scalar: 原文中的单个 UTF-16 单元。
+    /// 返回：ALM、LRM 或 RLM 为真，其它字符依照其实际方向与字形测量。
+    public static func isDirectionalMark(_ scalar: UInt16) -> Bool {
+        scalar == 0x061C || scalar == 0x200E || scalar == 0x200F
     }
 
     /// 业务作用：从扫描到的原 UTF-8 边界区分隔离、嵌入、覆盖与各自的闭合字符。

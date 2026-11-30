@@ -250,6 +250,7 @@ extension EditorView {
                             permitsLatinAndDigits: true,
                             permitsDirectionalIsolates: true,
                             permitsDirectionalEmbeddings: true,
+                            permitsDirectionalMarks: true,
                             tabs: (arabicMeasurement.tabInterval, arabicMeasurement.measureTabbed),
                             measureIndependentContexts: arabicMeasurement.measureDirectionalContexts,
                             measure: arabicMeasurement.measure
@@ -874,7 +875,8 @@ extension EditorView {
                 permitsPairedPunctuation: true,
                 permitsTabs: true,
                 permitsDirectionalIsolates: true,
-                permitsDirectionalEmbeddings: true
+                permitsDirectionalEmbeddings: true,
+                permitsDirectionalMarks: true
             )
         }
         let evidence = try await withTaskCancellationHandler(

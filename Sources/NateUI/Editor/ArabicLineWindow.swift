@@ -582,6 +582,7 @@ final class ArabicLineWindow: VisualLineProjection {
                     row: row,
                     retainsDirectionalControls: index.includesDirectionalIsolates
                         || index.includesDirectionalEmbeddings
+                        || index.includesDirectionalMarks
                 )
             else {
                 return nil
