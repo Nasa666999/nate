@@ -6,6 +6,7 @@ public enum DocumentFoldCommand: Equatable, Sendable, RawRepresentable {
     case collapseAll
     case expandAll
     case level(FoldLevel)
+    case expandLevel(FoldLevel)
 
     public enum FoldLevel: Int, CaseIterable, Sendable {
         case first = 1
@@ -30,13 +31,15 @@ public enum DocumentFoldCommand: Equatable, Sendable, RawRepresentable {
         case "unfoldAll": self = .expandAll
         default:
             let bytes = rawValue.utf8
-            guard bytes.count == 11, bytes.starts(with: "foldLevel:".utf8),
+            let expands = bytes.starts(with: "unfoldLevel:".utf8)
+            let prefix = expands ? "unfoldLevel:".utf8 : "foldLevel:".utf8
+            guard bytes.count == prefix.count + 1, bytes.starts(with: prefix),
                 let digit = bytes.last, (49...56).contains(digit),
                 let level = FoldLevel(rawValue: Int(digit) - 48)
             else {
                 return nil
             }
-            self = .level(level)
+            self = expands ? .expandLevel(level) : .level(level)
         }
     }
 
@@ -50,6 +53,7 @@ public enum DocumentFoldCommand: Equatable, Sendable, RawRepresentable {
         case .collapseAll: return "foldAll"
         case .expandAll: return "unfoldAll"
         case .level(let level): return "foldLevel:\(level.rawValue)"
+        case .expandLevel(let level): return "unfoldLevel:\(level.rawValue)"
         }
     }
 
@@ -63,6 +67,7 @@ public enum DocumentFoldCommand: Equatable, Sendable, RawRepresentable {
         case .collapseAll: return "全部收起"
         case .expandAll: return "全部展开"
         case .level(let level): return "收起第 \(level.rawValue) 层"
+        case .expandLevel(let level): return "展开第 \(level.rawValue) 层"
         }
     }
 }

@@ -24,6 +24,7 @@ extension ApplicationController {
         case .collapseAll: return .collapseAll
         case .expandAll: return .expandAll
         case .level(let level): return .level(level.rawValue)
+        case .expandLevel(let level): return .expandLevel(level.rawValue)
         }
     }
 

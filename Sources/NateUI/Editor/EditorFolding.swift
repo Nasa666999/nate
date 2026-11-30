@@ -10,6 +10,17 @@ public enum FoldAction: Sendable, Equatable {
     case collapseAll
     case expandAll
     case level(Int)
+    case expandLevel(Int)
+
+    /// 业务作用：按层级执行前统一核对结构深度，避免无效层级取得折叠或展开资格。
+    /// 参数说明: 无。
+    /// 返回：层级动作带明确深度，其它范围没有层级参数。
+    fileprivate var targetLevel: Int? {
+        switch self {
+        case .level(let level), .expandLevel(let level): return level
+        default: return nil
+        }
+    }
 }
 
 struct FoldRequest {
@@ -131,7 +142,7 @@ extension EditorView {
     /// 返回：当前文档允许导航且动作具有可用范围时为真；尚在解析时允许用户发出明确意图。
     public func foldingAvailable(_ action: FoldAction) -> Bool {
         synchronizeBracketContext()
-        if case .level(let level) = action, level <= 0 || level > 65_536 {
+        if let level = action.targetLevel, !(1...65_536).contains(level) {
             return false
         }
         guard !document.isEditingSuspended, FoldIndex.supports(language: language, udl: userLanguage),
@@ -140,6 +151,9 @@ extension EditorView {
             return false
         }
         guard let index = folds.index else {
+            if case .expandLevel = action {
+                return !folds.collapsed.isEmpty
+            }
             return action != .expandAll
         }
         switch action {
@@ -151,6 +165,10 @@ extension EditorView {
         case .level(let level):
             return index.regions.contains {
                 $0.level == level && !folds.collapsed.contains($0.range)
+            }
+        case .expandLevel(let level):
+            return index.regions.contains {
+                $0.level == level && folds.collapsed.contains($0.range)
             }
         case .toggle, .collapse, .expand:
             guard let region = index.region(at: document.text.lineNumber(at: selection.head)) else {
@@ -242,7 +260,7 @@ extension EditorView {
         mayPublish: (@MainActor () -> Bool)? = nil,
         onSuccess: (@MainActor () -> Void)?
     ) {
-        if case .level(let level) = action, level <= 0 || level > 65_536 {
+        if let level = action.targetLevel, !(1...65_536).contains(level) {
             return
         }
         // 暂停期间的视图必须保留关闭或外部变更确认时的投影。
@@ -344,6 +362,13 @@ extension EditorView {
         case .level(let level):
             folds.collapsed.formUnion(
                 index.regions.filter {
+                    $0.level == level
+                }.map(\.range)
+            )
+        case .expandLevel(let level):
+            // 展开精确层级，对于同一结构下更深的收起意图继续保留原范围。
+            folds.collapsed.subtract(
+                index.regions.lazy.filter {
                     $0.level == level
                 }.map(\.range)
             )

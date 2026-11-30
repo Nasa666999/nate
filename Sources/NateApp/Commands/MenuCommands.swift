@@ -326,10 +326,14 @@ extension ApplicationController: NSMenuItemValidation {
                 shifted ? [.command, .option, .shift] : [.command, .option]
         }
         let levels = NSMenu(title: "按层级收起")
+        let expandedLevels = NSMenu(title: "按层级展开")
         for level in DocumentFoldCommand.FoldLevel.allCases {
-            add(levels, "第 \(level.rawValue) 层", DocumentFoldCommand.level(level).rawValue)
+            let title = "第 \(level.rawValue) 层"
+            add(levels, title, DocumentFoldCommand.level(level).rawValue)
+            add(expandedLevels, title, DocumentFoldCommand.expandLevel(level).rawValue)
         }
         attach(levels, to: view)
+        attach(expandedLevels, to: view)
         addWorkspacePanelMenus(to: view)
         attach(view, to: bar)
         let encoding = NSMenu(title: "编码")
