@@ -317,11 +317,11 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         return nil
     }
 
-    /// 业务作用：切换标签时保留各文档视口，避免后台更新抢焦点。
+    /// 业务作用：切换标签时保留各文档的方向与视口，避免后台更新抢焦点。
     /// 参数说明:
     /// - document: 新活动文档。
     /// - focus: 是否将当前窗口的首响应者切回编辑区。
-    /// 返回：确认原候选后切换并保存视口时为真；候选失败时保持原文档与视图并为假。
+    /// 返回：确认原候选后切换并应用目标标签的方向与位置时为真；候选失败时保持原文档与视图并为假。
     @discardableResult
     public func showDocument(_ document: DocumentBuffer, focus: Bool = true) -> Bool {
         // 候选尚未安全进入正文时，后续动作会丢失输入或沿旧坐标操作，确认失败必须原地停止。
@@ -336,6 +336,8 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         }
         let container = editor.enclosingScrollView ?? scroll
         tabViewPositions[editor.document.id] = currentTabViewPosition()
+        // 首次布局和辅助功能读取都必须使用目标标签自己的方向。
+        editor.rtl = tabViewPositions[document.id]?.rightToLeft ?? false
         editor.document = document
         editor.refresh()
         restoreTabViewPosition(in: container)

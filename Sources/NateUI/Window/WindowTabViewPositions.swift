@@ -42,11 +42,16 @@ extension EditorWindow {
         tabViewPositions[id] = view?.sessionView() ?? source.tabViewPositions[id]
     }
 
-    /// 业务作用：新拆出的窗口已经显示同一文档，直接安装从原窗口带来的独立位置。
+    /// 业务作用：新拆出的窗口直接安装从原窗口带来的方向与独立位置。
     /// 参数说明: 无。
-    /// 返回：恢复仍可核实的选择和滚动位置，保持新窗口的实际正文和焦点。
+    /// 返回：恢复已转移的方向及仍可核实的选择和滚动位置，保持当前正文和焦点。
     public func restoreTransferredTabViewPosition() {
         if let container = editor.enclosingScrollView {
+            if let direction = tabViewPositions[editor.document.id]?.rightToLeft, direction != editor.rtl {
+                // 先刷新目标方向的投影，滚动锚点才能应用到同一布局。
+                editor.rtl = direction
+                refreshEditors()
+            }
             restoreTabViewPosition(in: container)
         }
     }

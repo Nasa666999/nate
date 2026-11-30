@@ -293,6 +293,10 @@ extension ApplicationController {
         if id == "wrap" {
             menuItem.state = mainWindow?.editor.wrapLines == true ? .on : .off
         }
+        if id == "rtl" {
+            menuItem.state = mainWindow?.editor.rtl == true ? .on : .off
+            return !closing && mainWindow != nil
+        }
         if id == "indentGuides" || id == "longLineGuide" {
             let selected =
                 id == "indentGuides"

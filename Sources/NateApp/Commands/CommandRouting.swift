@@ -461,6 +461,7 @@ extension ApplicationController {
         case "rtl":
             mainWindow?.editor.rtl.toggle()
             mainWindow?.editor.refresh()
+            scheduleWorkspaceWindowLayout()
         case "pin":
             active?.pinned.toggle()
             refreshUI()
