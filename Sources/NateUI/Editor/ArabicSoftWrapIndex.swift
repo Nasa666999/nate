@@ -385,7 +385,7 @@ struct ArabicSoftWrapIndex: Sendable {
         for unit in units {
             direction.advance(unit)
             if direction.value == 0,
-                (65...90).contains(unit) || (97...122).contains(unit)
+                ArabicLineIndex.isStrongLatinLetter(unit)
                     || ArabicLineIndex.isStrongArabicLetter(unit)
             {
                 return true
@@ -461,14 +461,16 @@ struct ArabicSoftWrapIndex: Sendable {
         guard let byte = text.byteOffset(utf16: character), let first = text.byte(at: byte) else {
             return false
         }
-        if (65...90).contains(first) || (97...122).contains(first) {
-            return true
+        if first < 128 {
+            return ArabicLineIndex.isStrongLatinLetter(UInt16(first))
         }
-        guard (216...217).contains(first), let second = text.byte(at: byte + 1) else {
+        guard (0xC3...0xC5).contains(first) || (216...217).contains(first),
+            let second = text.byte(at: byte + 1)
+        else {
             return false
         }
         let scalar = UInt16(first & 31) << 6 | UInt16(second & 63)
-        return ArabicLineIndex.isStrongArabicLetter(scalar)
+        return ArabicLineIndex.isStrongLatinLetter(scalar) || ArabicLineIndex.isStrongArabicLetter(scalar)
     }
 
     /// 业务作用：仅用建立断点时的不可变正文解释视口。

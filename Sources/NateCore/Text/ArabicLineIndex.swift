@@ -925,14 +925,25 @@ public struct ArabicLineIndex: Sendable {
                         continue
                     }
                     if permitsLatinAndDigits,
-                        (48...57).contains(first) || (65...90).contains(first)
-                            || (97...122).contains(first)
+                        (48...57).contains(first) || first < 128 && isStrongLatinLetter(UInt16(first))
                             || permitsNumericPunctuation && asciiNumericPunctuation.contains(first)
                     {
                         hasMixed = true
                         acceptsMark = false
                         word += 1
                         offset += 1
+                        continue
+                    }
+                    if permitsLatinAndDigits, (0xC3...0xC5).contains(first), offset + 1 < bytes.count {
+                        let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
+                        // 带变音符号的预组拉丁字母仍是强左到右字母。保留两枚原字节且不改变阿拉伯续排锚点。
+                        guard isStrongLatinLetter(scalar) else {
+                            throw Refusal.unsupported
+                        }
+                        hasMixed = true
+                        acceptsMark = false
+                        word += 1
+                        offset += 2
                         continue
                     }
                     if permitsLatinAndDigits, permitsNumericPunctuation, first == 0xE2,
@@ -1109,6 +1120,16 @@ public struct ArabicLineIndex: Sendable {
     /// 返回：已支持的强方向阿拉伯字母或伸展符为真。
     public static func isStrongArabicLetter(_ scalar: UInt16) -> Bool {
         (0x0620...0x064A).contains(scalar)
+    }
+
+    /// 业务作用：原文扫描和原生视行续排共用已验证的强左到右拉丁字母范围。
+    /// 参数说明:
+    /// - scalar: 当前原文的 Unicode 标量。
+    /// 返回：ASCII、Latin-1 Supplement 或 Latin Extended-A 中已经支持的拉丁字母为真。
+    public static func isStrongLatinLetter(_ scalar: UInt16) -> Bool {
+        (65...90).contains(scalar) || (97...122).contains(scalar)
+            || (0x00C0...0x00D6).contains(scalar) || (0x00D8...0x00F6).contains(scalar)
+            || (0x00F8...0x017F).contains(scalar)
     }
 
     /// 业务作用：资格扫描和原生字形测量共享一次实际任务预算。
