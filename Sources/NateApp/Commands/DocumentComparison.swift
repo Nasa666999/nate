@@ -10,6 +10,7 @@ final class DocumentComparisonRuntime {
     var operation: UUID?
     var generation = UUID()
     var conflictRequest: UUID?
+    var conflictTask: Task<Void, Never>?
     var failure: String?
 
     /// 业务作用：比较计算拥有独立串行通道，取消后真实未返回的读取仍占用原动作身份。
@@ -190,15 +191,20 @@ extension ApplicationController {
         mainWindow?.status.stringValue = "正在读取比较文件，可在工具菜单取消。"
     }
 
-    /// 业务作用：取消撤销尚未发布的比较资格，真实读取返回前不启动第二个比较动作。
+    /// 业务作用：取消收回普通文档和保存冲突比较的发布资格，系统读取即使晚到也无法呈现。
     /// 参数说明: 无。
-    /// 返回：旧读取和计算不能创建窗口，现有只读比较窗口继续独立保留。
+    /// 返回：停止等待尚未完成的比较，保留既有只读窗口、结果与正文。
     func cancelDocumentComparison() {
-        documentComparison.generation = UUID()
-        documentComparison.task?.cancel()
-        if documentComparison.task != nil {
-            documentComparison.failure = "已请求取消文档比较。"
+        let runtime = documentComparison
+        guard runtime.task != nil || runtime.conflictTask != nil else {
+            return
         }
+        // 先撤销呈现权再请求停止后台工作，系统协调未返回也不能发布越过取消的结果。
+        runtime.generation = UUID()
+        runtime.task?.cancel()
+        runtime.conflictTask?.cancel()
+        runtime.failure = "已请求取消文档比较。"
+        refreshUI()
     }
 
     /// 业务作用：文本差异与文件编码分别说明，正文相同不会掩盖 BOM 或默认换行规则差别。

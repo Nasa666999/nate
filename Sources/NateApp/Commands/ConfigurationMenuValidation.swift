@@ -22,7 +22,7 @@ extension ApplicationController {
             return !closing && active != nil && documentComparison.task == nil
                 && mainWindow?.hasMarkedEditorInput == false
         case "cancelDocumentComparison":
-            return documentComparison.task != nil
+            return documentComparison.task != nil || documentComparison.conflictTask != nil
         default:
             return nil
         }

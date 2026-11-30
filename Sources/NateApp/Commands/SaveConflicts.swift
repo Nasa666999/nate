@@ -190,9 +190,9 @@ extension ApplicationController {
     /// 业务作用：比较展示共同保存基线、本地与外部，比较本身不会覆盖文件。
     /// 参数说明:
     /// - document: 冲突文档。
-    /// 返回：发起窗口和快照仍有效时显示只读结果；迟到结果无法取得当前结果区。
+    /// 返回：发起窗口和快照仍有效时显示只读结果；取消停止等待，迟到结果无法取得当前结果区。
     func compareWithDisk(_ document: WorkspaceDocument) async {
-        guard !closing, !document.closing, active === document, let window = mainWindow,
+        guard !Task.isCancelled, !closing, !document.closing, active === document, let window = mainWindow,
             window.editor.document === document.buffer, !window.hasMarkedEditorInput, let url = document.url
         else {
             return
@@ -206,11 +206,11 @@ extension ApplicationController {
         let access = fileAccess, catalog = codecs
         let runtime = documentComparison
         let request = UUID()
+        // 后继请求先接管呈现资格，撤销旧任务的计算与读取等待权。
         runtime.conflictRequest = request
-        defer {
-            if runtime.conflictRequest == request {
-                runtime.conflictRequest = nil
-            }
+        runtime.conflictTask?.cancel()
+        if runtime.task == nil {
+            runtime.failure = nil
         }
         let stillOwnsResult = {
             !Task.isCancelled && !self.closing && !document.closing && self.active === document
@@ -220,50 +220,64 @@ extension ApplicationController {
                 && document.buffer.revision == local.revision && window.resultGeneration == presentation
                 && runtime.conflictRequest == request
         }
-        do {
-            // 先限制内存中的原文和磁盘描述符读取，外部大文件不能挤占正常打开和保存的通道。
-            guard base.byteCount <= TextComparison.maximumBytesPerSide,
-                local.text.byteCount <= TextComparison.maximumBytesPerSide
-            else {
-                throw NateError.message("三方比较每份正文最多 8 MiB。")
+        let task = Task {
+            defer {
+                if runtime.conflictRequest == request {
+                    runtime.conflictRequest = nil
+                    runtime.conflictTask = nil
+                }
             }
-            let external = try await runtime.io.readCancellable {
-                token in
-                try access.load(
-                    url,
-                    encoding: encoding,
-                    catalog: catalog,
-                    maximumBytes: TextComparison.maximumBytesPerSide + 4,
-                    permit: {
-                        !token.isCancelled
-                    }
-                )
+            do {
+                // 先限制内存中的原文和磁盘描述符读取，外部大文件不能挤占正常打开和保存的通道。
+                guard base.byteCount <= TextComparison.maximumBytesPerSide,
+                    local.text.byteCount <= TextComparison.maximumBytesPerSide
+                else {
+                    throw NateError.message("三方比较每份正文最多 8 MiB。")
+                }
+                let external = try await runtime.io.readCancellable {
+                    token in
+                    try access.load(
+                        url,
+                        encoding: encoding,
+                        catalog: catalog,
+                        maximumBytes: TextComparison.maximumBytesPerSide + 4,
+                        permit: {
+                            !token.isCancelled
+                        }
+                    )
+                }
+                // 读取结束后旧窗口可能已经失去呈现资格，无需再用旧快照占用计算通道。
+                guard stillOwnsResult() else {
+                    return
+                }
+                let output = try await runtime.io.readCancellable { token in
+                    try Self.conflictComparisonResult(
+                        base: base,
+                        local: local.text,
+                        disk: external.tree,
+                        permit: { !token.isCancelled }
+                    )
+                }
+                // 其它标签、新正文或同窗后继工具操作已经接管结果区域时，旧差异没有呈现资格。
+                guard stillOwnsResult() else {
+                    return
+                }
+                window.showResults(output)
             }
-            // 读取结束后旧窗口可能已经失去呈现资格，无需再用旧快照占用计算通道。
-            guard stillOwnsResult() else {
+            catch is CancellationError {
                 return
             }
-            let output = try await runtime.io.readCancellable { token in
-                try Self.conflictComparisonResult(
-                    base: base,
-                    local: local.text,
-                    disk: external.tree,
-                    permit: { !token.isCancelled }
-                )
+            catch {
+                if stillOwnsResult() {
+                    SystemIntegration.alert("无法比较冲突", error.localizedDescription)
+                }
             }
-            // 其它标签、新正文或同窗后继工具操作已经接管结果区域时，旧差异没有呈现资格。
-            guard stillOwnsResult() else {
-                return
-            }
-            window.showResults(output)
         }
-        catch is CancellationError {
-            return
-        }
-        catch {
-            if stillOwnsResult() {
-                SystemIntegration.alert("无法比较冲突", error.localizedDescription)
-            }
+        runtime.conflictTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 
