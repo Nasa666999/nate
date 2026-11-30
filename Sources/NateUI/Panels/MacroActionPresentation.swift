@@ -194,7 +194,8 @@ public enum MacroActionPresentation {
                 return command.title + "\n设置当前焦点视图的自动换行，重排后仍按原逻辑行定位。"
             }
             if let command = RangeSelectionCommand(rawValue: name) {
-                return command.title + "\n使用本轮宏在当前文档中的原字节起点。"
+                let point = command.rectangular ? "原生视觉列和物理行" : "当前文档中的原字节位置"
+                return command.title + "\n本轮宏按" + point + "处理自己的起点。"
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"

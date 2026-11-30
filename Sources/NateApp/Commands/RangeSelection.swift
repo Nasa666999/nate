@@ -73,9 +73,11 @@ extension ApplicationController {
         do {
             if let previous, previous.matches(editor), (previous.rectangle != nil) == rectangular {
                 let completed = try completeRangeSelection(from: previous, in: editor)
-                if !rectangular {
-                    recordRangeSelection(completed ? .complete : .cancel, anchor: previous)
-                }
+                let command = RangeSelectionCommand(
+                    phase: completed ? .complete : .cancel,
+                    rectangular: rectangular
+                )
+                recordRangeSelection(command, anchor: previous)
                 if !completed {
                     window.status.stringValue = "已取消当前选区起点。"
                 }
@@ -87,9 +89,8 @@ extension ApplicationController {
                     recording: recording,
                     rectangular: rectangular
                 )
-                if !rectangular {
-                    appendRecordedMacroAction(.command(RangeSelectionCommand.mark.rawValue))
-                }
+                let command = RangeSelectionCommand(phase: .mark, rectangular: rectangular)
+                appendRecordedMacroAction(.command(command.rawValue))
                 window.status.stringValue =
                     rectangular
                     ? "已标记矩形起点。移动光标后再次选择此命令。"
@@ -112,7 +113,9 @@ extension ApplicationController {
         }
         // 归档没有旧起点的建立证据，补录当前终点不能替代用户实际选择。
         guard anchor.recording == macroRecordingGeneration else {
-            macroRecorder.noteSkipped("beginEndSelection", title: "使用录制前的选区起点")
+            let id = command.rectangular ? "beginEndRectangleSelection" : "beginEndSelection"
+            let title = command.rectangular ? "使用录制前的矩形起点" : "使用录制前的选区起点"
+            macroRecorder.noteSkipped(id, title: title)
             refreshUI()
             refreshMacroLibraryPresentation()
             return
@@ -132,16 +135,18 @@ extension ApplicationController {
         anchor: inout RangeSelectionAnchor?
     ) -> Bool {
         do {
-            if command == .mark {
-                anchor = try RangeSelectionAnchor(editor: editor)
+            if command.phase == .mark {
+                anchor = try RangeSelectionAnchor(editor: editor, rectangular: command.rectangular)
                 return true
             }
-            // 完成和取消都只消耗这一轮实际建立且仍有权使用的起点。
-            guard let previous = anchor, previous.matches(editor) else {
+            // 完成和取消只消耗这一轮实际建立的同模式起点，普通字节不能授权矩形边缘。
+            guard let previous = anchor, previous.matches(editor),
+                (previous.rectangle != nil) == command.rectangular
+            else {
                 throw NateError.message("当前宏没有可用的选区起点。")
             }
             anchor = nil
-            if command == .complete, try !completeRangeSelection(from: previous, in: editor) {
+            if command.phase == .complete, try !completeRangeSelection(from: previous, in: editor) {
                 throw NateError.message("选区起点与终点重合。")
             }
             return true

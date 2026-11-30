@@ -133,7 +133,7 @@ extension ApplicationController {
             "columnEditor", "cancelColumnEditor",
             "compositionEnded", "clipboardBegan", "unrecordedEditorCommand",
             "dateTime", "dateTimeShort", "dateTimeLong",
-            "beginEndSelection",
+            "beginEndSelection", "beginEndRectangleSelection",
         ]
         guard !quiet.contains(id) else {
             return
