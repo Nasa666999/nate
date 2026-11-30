@@ -330,6 +330,9 @@ extension ApplicationController {
                 document.lastSavedRevision = snapshot.revision
                 document.failure = nil
                 document.conflict = false
+                // 新绑定的实际写入已经确认，旧目标的失败等待没有资格阻挡新路径的后继编辑。
+                document.retryCount = 0
+                document.nextRetry = .now
                 document.evaluateDirty()
                 document.state = "已保存"
                 if !document.languageExplicit {
