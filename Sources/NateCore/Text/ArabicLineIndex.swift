@@ -848,9 +848,9 @@ public struct ArabicLineIndex: Sendable {
                         throw Refusal.unsupported
                     }
                     if first == 0xE2, bytes.count - offset >= 3,
-                        bytes[offset + 1] == 0x80, bytes[offset + 2] == 0x8C
+                        bytes[offset + 1] == 0x80, (0x8C...0x8D).contains(bytes[offset + 2])
                     {
-                        // 零宽非连接符属于前一个阿拉伯字形簇并改变相邻连写，不能被当作空格、切口或独立强方向。
+                        // 零宽连接控制属于前一个阿拉伯字形簇并改变相邻连写，不能被当作空格、切口或独立强方向。
                         guard markBase == .arabic else {
                             throw Refusal.unsupported
                         }

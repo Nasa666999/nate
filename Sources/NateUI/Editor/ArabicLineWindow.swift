@@ -339,8 +339,11 @@ final class ArabicLineWindow: VisualLineProjection {
         }
         let local = viewport.offsetBy(dx: -window.offset.x, dy: -window.offset.y)
         let text = window.native.content.rendered.string as NSString
+        let joiningControls = CharacterSet(charactersIn: "\u{200C}\u{200D}")
+        let fixedClusters = text.rangeOfCharacter(from: joiningControls).location != NSNotFound
+        let origin = window.native.originUTF16
         if case .wrapped(let index) = source, index.hasMixedDirection {
-            return visibleMixedRows(in: local, window: window, text: text)
+            return visibleMixedRows(in: local, window: window, text: text, fixedClusters: fixedClusters)
         }
         if let bands = window.directionBands, let row = window.native.nativeLines.first {
             guard local.intersects(row.bounds) else {
@@ -349,8 +352,8 @@ final class ArabicLineWindow: VisualLineProjection {
             let visible = bands.filter { $0.left < local.maxX && local.minX < $0.right }
                 .map(\.units).sorted { $0.location < $1.location }
             let original = visible.compactMap { units in
-                let composed = text.rangeOfComposedCharacterSequences(for: units)
-                return visibleGlyphBytes(composed, in: text, origin: window.native.originUTF16)
+                let composed = fixedClusters ? units : text.rangeOfComposedCharacterSequences(for: units)
+                return visibleGlyphBytes(composed, origin: origin, fixedClusters: fixedClusters)
             }
             var ranges: [ByteRange] = []
             for piece in original {
@@ -371,39 +374,36 @@ final class ArabicLineWindow: VisualLineProjection {
             guard visible.length > 0 else {
                 return nil
             }
-            let composed = text.rangeOfComposedCharacterSequences(for: visible)
-            return visibleGlyphBytes(composed, in: text, origin: window.native.originUTF16)
+            let composed = fixedClusters ? visible : text.rangeOfComposedCharacterSequences(for: visible)
+            return visibleGlyphBytes(composed, origin: origin, fixedClusters: fixedClusters)
         }
     }
 
-    /// 业务作用：视口可见字节与编辑、辅助功能采用相同的零宽非连接符附着范围。
+    /// 业务作用：视口可见字节与编辑、辅助功能采用相同的零宽连接控制附着范围。
     /// 参数说明:
-    /// - composed: 由原生字形矩形取得的局部 UTF-16 范围。
-    /// - text: 当前原生段落的原始 UTF-16 视图。
+    /// - units: 由原生字形矩形取得的局部 UTF-16 范围。
     /// - origin: 该段落在完整正文中的 UTF-16 起点。
+    /// - fixedClusters: 当前段落含零宽连接控制，范围需按固定 Unicode 字形边界补齐。
     /// 返回：覆盖完整可见原字形的字节范围，不能确认原字节或边界时为空。
-    private func visibleGlyphBytes(_ composed: NSRange, in text: NSString, origin: Int) -> ByteRange? {
+    private func visibleGlyphBytes(_ units: NSRange, origin: Int, fixedClusters: Bool) -> ByteRange? {
         guard
             let bytes = snapshot.text.byteRange(
-                NSRange(location: origin + composed.location, length: composed.length)
+                NSRange(location: origin + units.location, length: units.length)
             )
         else {
             return nil
         }
-        let end = NSMaxRange(composed)
-        let atStart = composed.location < text.length && text.character(at: composed.location) == 0x200C
-        let atEnd = end < text.length && text.character(at: end) == 0x200C
-        guard atStart || atEnd else {
+        guard fixedClusters, !bytes.isEmpty else {
             return bytes
         }
-        // 原生字形矩形可能不含零宽字符。边界处沿原字节恢复附着范围，避免可见选区丢失连接语义。
+        // 矩形证明字形的可见位置，零宽控制的附着范围沿固定原文规则确认。
         guard var navigation = try? GraphemeNavigation(text: snapshot.text),
-            let lower = try? (atStart ? navigation.range(at: bytes.lower, forward: true).lower : bytes.lower),
-            let upper = try? (atEnd ? navigation.range(at: bytes.upper, forward: true).upper : bytes.upper)
+            let first = try? navigation.range(at: bytes.lower, forward: true),
+            let last = try? navigation.range(at: bytes.upper, forward: false)
         else {
             return nil
         }
-        return ByteRange(lower, upper)
+        return ByteRange(first.lower, last.upper)
     }
 
     /// 业务作用：从混排软换行取得真实可见字节，部分横向裁剪时以 TextKit 字形矩形确认。
@@ -411,8 +411,14 @@ final class ArabicLineWindow: VisualLineProjection {
     /// - viewport: 平移至当前原生窗口后的可见矩形。
     /// - window: 已验证同一原文、断点及方向的局部段落。
     /// - text: 局部段落的实际 UTF-16 视图。
+    /// - fixedClusters: 当前段落含连接控制，按固定字形边界逐项比较原生矩形。
     /// 返回：按原文排序的可见字节，保留完整附标和选择范围。
-    private func visibleMixedRows(in viewport: NSRect, window: Window, text: NSString) -> [ByteRange] {
+    private func visibleMixedRows(
+        in viewport: NSRect,
+        window: Window,
+        text: NSString,
+        fixedClusters: Bool
+    ) -> [ByteRange] {
         var result: [ByteRange] = []
         let origin = window.native.originUTF16
         for row in window.visibleLines where viewport.intersects(row.bounds) {
@@ -420,8 +426,8 @@ final class ArabicLineWindow: VisualLineProjection {
             if viewport.minX <= row.bounds.minX, viewport.maxX >= row.bounds.maxX,
                 let span = visibleGlyphBytes(
                     NSRange(location: row.lower, length: length),
-                    in: text,
-                    origin: origin
+                    origin: origin,
+                    fixedClusters: fixedClusters
                 )
             {
                 result.append(span)
@@ -429,11 +435,26 @@ final class ArabicLineWindow: VisualLineProjection {
             }
             // 双向视觉行被边栏或容器裁去一部分时，两端命中可能跨越不可见字串。直接读取实际选择片段。
             var local = row.lower
+            var navigation = fixedClusters ? try? GraphemeNavigation(text: snapshot.text) : nil
             while local < row.upper {
-                let cluster = text.rangeOfComposedCharacterSequence(at: local)
-                local = NSMaxRange(cluster)
-                guard
-                    let bytes = visibleGlyphBytes(cluster, in: text, origin: origin),
+                let bytes: ByteRange?
+                if fixedClusters {
+                    // 原生连写组合可能覆盖相邻字母。逐个原字形比对矩形，不能把其它视觉行的字母带入。
+                    guard let start = snapshot.text.byteOffset(utf16: origin + local),
+                        let cluster = try? navigation?.range(at: start, forward: true),
+                        let end = snapshot.text.utf16Offset(byte: cluster.upper), end > origin + local
+                    else {
+                        break
+                    }
+                    local = end - origin
+                    bytes = cluster
+                }
+                else {
+                    let cluster = text.rangeOfComposedCharacterSequence(at: local)
+                    local = NSMaxRange(cluster)
+                    bytes = visibleGlyphBytes(cluster, origin: origin, fixedClusters: false)
+                }
+                guard let bytes,
                     window.native.selectionRects(bytes).contains(where: { viewport.intersects($0) })
                 else {
                     continue
