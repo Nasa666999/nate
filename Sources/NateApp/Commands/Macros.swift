@@ -316,14 +316,15 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：回放使用当前文档书签和主光标，反转确认实际发布后才继续下一项。
+    /// 业务作用：回放使用当前文档书签和主光标，批量结果及完整剪贴板发布后才继续下一项。
     /// 参数说明:
     /// - action: 宏归档中已经明确支持的书签动作。
     /// 返回：同步语义完成或后台发布成功时为真；取消、失权和失败时停止后续动作。
     private func playBookmarkAction(_ action: BookmarkAction) async -> Bool {
-        var publication: (proof: MacroPlaybackProof, generation: UUID)?
+        var publication: (proof: MacroPlaybackProof, generation: UUID, pasteboard: Int?)?
         let result = bookmarkCommand(action.rawValue) { proof, generation in
-            publication = (proof, generation)
+            let pasteboard = action.changesClipboard ? NSPasteboard.general.changeCount : nil
+            publication = (proof, generation, pasteboard)
         }
         switch result {
         case .unavailable:
@@ -340,8 +341,10 @@ extension ApplicationController {
                     task.cancel()
                 }
             )
-            // 发布到恢复宏之间允许用户操作，续步只接受同一次书签行发布的内容和选择。
-            guard applied, let publication, bookmarkActions.generation == publication.generation else {
+            // 恢复宏前仍需确认本次书签行发布的正文、选择和剪贴板，外来复制不能取得续步权限。
+            guard applied, let publication, bookmarkActions.generation == publication.generation,
+                publication.pasteboard.map({ NSPasteboard.general.changeCount == $0 }) != false
+            else {
                 return false
             }
             return publication.proof.matches(self)
