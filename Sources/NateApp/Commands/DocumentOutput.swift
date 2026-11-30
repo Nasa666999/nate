@@ -11,7 +11,7 @@ extension ApplicationController {
     /// 业务作用：打印使用独立正文与样式快照，不触碰活动编辑器的布局和历史。
     /// 参数说明:
     /// - selectionOnly: 是否仅打印当前一个明确连续选区。
-    /// - immediately: 是否使用当前系统打印机及已有纸张设置立即打印。
+    /// - immediately: 是否按当前系统打印机和纸张设置，立即输出本次已准备的全部页面。
     /// 返回：完整样式可用时交给系统处理分页和输出；失败显示原因，不启动打印。
     func printDocument(selectionOnly: Bool = false, immediately: Bool = false) {
         guard !closing, !printing.busy else {
@@ -29,7 +29,14 @@ extension ApplicationController {
         do {
             let job = try prepareCurrentPrintJob(selectionOnly: selectionOnly)
             if immediately {
+                // 立即打印没有确认页码的面板。沿用历史范围会让本次已准备的正文静默漏页，只重置独立作业的范围与目标。
                 job.info.jobDisposition = .spool
+                let attributes = job.info.dictionary()
+                attributes[NSPrintInfo.AttributeKey.allPages] = NSNumber(value: true)
+                attributes.removeObject(forKey: NSPrintInfo.AttributeKey.firstPage)
+                attributes.removeObject(forKey: NSPrintInfo.AttributeKey.lastPage)
+                attributes[NSPrintInfo.AttributeKey.selectionOnly] = NSNumber(value: false)
+                attributes.removeObject(forKey: NSPrintInfo.AttributeKey.jobSavingURL)
             }
             let operation = NSPrintOperation(
                 view: job.view,
