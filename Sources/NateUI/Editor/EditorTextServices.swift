@@ -93,7 +93,7 @@ final class EditorTextServiceRequest: NSObject, @preconcurrency NSServicesMenuRe
     private let range: ByteRange
     private let sendsText: Bool
     private let receivesText: Bool
-    private var supplied = false
+    private var suppliedPasteboard: NSPasteboard.Name?
     private var consumed = false
 
     /// 业务作用：记录系统本次服务所获得的窗口、文档、范围和方向资格。
@@ -134,24 +134,33 @@ final class EditorTextServiceRequest: NSObject, @preconcurrency NSServicesMenuRe
     /// 参数说明:
     /// - pasteboard: AppKit 提供给本次交互的剪贴板。
     /// - types: 本次服务实际请求的类型集合。
-    /// 返回：原视图复验成功并成功提供完整文本时为真；不使用应用通用剪贴板历史。
+    /// 返回：原视图仍有效且已向本次剪贴板提供完整文本时为真。双向请求保留首次成功的剪贴板。
     func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         guard sendsText, types.contains(.string), let editor = currentEditor() else {
             return false
         }
+        // 双向服务会在原剪贴板上写回。重复的系统回调只能确认原交接，避免覆盖已返回内容或切换来源。
+        if receivesText, let suppliedPasteboard {
+            return suppliedPasteboard == pasteboard.name
+        }
         let bytes = Data(editor.document.text.bytes(in: range))
         pasteboard.clearContents()
         // 纯文本类型携带原始 UTF-8，避免 NSString 路径把前导 U+FEFF 当成传输标记。
-        supplied = pasteboard.setData(bytes, forType: .string)
-        return supplied
+        guard pasteboard.setData(bytes, forType: .string) else {
+            return false
+        }
+        suppliedPasteboard = pasteboard.name
+        return true
     }
 
     /// 业务作用：系统返回文本只能使用同一请求一次，失败不会改动原正文或选择。
     /// 参数说明:
     /// - pasteboard: AppKit 保存本次服务结果的指定剪贴板。
-    /// 返回：完整 UTF-8 返回文本及原选择都合法且事务成功时为真。
+    /// 返回：原请求剪贴板、原选择和完整 UTF-8 均有效且事务成功时为真。
     func readSelection(from pasteboard: NSPasteboard) -> Bool {
-        guard receivesText, !sendsText || supplied, let editor = currentEditor(), !editor.document.isReadOnly,
+        // 双向服务的剪贴板名称在进程之间保持一致。先验证名称，另一请求的返回不能取得原选区写入资格。
+        guard receivesText, !sendsText || suppliedPasteboard == pasteboard.name,
+            let editor = currentEditor(), !editor.document.isReadOnly,
             let data = pasteboard.data(forType: .string), data.count <= EditorView.maximumSystemTextBytes,
             let value = UTF8Text.decode(data)
         else {
