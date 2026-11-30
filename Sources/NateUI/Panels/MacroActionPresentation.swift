@@ -77,6 +77,9 @@ public enum MacroActionPresentation {
             if let command = ScrollSynchronizationCommand(rawValue: name) {
                 return command.title
             }
+            if let command = ActiveTabMoveCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }

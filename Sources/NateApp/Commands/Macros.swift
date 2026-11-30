@@ -171,13 +171,20 @@ extension ApplicationController {
             }
             return ScrollSynchronizationCommand(rawValue: name) != nil
         }
+        let trackingTabOrder = actions.contains { action in
+            guard case .command(let name) = action else {
+                return false
+            }
+            return ActiveTabMoveCommand(rawValue: name) != nil
+        }
         var proof = MacroPlaybackProof(
             document: document,
             window: window,
             editor: editor,
             trackingMarks: trackingMarks,
             trackingFolds: trackingFolds,
-            trackingScrollSynchronization: trackingScrollSynchronization
+            trackingScrollSynchronization: trackingScrollSynchronization,
+            trackingTabOrder: trackingTabOrder
         )
         macroPlaying = true
         defer {
@@ -200,6 +207,7 @@ extension ApplicationController {
             let originalDirection = editor.rtl
             let originalWrapping = editor.wrapLines
             let originalScroll = (window.verticalScrollSynchronized, window.horizontalScrollSynchronized)
+            let originalTabs = trackingTabOrder ? workspaceTabIDs(in: window) : []
             let originalContinuation = searchContinuation
             var rangeAnchor: RangeSelectionAnchor?
             if untilDocumentEnd, editor.primarySelection?.head == active.buffer.text.byteCount {
@@ -313,6 +321,13 @@ extension ApplicationController {
                         }
                         proof.acceptScrollSynchronization()
                     }
+                    else if let move = ActiveTabMoveCommand(rawValue: name) {
+                        // 后续动作继续使用同一正文，但只能沿宏自己刚发布的标签顺序。
+                        guard moveActiveTab(move) else {
+                            return
+                        }
+                        proof.acceptTabOrder()
+                    }
                     else if let clear = DocumentMarkClearCommand(rawValue: name) {
                         guard clearDocumentStyles(clear) else {
                             return
@@ -393,7 +408,7 @@ extension ApplicationController {
                 }
                 // 成功结果先成为下一项的明确来源，再让用户事件进入；让出后发生的外来编辑不能被收编。
                 guard macroPlayback.generation == generation, proof.matchesAuthority(self),
-                    proof.hasCurrentScrollSynchronization
+                    proof.hasCurrentScrollSynchronization, proof.hasCurrentTabOrder
                 else {
                     return
                 }
@@ -408,6 +423,7 @@ extension ApplicationController {
                 && editor.rtl == originalDirection
                 && editor.wrapLines == originalWrapping
                 && (!trackingScrollSynchronization || originalScroll == currentScroll)
+                && (!trackingTabOrder || originalTabs == workspaceTabIDs(in: window))
                 && searchContinuation == originalContinuation
             {
                 mainWindow?.status.stringValue = "宏已停止：完整一轮的正文与编辑器状态均没有净进展。"

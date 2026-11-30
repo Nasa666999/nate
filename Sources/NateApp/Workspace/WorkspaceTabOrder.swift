@@ -2,6 +2,56 @@ import AppKit
 import NateCore
 
 extension ApplicationController {
+    /// 业务作用：窗口菜单根据实际活动标签与同窗邻项显示可用方向。
+    /// 参数说明:
+    /// - command: 当前标签向左或向右移动。
+    /// 返回：当前窗口仍拥有该活动标签且存在目标邻项时为真。
+    func canMoveActiveTab(_ command: ActiveTabMoveCommand) -> Bool {
+        activeTabMoveSource(command) != nil
+    }
+
+    /// 业务作用：主菜单和宏移动同一真实窗口的活动标签，移动期间保留焦点与输入候选。
+    /// 参数说明:
+    /// - command: 依据当前顺序重新求值的相邻方向。
+    /// 返回：实际重排成功才允许录制及宏继续；窗口失效、关闭或无邻项时保持原状。
+    @discardableResult
+    func moveActiveTab(_ command: ActiveTabMoveCommand) -> Bool {
+        // 当前窗口或活动身份已改变时，不让旧指令根据其它窗口的顺序移动标签。
+        guard let id = activeTabMoveSource(command), moveTab(id, action: command.rawValue) else {
+            if macroPlaying {
+                mainWindow?.status.stringValue = "宏已停止：当前标签没有可移动的邻项或窗口已改变。"
+            }
+            return false
+        }
+        // 只登记实际已发布的相对移动，回放时按目标窗口重新求邻项。
+        if macroRecording, !macroPlaying {
+            appendRecordedMacroAction(.command(command.rawValue))
+        }
+        return true
+    }
+
+    /// 业务作用：固定当前有资格移动的活动标签，同时让未提交的候选留在各自编辑视图中。
+    /// 参数说明:
+    /// - command: 待验证的相邻方向。
+    /// 返回：真实工作区窗口内存在可移目标时提供活动文档身份，否则为空。
+    private func activeTabMoveSource(_ command: ActiveTabMoveCommand) -> UUID? {
+        // 关闭保护固定恢复索引，非活动窗口也没有当前主菜单的重排权。
+        guard !closing, let window = mainWindow, window.window?.isKeyWindow == true,
+            isWorkspaceWindowAvailable(window), let active, window.editor.document === active.buffer,
+            !documents.contains(where: { $0.closing })
+        else {
+            return nil
+        }
+        let order = workspaceTabIDs(in: window)
+        let id = active.buffer.id
+        guard let index = order.firstIndex(of: id),
+            command == .left ? index > 0 : index + 1 < order.count
+        else {
+            return nil
+        }
+        return id
+    }
+
     /// 业务作用：只在原标签集合和顺序仍一致时发布元数据重排，活动正文和候选输入不被切换或确认。
     /// 参数说明:
     /// - move: 用户明确手势或上下文菜单产生的完整原顺序计划。
@@ -48,15 +98,16 @@ extension ApplicationController {
         return true
     }
 
-    /// 业务作用：非活动标签的明确重排菜单以被点击身份为依据，不先切换正文或确认候选。
+    /// 业务作用：按明确标签身份在当前窗口重排，不先切换正文或确认候选。
     /// 参数说明:
-    /// - documentID: 菜单绑定的原标签身份。
+    /// - documentID: 原菜单或当前活动文档确认的标签身份。
     /// - action: 左移、右移、首位或末位的明确指令。
-    /// 返回：合法指令按当前完整顺序建立计划，边界无变化保持原状态，旧身份不产生动作。
-    func moveTab(_ documentID: UUID, action: String) {
+    /// 返回：实际变化并发布后为真，边界无变化、旧身份或失权时为假。
+    @discardableResult
+    func moveTab(_ documentID: UUID, action: String) -> Bool {
         let order = workspaceTabIDs(in: mainWindow)
         guard let index = order.firstIndex(of: documentID) else {
-            return
+            return false
         }
         let before: UUID?
         switch action {
@@ -69,7 +120,7 @@ extension ApplicationController {
         case "moveTabLast":
             before = nil
         default:
-            return
+            return false
         }
         do {
             let move = try DocumentOrderMove(
@@ -78,10 +129,11 @@ extension ApplicationController {
                 before: before,
                 sourceGeneration: mainWindow?.tabOrderIdentity
             )
-            _ = reorderTabs(move)
+            return move.result != move.original && reorderTabs(move)
         }
         catch {
             mainWindow?.status.stringValue = error.localizedDescription
+            return false
         }
     }
 }

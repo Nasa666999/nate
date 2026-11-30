@@ -120,7 +120,8 @@ extension ApplicationController {
             QuickFindAction(rawValue: id) == nil, ModificationNavigation(rawValue: id) == nil,
             LineEditCommand(rawValue: id) == nil, CommentEditCommand(rawValue: id) == nil,
             MatchSelectionCommand(rawValue: id) == nil, DocumentFoldCommand(rawValue: id) == nil,
-            DocumentLocationCopyCommand(rawValue: id) == nil, id != "rtl", id != "wrap"
+            DocumentLocationCopyCommand(rawValue: id) == nil, ActiveTabMoveCommand(rawValue: id) == nil,
+            id != "rtl", id != "wrap"
         else {
             return
         }

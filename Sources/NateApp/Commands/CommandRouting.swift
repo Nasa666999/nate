@@ -64,6 +64,10 @@ extension ApplicationController {
             copyDocumentLocation(command)
             return
         }
+        if let command = ActiveTabMoveCommand(rawValue: id) {
+            moveActiveTab(command)
+            return
+        }
         if id.hasPrefix("workspacePanelPlacement:") {
             applyWorkspacePanelCommand(id)
             return

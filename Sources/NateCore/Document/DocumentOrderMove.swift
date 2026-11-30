@@ -1,5 +1,20 @@
 import Foundation
 
+public enum ActiveTabMoveCommand: String, CaseIterable, Sendable {
+    case left = "moveTabLeft"
+    case right = "moveTabRight"
+
+    /// 业务作用：主菜单和宏使用同一方向说明，归档不携带录制时的标签身份。
+    /// 参数说明: 无。
+    /// 返回：移动当前标签一个相邻位置的本地化名称。
+    public var title: String {
+        switch self {
+        case .left: return "左移当前标签"
+        case .right: return "右移当前标签"
+        }
+    }
+}
+
 public struct DocumentOrderMove: Sendable, Equatable {
     public let original: [UUID]
     public let result: [UUID]

@@ -456,6 +456,9 @@ extension ApplicationController: NSMenuItemValidation {
         let windows = NSMenu(title: "窗口")
         add(windows, "下一个标签", "nextTab")
         add(windows, "上一个标签", "previousTab")
+        for command in ActiveTabMoveCommand.allCases {
+            add(windows, command.title, command.rawValue)
+        }
         let tabSwitching = NSMenu(title: "标签切换顺序")
         for order in WorkspaceTabSwitchOrder.allCases {
             add(tabSwitching, order.title, "tabSwitchOrder:" + order.rawValue)

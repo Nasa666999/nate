@@ -22,6 +22,9 @@ extension ApplicationController {
         if LineEditCommand(rawValue: id) != nil || CommentEditCommand(rawValue: id) != nil {
             return quickFindContext()?.0.buffer.isReadOnly == false
         }
+        if let command = ActiveTabMoveCommand(rawValue: id) {
+            return canMoveActiveTab(command)
+        }
         if id == "hideSelectedLines" || id == "showManuallyHiddenLines" {
             guard let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) else {
                 return false

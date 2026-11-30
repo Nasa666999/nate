@@ -30,6 +30,7 @@ struct MacroPlaybackProof {
     private var marks: UUID?
     private var folding: UUID?
     private var scrollSynchronization: UUID?
+    private var tabOrder: UUID?
 
     /// 业务作用：固定宏真实作用的文档实例、视图和控制代次，不能沿往返焦点或后来选择继续执行。
     /// 参数说明:
@@ -39,6 +40,7 @@ struct MacroPlaybackProof {
     /// - trackingMarks: 当前宏含颜色动作，外部标记变化会使后续动作失去资格。
     /// - trackingFolds: 当前宏含折叠动作，外部投影及结构变化会使旧宏失去资格。
     /// - trackingScrollSynchronization: 当前宏含同步滚动，并持续核对原双视图与同步轴。
+    /// - trackingTabOrder: 当前宏含标签重排，并持续核对原窗口的标签顺序。
     /// 返回：输入法确认完成后的完整播放依据。
     init(
         document: WorkspaceDocument,
@@ -46,7 +48,8 @@ struct MacroPlaybackProof {
         editor: EditorView,
         trackingMarks: Bool = false,
         trackingFolds: Bool = false,
-        trackingScrollSynchronization: Bool = false
+        trackingScrollSynchronization: Bool = false,
+        trackingTabOrder: Bool = false
     ) {
         self.document = document
         self.window = window
@@ -62,6 +65,7 @@ struct MacroPlaybackProof {
         marks = trackingMarks ? document.buffer.markGeneration : nil
         folding = trackingFolds ? editor.foldingGeneration : nil
         scrollSynchronization = trackingScrollSynchronization ? window.scrollSynchronizationGeneration : nil
+        tabOrder = trackingTabOrder ? window.tabOrderIdentity : nil
     }
 
     /// 业务作用：宏自己的事务可以推进正文，但窗口、焦点和编辑权限必须一直属于原实例。
@@ -91,6 +95,7 @@ struct MacroPlaybackProof {
             && marks.map { document.buffer.markGeneration == $0 } != false
             && folding.map { editor.foldingGeneration == $0 } != false
             && hasCurrentScrollSynchronization
+            && hasCurrentTabOrder
     }
 
     /// 业务作用：检验原分屏及同步开关在其它异步步骤执行期间仍有当前权限。
@@ -105,6 +110,20 @@ struct MacroPlaybackProof {
     /// 返回：原窗口同步结果成为下一项的当前代次。
     mutating func acceptScrollSynchronization() {
         scrollSynchronization = window.scrollSynchronizationGeneration
+    }
+
+    /// 业务作用：异步步骤返回时复验原标签集合和顺序，用户往返重排也会使旧结果失权。
+    /// 参数说明: 无。
+    /// 返回：不跟踪标签或当前顺序仍属于宏时为真。
+    var hasCurrentTabOrder: Bool {
+        tabOrder.map { window.tabOrderIdentity == $0 } != false
+    }
+
+    /// 业务作用：宏自己的重排确认后才能接管已发布的新顺序。
+    /// 参数说明: 无。
+    /// 返回：原窗口当前顺序代次进入后继动作证据。
+    mutating func acceptTabOrder() {
+        tabOrder = window.tabOrderIdentity
     }
 
     /// 业务作用：只在本项真实成功且控制证据仍有效后登记下一项来源，不接受让出事件循环期间的外来变更。
