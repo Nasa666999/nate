@@ -5,7 +5,6 @@ import NatePlatform
 import NateStorage
 import NateSyntax
 import NateUI
-import WebKit
 
 extension ApplicationController {
     /// 业务作用：打印使用独立正文与样式快照，不触碰活动编辑器的布局和历史。
@@ -83,80 +82,6 @@ extension ApplicationController {
             rtl: mainWindow?.editor.rtl ?? false,
             color: .document
         )
-    }
-
-    /// 业务作用：Markdown 预览只渲染本地被动 HTML，不执行脚本或加载远程资源。
-    /// 参数说明: 无。
-    /// 返回：独立预览窗口，不改源文本。
-    func previewMarkdown() {
-        guard let active else {
-            return
-        }
-        let config = WKWebViewConfiguration()
-        config.defaultWebpagePreferences.allowsContentJavaScript = false
-        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 650), configuration: config)
-        var code = false
-        let body = TextTransforms.lines(active.buffer.text.text()).map {
-            line -> String in
-            let value = line.body
-            if value.hasPrefix("```") {
-                code.toggle()
-                return code ? "<pre><code>" : "</code></pre>"
-            }
-            if code {
-                return escapeHTML(value) + "\n"
-            }
-            let hashes = value.prefix {
-                $0 == "#"
-            }.count
-            if hashes > 0 && hashes <= 6 {
-                return
-                    "<h\(hashes)>\(escapeHTML(String(value.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)))</h\(hashes)>"
-            }
-            if value.hasPrefix("- ") || value.hasPrefix("* ") {
-                return "<p>• \(escapeHTML(String(value.dropFirst(2))))</p>"
-            }
-            if value.hasPrefix("> ") {
-                return "<blockquote>\(escapeHTML(String(value.dropFirst(2))))</blockquote>"
-            }
-            return value.isEmpty ? "<br>" : "<p>\(escapeHTML(value))</p>"
-        }.joined(separator: "\n")
-        let html = """
-            <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
-            <style>body{font:16px -apple-system;padding:32px;line-height:1.6;color:#243247}pre{background:#edf2f7;padding:16px;overflow:auto}blockquote{border-left:3px solid #3689df;padding-left:16px;color:#637386}h1,h2{border-bottom:1px solid #dae2ec}</style>
-            \(body)\(code ? "</code></pre>" : "")
-            """
-        web.loadHTMLString(html, baseURL: nil)
-        showAuxiliary(title: active.name + " · Markdown 预览", view: web)
-    }
-
-    /// 业务作用：将用户内容作为 HTML 文字处理，不能注入标签或脚本。
-    /// 参数说明:
-    /// - text: 原文。
-    /// 返回：转义的 HTML 文字。
-    func escapeHTML(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
-    }
-
-    /// 业务作用：保存辅助窗口生命周期，使预览和列表独立于正文视图。
-    /// 参数说明:
-    /// - title: 窗口名称。
-    /// - view: 实际功能视图。
-    /// 返回：可调整大小的原生窗口。
-    func showAuxiliary(title: String, view: NSView) {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 650),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = title
-        window.contentView = view
-        window.center()
-        let controller = NSWindowController(window: window)
-        retainedWindows.append(controller)
-        controller.showWindow(nil)
     }
 
 }

@@ -11,6 +11,8 @@ extension ApplicationController {
             return !closing && mainWindow != nil && mainWindow?.hasMarkedEditorInput != true
         case "exportHTML", "exportRTF":
             return canPrepareDocumentExport
+        case "markdownPreview":
+            return !closing && active != nil && mainWindow?.hasMarkedEditorInput == false
         case "importUserConfiguration":
             return canApplyUserConfiguration() && userConfiguration.task == nil
                 && userConfiguration.preview == nil
