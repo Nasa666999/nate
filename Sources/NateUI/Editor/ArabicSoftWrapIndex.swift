@@ -8,6 +8,11 @@ struct ArabicSoftWrapIndex: Sendable {
         let trailing: CGFloat
     }
 
+    struct MeasuredSegment: Sendable {
+        let rows: ClosedRange<Int>
+        let bytes: ByteRange
+    }
+
     let range: ByteRange
     let characterCount: Int
     let width: CGFloat
@@ -15,6 +20,7 @@ struct ArabicSoftWrapIndex: Sendable {
     let rowHeight: CGFloat
     let rows: [Row]
     let hasMixedDirection: Bool
+    private let measuredSegments: [MeasuredSegment]
     private let top: CGFloat
     private let pitch: CGFloat
     private let identity: UUID
@@ -44,6 +50,7 @@ struct ArabicSoftWrapIndex: Sendable {
             return nil
         }
         var records: [Row] = []
+        var measuredSegments: [MeasuredSegment] = []
         var width: CGFloat = 0
         var baseline: (top: CGFloat, pitch: CGFloat, height: CGFloat, bottom: CGFloat)?
         var before = 0
@@ -51,6 +58,9 @@ struct ArabicSoftWrapIndex: Sendable {
         var overlap = 0
         var previous: LineLayout?
         var previousStart = 0
+        var measurements: [Data: (layout: LineLayout, preservesWords: Bool)] = [:]
+        var continuationStarts: [Data: Int] = [:]
+        var cachedCharacters = 0
         while before < end.character {
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else {
@@ -66,9 +76,33 @@ struct ArabicSoftWrapIndex: Sendable {
             else {
                 return nil
             }
-            let native = autoreleasepool {
-                layout(ByteRange(a, cut.byte))
+            let source = ByteRange(a, cut.byte)
+            let measurement: (layout: LineLayout, preservesWords: Bool)
+            let key = Data(snapshot.text.text(in: source).utf8)
+            if let cached = measurements[key] {
+                measurement = cached
             }
+            else {
+                let native = autoreleasepool {
+                    layout(source)
+                }
+                measurement = (
+                    native,
+                    !hasMixedDirection || Self.preservesNumericWords(native)
+                )
+                let length = cut.character - before
+                if cachedCharacters + length > EditorNativeLayoutPolicy.maximumWindowCharacters
+                    || measurements.count >= 24
+                {
+                    measurements.removeAll(keepingCapacity: true)
+                    continuationStarts.removeAll(keepingCapacity: true)
+                    cachedCharacters = 0
+                }
+                // 复用相同原字节的原生段内度量。发布的行与字节范围仍取本次实际物理位置。
+                measurements[key] = measurement
+                cachedCharacters += length
+            }
+            let native = measurement.layout
             guard native.unavailableReason == nil, let first = native.nativeLines.first,
                 let last = native.nativeLines.last, first.lower == 0, last.upper == cut.character - before
             else {
@@ -77,6 +111,10 @@ struct ArabicSoftWrapIndex: Sendable {
             let terminal = cut.byte == range.upper
             // 片段末行可能还有后续整形或断点，原文未结束时留给下一块重排。
             let complete = native.nativeLines.count - (terminal ? 0 : 1)
+            if !measurement.preservesWords {
+                // 标点词分到多行时，TextKit 可随段落前后文产生不同断点。只有整词留在实际视觉行才能发布。
+                throw NateError.message("数字标点所在的词跨过实际软换行，当前呈现已暂停；完整原文和选择保持不变。")
+            }
             var nextStart = 0
             if !terminal {
                 nextStart = max(0, complete - 2)
@@ -89,6 +127,23 @@ struct ArabicSoftWrapIndex: Sendable {
                     )
                 {
                     nextStart -= 1
+                }
+                if nextStart == 0, hasMixedDirection, complete > 2 {
+                    if let confirmed = continuationStarts[key] {
+                        nextStart = confirmed
+                    }
+                    else {
+                        nextStart = try Self.confirmBeginning(
+                            native,
+                            count: complete,
+                            cut: cut.byte,
+                            text: snapshot.text,
+                            origin: origin + before,
+                            deadline: deadline,
+                            layout: layout
+                        )
+                        continuationStarts[key] = nextStart
+                    }
                 }
                 if complete <= overlap || nextStart == 0 {
                     next += 1
@@ -124,6 +179,7 @@ struct ArabicSoftWrapIndex: Sendable {
             guard let baseline else {
                 return nil
             }
+            let firstRow = records.count - overlap
             var lower = 0
             for (index, row) in native.nativeLines.prefix(complete).enumerated() {
                 let leading = row.caret(at: row.lower).minX
@@ -155,6 +211,13 @@ struct ArabicSoftWrapIndex: Sendable {
                     )
                 }
             }
+            // 保存本次取得原生断点的完整原文，弱方向的视口可以沿同一前后上下文重新排版。
+            measuredSegments.append(
+                MeasuredSegment(
+                    rows: firstRow...(records.count - 1),
+                    bytes: source
+                )
+            )
             width = max(width, native.width)
             if terminal {
                 before = end.character
@@ -186,10 +249,98 @@ struct ArabicSoftWrapIndex: Sendable {
             rowHeight: baseline.height,
             rows: records,
             hasMixedDirection: hasMixedDirection,
+            measuredSegments: measuredSegments,
             top: baseline.top,
             pitch: baseline.pitch,
             identity: snapshot.text.sourceIdentity
         )
+    }
+
+    /// 业务作用：原生视行全从数字或标点开始时，用已排版的重叠范围验证可复用的替代段首。
+    /// 参数说明:
+    /// - native: 当前已知原文的真实 TextKit 布局。
+    /// - count: 当前可比较的完整视觉行数。
+    /// - cut: 当前已排列片段的实际字节终点。
+    /// - text: 所有原始文字所属的不可变正文。
+    /// - origin: 当前片段原文的绝对 UTF-16 起点。
+    /// - deadline: 本次布局任务的共同截止。
+    /// - layout: 在同字体和容器中排版实际原文的调用。
+    /// 返回：共享区域全部插入点一致且包含实际强字母的段首；无法验证时返回零以保留更早原文。
+    @MainActor
+    private static func confirmBeginning(
+        _ native: LineLayout,
+        count: Int,
+        cut: Int,
+        text: PieceTree,
+        origin: Int,
+        deadline: ContinuousClock.Instant,
+        layout: (ByteRange) -> LineLayout
+    ) throws -> Int {
+        let units = Array(native.content.rendered.string.utf16)
+        for first in stride(from: count - 2, through: 1, by: -1) {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else {
+                throw NateError.message("超长阿拉伯文原生软换行超过五秒预算。")
+            }
+            let start = native.nativeLines[first].lower
+            let end = native.nativeLines[count - 1].upper
+            guard start > 0, start < end, end <= units.count, units[start - 1] == 32,
+                units[start..<end].contains(where: {
+                    (65...90).contains($0) || (97...122).contains($0)
+                        || ArabicLineIndex.isStrongArabicLetter($0)
+                }),
+                let byte = text.byteOffset(utf16: origin + start)
+            else {
+                continue
+            }
+            let candidate = layout(ByteRange(byte, cut))
+            let overlap = native.nativeLines[first..<count]
+            // 只把经过实际重叠比对的原字节交给后继；弱数字的默认方向不同便尝试保留更多前文。
+            if candidate.unavailableReason == nil, candidate.nativeLines.count >= overlap.count,
+                zip(overlap, candidate.nativeLines).allSatisfy({
+                    $0.lower == start + $1.lower && Self.sameInsertions($0, $1)
+                })
+            {
+                return first
+            }
+        }
+        return 0
+    }
+
+    /// 业务作用：确认含数字标点的原文词仍完整落在同一实际视觉行。
+    /// 参数说明:
+    /// - native: 当前从原文空格处分隔的实际 TextKit 段落。
+    /// 返回：每个含数字标点的词均保留完整视觉方向上下文时为真。
+    @MainActor
+    private static func preservesNumericWords(_ native: LineLayout) -> Bool {
+        let rows = native.nativeLines.count
+        var source = native.content.rendered.string.utf16.makeIterator()
+        var position = 0
+        var start = 0
+        var containsPunctuation = false
+        var nextRow = 0
+        repeat {
+            let unit = source.next()
+            if unit == nil || unit == 32 {
+                if containsPunctuation {
+                    while nextRow < rows, native.nativeLines[nextRow].upper <= start {
+                        nextRow += 1
+                    }
+                    if nextRow < rows, native.nativeLines[nextRow].upper < position {
+                        return false
+                    }
+                }
+                if unit == nil {
+                    return true
+                }
+                start = position + 1
+                containsPunctuation = false
+            }
+            else if let unit {
+                containsPunctuation = containsPunctuation || ArabicLineIndex.isNumericPunctuation(unit)
+            }
+            position += 1
+        } while true
     }
 
     /// 业务作用：确定原生断点能否让后继窗口从完整连写词开始。
@@ -286,6 +437,33 @@ struct ArabicSoftWrapIndex: Sendable {
     func units(for window: ClosedRange<Int>) -> Range<Int> {
         let first = window.lowerBound == 0 ? 0 : rows[window.lowerBound - 1].upper
         return first..<rows[window.upperBound].upper
+    }
+
+    /// 业务作用：局部裁剪不能保留方向时，恢复整行索引测过的完整前后原文。
+    /// 参数说明:
+    /// - rows: 需要覆盖的真实视觉行。
+    /// 返回：已确认行以及用于得到这些行的实际原字节。
+    func measuredContext(for rows: ClosedRange<Int>) -> MeasuredSegment {
+        var lower = 0
+        var upper = measuredSegments.count
+        while upper - lower > 1 {
+            let middle = lower + (upper - lower) / 2
+            if measuredSegments[middle].rows.lowerBound <= rows.lowerBound {
+                lower = middle
+            }
+            else {
+                upper = middle
+            }
+        }
+        let first = measuredSegments[lower]
+        let end =
+            measuredSegments[lower...].first {
+                $0.rows.upperBound >= rows.upperBound
+            } ?? first
+        return MeasuredSegment(
+            rows: first.rows.lowerBound...end.rows.upperBound,
+            bytes: ByteRange(first.bytes.lower, end.bytes.upper)
+        )
     }
 
     /// 业务作用：接缝两侧采用同一真实连写、附标与尾随空格位置。

@@ -865,7 +865,8 @@ extension EditorView {
                 in: snapshot.text,
                 range: key.range,
                 deadline: deadline,
-                permitsLatinAndDigits: true
+                permitsLatinAndDigits: true,
+                permitsNumericPunctuation: true
             )
         }
         let evidence = try await withTaskCancellationHandler(

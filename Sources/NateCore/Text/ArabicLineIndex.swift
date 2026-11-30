@@ -299,7 +299,7 @@ public struct ArabicLineIndex: Sendable {
     /// - range: 需要验证的完整原物理行。
     /// - deadline: 字节扫描和字体测量共用的实际截止。
     /// - permitsLatinAndDigits: 是否允许有界的数字、拉丁字母及数字标点混排。
-    /// - permitsNumericPunctuation: 采用不换行数字标点的原生复验流程时为真。
+    /// - permitsNumericPunctuation: 调用方会复验当前排版中的数字标点时为真。
     /// 返回：真实段落边界及混排状态，方向控制、未知标量或方向作用域超出证据时为空。
     public static func sourceSections(
         in source: PieceTree,
@@ -374,8 +374,7 @@ public struct ArabicLineIndex: Sendable {
                     let scalar = UInt16(first & 31) << 6 | UInt16(bytes[offset + 1] & 63)
                     if permitsLatinAndDigits,
                         (0x0660...0x0669).contains(scalar) || (0x06F0...0x06F9).contains(scalar)
-                            || permitsNumericPunctuation
-                                && (scalar == 0x060C || (0x066A...0x066C).contains(scalar))
+                            || permitsNumericPunctuation && isNumericPunctuation(scalar)
                     {
                         // 数字和原生分隔符共同参与真实双向解析，自身不构成长行整形锚点。
                         hasMixed = true
@@ -432,6 +431,15 @@ public struct ArabicLineIndex: Sendable {
             result.append(Boundary(character: characters, byte: range.upper))
         }
         return (result, false)
+    }
+
+    /// 业务作用：让资格扫描与实际软换行共用同一组需要保留原词的数字标点。
+    /// 参数说明:
+    /// - scalar: 原文中已经确认的 UTF-16 单元。
+    /// 返回：该标点需要原词内的方向上下文时为真。
+    public static func isNumericPunctuation(_ scalar: UInt16) -> Bool {
+        scalar < 128 && asciiNumericPunctuation.contains(UInt8(scalar))
+            || scalar == 0x060C || (0x066A...0x066C).contains(scalar) || scalar == 0x2212
     }
 
     /// 业务作用：在保留真实阿拉伯文上下文时，区分强方向字母、附标及数字。
