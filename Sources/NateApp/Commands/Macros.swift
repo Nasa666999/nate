@@ -156,6 +156,7 @@ extension ApplicationController {
                 return false
             }
             return DocumentMarkClearCommand(rawValue: name) != nil
+                || DocumentMarkNavigationCommand(rawValue: name) != nil
         }
         var proof = MacroPlaybackProof(
             document: document,
@@ -268,6 +269,11 @@ extension ApplicationController {
                     }
                     else if let clear = DocumentMarkClearCommand(rawValue: name) {
                         guard clearDocumentStyles(clear) else {
+                            return
+                        }
+                    }
+                    else if let navigation = DocumentMarkNavigationCommand(rawValue: name) {
+                        guard navigateDocumentMarks(navigation.style, backwards: navigation.backwards) else {
                             return
                         }
                     }

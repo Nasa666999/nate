@@ -53,6 +53,9 @@ public enum MacroActionPresentation {
             if let command = DocumentMarkClearCommand(rawValue: name) {
                 return command.title
             }
+            if let command = DocumentMarkNavigationCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }
@@ -152,6 +155,9 @@ public enum MacroActionPresentation {
             }
             if let command = DocumentMarkClearCommand(rawValue: name) {
                 return command.title + "\n按播放时的当前颜色集合清除指定范围，实际有标记移除后继续。"
+            }
+            if let command = DocumentMarkNavigationCommand(rawValue: name) {
+                return command.title + "\n按播放时的当前颜色、光标和原标记范围导航，确认选区后继续。"
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"

@@ -6,15 +6,16 @@ extension ApplicationController {
     /// 参数说明:
     /// - style: 用户指定的查找颜色或持久样式。
     /// - backwards: 是否定位上一个标记。
-    /// 返回：完整目标范围进入当前正文选区并展开所需折叠，首尾循环；正文和颜色状态不变。
-    func navigateDocumentMarks(_ style: DocumentMarkStyle, backwards: Bool) {
+    /// 返回：完整目标在当前正文选区发布时为真，保留首尾循环；没有可用标记时为假。
+    @discardableResult
+    func navigateDocumentMarks(_ style: DocumentMarkStyle, backwards: Bool) -> Bool {
         guard let context = currentMarkEditor(modifying: false) else {
-            return
+            return false
         }
         let ranges = context.document.buffer.marks.ranges(for: style)
         guard !ranges.isEmpty else {
             markFeedback("当前颜色组没有标记。")
-            return
+            return false
         }
         let selected = context.editor.primarySelection?.range ?? ByteRange(0, 0)
         var lower = 0
@@ -61,10 +62,24 @@ extension ApplicationController {
         resultNavigationTask?.cancel()
         resultNavigationTask = nil
         let range = ranges[index]
-        context.document.buffer.selections = [TextSelection(anchor: range.lower, head: range.upper)]
+        let target = [TextSelection(anchor: range.lower, head: range.upper)]
+        // 单个已选标记循环至自身时复用相同选区，不能仅用新的选区身份让宏假装推进。
+        if context.editor.viewSelections != target || context.editor.viewSelectionState?.shape != .stream
+            || context.document.buffer.selections != target
+        {
+            context.document.buffer.selections = target
+        }
         context.window.editor.refresh(reveal: true)
         context.window.window?.makeFirstResponder(context.window.editor)
         refreshUI()
+        guard context.editor.viewSelections == target else {
+            return false
+        }
+        if macroRecording, !macroPlaying {
+            let command = DocumentMarkNavigationCommand(style: style, backwards: backwards)
+            appendRecordedMacroAction(.command(command.rawValue))
+        }
         markFeedback("已定位颜色标记 \(index + 1) / \(ranges.count)。")
+        return true
     }
 }
