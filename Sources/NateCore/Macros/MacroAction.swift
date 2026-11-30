@@ -57,6 +57,7 @@ public enum MacroAction: Codable, Sendable {
                     || ModificationNavigation(rawValue: name) != nil
                     || EditLocationDirection(rawValue: name) != nil
                     || LineEditCommand(rawValue: name) != nil || CommentEditCommand(rawValue: name) != nil
+                    || MatchSelectionCommand(rawValue: name) != nil
             else {
                 let label = name.unicodeScalars.prefix(128).map {
                     $0.value < 32 ? "�" : String($0)

@@ -259,6 +259,11 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let command = MatchSelectionCommand(rawValue: name) {
+                        guard await playMatchSelection(command) else {
+                            return
+                        }
+                    }
                     else if let modification = ModificationNavigation(rawValue: name) {
                         guard await playModificationNavigation(modification) else {
                             return

@@ -39,6 +39,9 @@ public enum MacroActionPresentation {
             if let command = CommentEditCommand(rawValue: name) {
                 return command.title
             }
+            if let command = MatchSelectionCommand(rawValue: name) {
+                return command.title
+            }
             if let title = BookmarkAction(rawValue: name)?.macroTitle {
                 return title
             }
@@ -107,6 +110,13 @@ public enum MacroActionPresentation {
             }
             if let command = CommentEditCommand(rawValue: name) {
                 return command.title + "\n播放使用当前选择与语言规则。缺少对应规则时停止后续动作。"
+            }
+            if let command = MatchSelectionCommand(rawValue: name) {
+                let effect =
+                    command == .removeLast
+                    ? "撤回播放时的最近选区，保留至少一个光标。"
+                    : "使用播放时的正文、选区、光标词及独立的大小写与整词选项。"
+                return command.title + "\n" + effect + "\n选区改变后继续。无变化、失效或取消时停止。"
             }
             if let title = BookmarkAction(rawValue: name)?.macroTitle {
                 return title + "\n使用播放时的当前文档、书签集合及主光标。"

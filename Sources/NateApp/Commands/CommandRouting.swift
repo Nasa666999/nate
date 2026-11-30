@@ -56,6 +56,10 @@ extension ApplicationController {
             comment(command)
             return
         }
+        if let command = MatchSelectionCommand(rawValue: id) {
+            selectMatches(command)
+            return
+        }
         if id.hasPrefix("workspacePanelPlacement:") {
             applyWorkspacePanelCommand(id)
             return
@@ -486,10 +490,6 @@ extension ApplicationController {
             "copyBookmarks", "deleteBookmarks", "deleteUnbookmarked", "cutBookmarks", "replaceBookmarks",
             "cancelBookmarkAction":
             bookmarkCommand(id)
-        case "selectMatches": selectMatches(.all)
-        case "addMatch": selectMatches(.next)
-        case "skipMatch": selectMatches(.skip)
-        case "removeMatchSelection": removeLastMatchSelection()
         case "cancelMultipleSelection":
             cancelMultipleSelection()
             refreshUI()

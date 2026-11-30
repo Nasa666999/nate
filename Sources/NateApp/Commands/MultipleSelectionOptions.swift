@@ -1,4 +1,5 @@
 import AppKit
+import NateCore
 import NateSearch
 
 extension ApplicationController {
@@ -57,6 +58,12 @@ extension ApplicationController {
     /// - id: 稳定多选动作或选项标识。
     /// 返回：多选菜单提供实际可用性，其它菜单为空。
     func validateMultipleSelectionMenu(_ item: NSMenuItem, id: String) -> Bool? {
+        if let command = MatchSelectionCommand(rawValue: id) {
+            guard let (_, _, editor) = quickFindContext() else {
+                return false
+            }
+            return command != .removeLast || editor.viewSelections.count > 1
+        }
         switch id {
         case "multipleSelectionCase", "multipleSelectionWord":
             item.state =
@@ -65,8 +72,6 @@ extension ApplicationController {
                 ? .on : .off
             return !closing
         case "cancelMultipleSelection": return multipleSelection.task != nil
-        case "removeMatchSelection": return (quickFindContext()?.2.viewSelections.count ?? 0) > 1
-        case "selectMatches", "addMatch", "skipMatch": return quickFindContext() != nil
         default: return nil
         }
     }

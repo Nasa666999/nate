@@ -44,6 +44,25 @@ public enum CommentEditCommand: String, Sendable {
     }
 }
 
+public enum MatchSelectionCommand: String, Sendable {
+    case all = "selectMatches"
+    case next = "addMatch"
+    case skip = "skipMatch"
+    case removeLast = "removeMatchSelection"
+
+    /// 业务作用：菜单与宏动作预览用同一名称说明选区将如何改变。
+    /// 参数说明: 无。
+    /// 返回：当前语义动作的显示名称。
+    public var title: String {
+        switch self {
+        case .all: "选择全部匹配"
+        case .next: "追加下一个匹配"
+        case .skip: "跳过当前匹配"
+        case .removeLast: "撤回最近选区"
+        }
+    }
+}
+
 extension TextCommand {
     /// 业务作用：已有行命令使用与完整排序表单相同的数值、长度和锚点语义。
     /// 参数说明: 无。
