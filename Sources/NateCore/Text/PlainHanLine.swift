@@ -6,6 +6,7 @@ public struct PlainHanLine: Sendable {
     public let containsOnlyUnifiedIdeographs: Bool
     public let containsOnlyHangulSyllables: Bool
     public let containsOnlyHalfwidthKana: Bool
+    public let containsHalfwidthKanaMarks: Bool
     public let containsOnlyFullwidthKana: Bool
     public enum KanaCompanion: Sendable, Equatable, Hashable {
         case han
@@ -46,15 +47,17 @@ public struct PlainHanLine: Sendable {
     /// - range: 逻辑行正文的 UTF-8 范围，排除物理行尾。
     /// - deadline: 此行测量的共同截止。
     /// - allowsHalfwidthKana: 当前视口可以为纯半角假名单独确认实际级联和独立字形。
+    /// - allowsHalfwidthKanaMarks: 当前横向视口保留单附标的完整组合及实际原生位置。
     /// - allowsFullwidthKana: 当前视口可以为纯全角假名单独确认实际级联和独立字形。
     /// - allowsHanAndKana: 当前视口会确认基本汉字与全角假名共用的实际级联和步距。
     /// - allowsHangulAndKana: 当前视口会确认预组韩文与全角假名共用的实际级联和步距。
-    /// 返回：独立标量与有界最远查找证据；方向控制、组合字符、其它字符或超限不能取得此布局资格。
+    /// 返回：原标量、已启用的完整组合与有界查找证据；未知组合、方向控制和超限正文不能取得此布局资格。
     public init?(
         text source: PieceTree,
         range: ByteRange,
         deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(5)),
         allowsHalfwidthKana: Bool = false,
+        allowsHalfwidthKanaMarks: Bool = false,
         allowsFullwidthKana: Bool = false,
         allowsHanAndKana: Bool = false,
         allowsHangulAndKana: Bool = false
@@ -71,6 +74,10 @@ public struct PlainHanLine: Sendable {
         }
         let onlyIdeographs = source.containsOnlyUnifiedIdeographs(in: range)
         let onlyHangul = slice.root.hangulSyllables
+        let kanaEvidence = slice.root.halfwidthKanaContent
+        let hasHalfwidthKanaMarks =
+            allowsHalfwidthKana && allowsHalfwidthKanaMarks
+            && kanaEvidence?.hasMarks == true && kanaEvidence?.startsWithMark == false
         let onlyHalfwidthKana = allowsHalfwidthKana && slice.root.independentHalfwidthKana
         let onlyFullwidthKana = allowsFullwidthKana && slice.root.independentFullwidthKana
         let companion: KanaCompanion?
@@ -83,7 +90,9 @@ public struct PlainHanLine: Sendable {
         else {
             companion = nil
         }
-        if onlyIdeographs || onlyHangul || onlyHalfwidthKana || onlyFullwidthKana || companion != nil {
+        if onlyIdeographs || onlyHangul || onlyHalfwidthKana || hasHalfwidthKanaMarks || onlyFullwidthKana
+            || companion != nil
+        {
             // 固定三字节宽度已由不可变节点确认，可跳过逐块构建检查点，仍保留同一正文和时限门禁。
             try Self.requireTime(until: deadline)
             self.range = range
@@ -93,6 +102,7 @@ public struct PlainHanLine: Sendable {
             containsOnlyUnifiedIdeographs = onlyIdeographs
             containsOnlyHangulSyllables = onlyHangul
             containsOnlyHalfwidthKana = onlyHalfwidthKana
+            containsHalfwidthKanaMarks = hasHalfwidthKanaMarks
             containsOnlyFullwidthKana = onlyFullwidthKana
             kanaCompanion = companion
             containsHangulSyllables = onlyHangul || companion == .hangul
@@ -187,6 +197,7 @@ public struct PlainHanLine: Sendable {
         containsOnlyUnifiedIdeographs = false
         containsOnlyHangulSyllables = false
         containsOnlyHalfwidthKana = false
+        containsHalfwidthKanaMarks = false
         containsOnlyFullwidthKana = false
         kanaCompanion = nil
         containsHangulSyllables = needsHangulFont
@@ -195,12 +206,27 @@ public struct PlainHanLine: Sendable {
         self.checkpoints = checkpoints
     }
 
+    /// 业务作用：辨认可能切开半角假名的一处 UTF-16 端点，原文选择和裁剪始终可沿组合两端定位。
+    /// 参数说明:
+    /// - character: 相对逻辑行的 UTF-16 端点。
+    /// 返回：该端点位于基字和单附标中间时为真；其它脚本和越界端点为假。
+    public func isInsideHalfwidthKanaCluster(at character: Int) -> Bool {
+        guard containsHalfwidthKanaMarks, character > 0, character < characterCount,
+            let lastByte = text.byte(at: character * 3 + 2)
+        else {
+            return false
+        }
+        // 已有完整纯半角假名证据，只有两个标记使用这两个尾字节。
+        return lastByte == 158 || lastByte == 159
+    }
+
     /// 业务作用：为已确认同一字形类别的纯正文复用原字节比例与固定断点。
     /// 参数说明: 无。
-    /// 返回：纯统一汉字、预组韩文、独立假名或已确认的全角假名混排行可以按固定三字节位置定位。
+    /// 返回：已确认的三字节原文按标量定位，半角附标的内部端点依然不作为独立字形边界。
     public var hasFixedByteStride: Bool {
         containsOnlyUnifiedIdeographs || containsOnlyHangulSyllables
-            || containsOnlyHalfwidthKana || containsOnlyFullwidthKana || kanaCompanion != nil
+            || containsOnlyHalfwidthKana || containsHalfwidthKanaMarks || containsOnlyFullwidthKana
+            || kanaCompanion != nil
     }
 
     /// 业务作用：保留已有汉字和假名断行入口的专用资格。
@@ -238,7 +264,11 @@ public struct PlainHanLine: Sendable {
             measured.glyphDistances = nil
         }
         else {
-            measured.glyphDistances = try EastAsianGlyphDistances(text: text, metrics: metrics.glyphs, deadline: deadline)
+            measured.glyphDistances = try EastAsianGlyphDistances(
+                text: text,
+                metrics: metrics.glyphs,
+                deadline: deadline
+            )
         }
         return measured
     }

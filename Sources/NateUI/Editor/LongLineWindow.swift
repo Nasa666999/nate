@@ -179,7 +179,9 @@ final class LongLineWindow: LongLineProjection {
             han?.characterCount ?? narrowLine?.characterCount ?? combiningLine?.characterCount ?? range.count
         characterCount = count
         let candidateEnd = min(count, 8192)
-        let upper = completeClusters?.boundary(atOrBefore: candidateEnd) ?? candidateEnd
+        let upper =
+            completeClusters?.boundary(atOrBefore: candidateEnd)
+            ?? han?.kanaBoundary(at: candidateEnd, forward: false) ?? candidateEnd
         let initialByte: Int
         let initialWidth: CGFloat
         if let han {
@@ -229,7 +231,7 @@ final class LongLineWindow: LongLineProjection {
             guard native.isSingleVisualLine, native.characterCount == upper,
                 abs(end.minX - start.minX - initialWidth) < 0.02,
                 abs(end.minY - start.minY) < 0.01,
-                han?.provesHanKanaCarets(in: native, startingAt: 0) != false
+                han?.provesKanaCarets(in: native, startingAt: 0) != false
             else {
                 return nil
             }
@@ -282,18 +284,16 @@ final class LongLineWindow: LongLineProjection {
     /// - approximate: 由已验证前缀步距定位的相邻字符。
     /// 返回：最接近位置的原生插入点；等距时选前一个真实端点。
     private func nearestInsertion(to x: CGFloat, around approximate: Int) -> Int {
-        let following: Int
-        if let combining {
-            following = combining.boundary(atOrAfter: min(characterCount, approximate + 1)) ?? approximate
-        }
-        else {
-            following = min(characterCount, approximate + 1)
-        }
+        let usesClusters = combining != nil || han?.hasHalfwidthKanaMarks == true
+        let following = clusterBoundary(at: min(characterCount, approximate + 1), forward: true)
         guard ensureColumn(approximate), ensureColumn(following) else {
             return 0
         }
-        let first = combining == nil ? max(renderedCharacters.lowerBound, approximate - 1) : approximate
-        let candidates = combining == nil ? Array(first...following) : [first, following]
+        let first =
+            usesClusters
+            ? clusterBoundary(at: approximate, forward: false)
+            : max(renderedCharacters.lowerBound, approximate - 1)
+        let candidates = usesClusters ? [first, following] : Array(first...following)
         let base = renderedCharacters.lowerBound
         var nearest = first
         var distance = CGFloat.infinity
@@ -348,8 +348,8 @@ final class LongLineWindow: LongLineProjection {
         }
         let first = max(0, offset(at: viewport.minX) - 1)
         let last = min(characterCount, offset(at: viewport.maxX) + 2)
-        guard let begin = byte(at: combining?.boundary(atOrBefore: first) ?? first),
-            let end = byte(at: combining?.boundary(atOrAfter: last) ?? last)
+        guard let begin = byte(at: clusterBoundary(at: first, forward: false)),
+            let end = byte(at: clusterBoundary(at: last, forward: true))
         else {
             return []
         }
@@ -401,6 +401,21 @@ final class LongLineWindow: LongLineProjection {
             && column >= renderedCharacters.lowerBound && column <= renderedCharacters.upperBound
     }
 
+    /// 业务作用：在裁剪、命中和可见原字节查询中复用同一真实字形边界。
+    /// 参数说明:
+    /// - character: 相对逻辑行的 UTF-16 位置。
+    /// - forward: 请求向字形后端收束时为真。
+    /// 返回：当前文字已验证的完整字形端点。
+    private func clusterBoundary(at character: Int, forward: Bool) -> Int {
+        if let combining {
+            return
+                (forward
+                ? combining.boundary(atOrAfter: character) : combining.boundary(atOrBefore: character))
+                ?? character
+        }
+        return han?.kanaBoundary(at: character, forward: forward) ?? character
+    }
+
     /// 业务作用：投影只读取有界连续原文，分组保留滚动重用空间与真实 UTF-8 端点。
     /// 参数说明:
     /// - column: 当前真实视口或导航目标。
@@ -421,18 +436,18 @@ final class LongLineWindow: LongLineProjection {
             // 窗口从真实停靠位起排，局部 Tab 才与完整逻辑行共享同一原生制表网格。
             lower = tabs.offset(atOrBefore: startColumn - startColumn % tabs.tabWidth) ?? 0
         }
-        if let combining {
+        if combining != nil || han?.hasHalfwidthKanaMarks == true {
             // 窗口切边必须落在组合字形两侧，独立布局才不会将方才的附标当作另一字形。
-            lower = combining.boundary(atOrBefore: lower) ?? lower
-            let requiredEnd = combining.boundary(atOrAfter: column) ?? column
+            lower = clusterBoundary(at: lower, forward: false)
+            let requiredEnd = clusterBoundary(at: column, forward: true)
             if lower + count < requiredEnd {
                 // 左端向前收束后仍要覆盖完整目标；行尾不能失去恢复到真实插入点的窗口。
                 let earliest = requiredEnd - count
-                lower = combining.boundary(atOrAfter: earliest) ?? earliest
+                lower = clusterBoundary(at: earliest, forward: true)
             }
         }
         let limit = min(characterCount, lower + count)
-        let upper = combining?.boundary(atOrBefore: limit) ?? limit
+        let upper = clusterBoundary(at: limit, forward: false)
         if context > 0 {
             // 左边保留实际级联锚点，右边沿用已经为当前导航及可见范围选好的真实端点。
             lower = han?.projectionStart(at: lower) ?? lower
@@ -465,24 +480,24 @@ final class LongLineWindow: LongLineProjection {
             hanFont: han?.font(at: lower),
             tabPhase: phase
         )
-        let fullwidthKana = han?.includesKana == true
-        if context > 0 || han?.tabWidth != nil || narrow != nil || combining != nil || fullwidthKana {
+        let verifiesKana = han?.includesKana == true
+        if context > 0 || han?.tabWidth != nil || narrow != nil || combining != nil || verifiesKana {
             let start = candidate.caret(at: 0)
             let end = candidate.caret(at: upper - lower)
             // 每个混合窗口也必须复验真实段落几何，浮点或原生布局失配时立即撤回坐标权限。
             guard candidate.isSingleVisualLine, abs(start.minX - phase) < 0.02,
                 abs(end.minX - start.minX - windowWidth) < 0.02,
-                context == 0 && !fullwidthKana || abs(end.minY - start.minY) < 0.01,
-                !fullwidthKana
+                context == 0 && !verifiesKana || abs(end.minY - start.minY) < 0.01,
+                !verifiesKana
                     || (candidate.characterCount == upper - lower
                         && abs(candidate.height - native.height) < 0.02
-                        && han?.provesHanKanaCarets(in: candidate, startingAt: lower) != false),
+                        && han?.provesKanaCarets(in: candidate, startingAt: lower) != false),
                 combining == nil
                     || (candidate.characterCount == upper - lower
                         && abs(candidate.height - native.height) < 0.02)
             else {
                 unavailableReason =
-                    narrow != nil || combining != nil || fullwidthKana
+                    narrow != nil || combining != nil || verifiesKana
                     ? "超长 Unicode 行的实际字形间距无法确认，已暂停字形呈现。"
                     : "超长汉字行的原生 Tab 停靠位置无法确认，已暂停字形呈现。"
                 return

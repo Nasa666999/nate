@@ -160,7 +160,7 @@ struct NativeHanProjection {
         }
         else if let plain {
             let script: NativeHanLineFont.Script
-            if plain.containsOnlyHalfwidthKana {
+            if plain.containsOnlyHalfwidthKana || plain.containsHalfwidthKanaMarks {
                 script = .halfwidthKana
             }
             else {
@@ -172,7 +172,8 @@ struct NativeHanProjection {
                 return nil
             }
             source = .plain(plain, fullWidth.advance)
-            font = fullWidth
+            // 独立假名可显式采用已确认的字体，附标组合由原基础字体按完整原文取得级联。
+            font = plain.containsHalfwidthKanaMarks ? nil : fullWidth
         }
         else {
             return nil
@@ -211,14 +212,37 @@ struct NativeHanProjection {
         return nil
     }
 
-    /// 业务作用：纯假名及其与汉字的实际级联允许多个字体，裁剪后仍需复验实际窗口几何。
+    /// 业务作用：启用需要逐窗口复验的假名几何，完整段落曾经吻合不能授权任意裁剪。
     /// 参数说明: 无。
-    /// 返回：投影由纯全角假名或其与基本汉字、预组韩文的混排组成时为真。
+    /// 返回：含半角附标、纯全角假名或其与基本汉字、预组韩文混排时为真。
     var includesKana: Bool {
         if case .plain(let line, _) = source {
-            return line.containsOnlyFullwidthKana || line.kanaCompanion != nil
+            return line.containsHalfwidthKanaMarks || line.containsOnlyFullwidthKana
+                || line.kanaCompanion != nil
         }
         return false
+    }
+
+    /// 业务作用：区分需要回到完整半角组合边缘的原文，避免系统命中返回组合内部。
+    /// 参数说明: 无。
+    /// 返回：原行采用已证实的单附标半角投影时为真。
+    var hasHalfwidthKanaMarks: Bool {
+        if case .plain(let line, _) = source {
+            return line.containsHalfwidthKanaMarks
+        }
+        return false
+    }
+
+    /// 业务作用：将半角组合内部位置收束到实际能够排版的字形端点。
+    /// 参数说明:
+    /// - character: 整行相对 UTF-16 位置。
+    /// - forward: 沿后端收束时为真。
+    /// 返回：所请求方向的完整字形边界；无需调整时沿用原端点。
+    func kanaBoundary(at character: Int, forward: Bool) -> Int {
+        guard case .plain(let line, _) = source, line.isInsideHalfwidthKanaCluster(at: character) else {
+            return character
+        }
+        return character + (forward ? 1 : -1)
     }
 
     /// 业务作用：原字节窗口从连续假名段中间开始时，沿逻辑行的检查点恢复原生字体选择。
@@ -232,18 +256,38 @@ struct NativeHanProjection {
         return font
     }
 
-    /// 业务作用：验收混排视口的每个原生插入点，段末相同不能代替各个不同宽字形的位置。
+    /// 业务作用：复验假名裁剪的完整原生插入点，段末相同不能代替各字形的真实位置。
     /// 参数说明:
     /// - layout: 已从同一原文裁剪的实际 TextKit 段落。
     /// - character: 片段在完整逻辑行中的相对 UTF-16 起点。
-    /// 返回：多步距混排的所有插入点一致，或当前正文没有该额外测量要求时为真。
-    func provesHanKanaCarets(in layout: LineLayout, startingAt character: Int) -> Bool {
-        guard case .plain(let plain, _) = source, let metrics = plain.hanKanaMetrics else {
+    /// 返回：所有需取证的完整插入点一致，当前正文没有额外测量要求时也为真。
+    func provesKanaCarets(in layout: LineLayout, startingAt character: Int) -> Bool {
+        guard case .plain(let plain, let advance) = source else {
+            return true
+        }
+        if plain.containsHalfwidthKanaMarks {
+            let units = Array(layout.content.rendered.string.utf16)
+            guard let row = layout.nativeLines.first, row.lower == 0, row.upper == units.count else {
+                return false
+            }
+            let origin = row.caret(at: 0).minX
+            // 组合内部位置依赖原生前后文，只有完整字形的实际插入点可确定整行前缀距离。
+            for (offset, scalar) in units.enumerated() where scalar != 0xFF9E && scalar != 0xFF9F {
+                if abs(row.caret(at: offset).minX - origin - CGFloat(offset) * advance) >= 0.04 {
+                    return false
+                }
+            }
+            return abs(row.caret(at: row.upper).minX - origin - CGFloat(row.upper) * advance) < 0.04
+        }
+        guard let metrics = plain.hanKanaMetrics else {
             return true
         }
         let context = plain.kanaContext(before: character)
         guard let row = layout.nativeLines.first, row.lower == 0,
-            let positions = metrics.caretPositions(in: layout.content.rendered.string.utf16, startingAt: context),
+            let positions = metrics.caretPositions(
+                in: layout.content.rendered.string.utf16,
+                startingAt: context
+            ),
             positions.count == row.upper + 1
         else {
             return false
@@ -261,7 +305,7 @@ struct NativeHanProjection {
         if case .tabbed(let line) = source, line.adjacentScripts != nil {
             return HanTabColumns.maximumAdjacentScriptContext
         }
-        return 0
+        return hasHalfwidthKanaMarks ? 2 : 0
     }
 
     /// 业务作用：使有界原生段落从能复现首字级联的实际原字开始，原正文是唯一坐标来源。
@@ -271,6 +315,10 @@ struct NativeHanProjection {
     func projectionStart(at character: Int) -> Int {
         if case .tabbed(let line) = source, line.adjacentScripts != nil {
             return line.projectionStart(at: character)
+        }
+        // 从已存在的前一个组合起排，裁剪首字不需要把附标当作独立段首。
+        if hasHalfwidthKanaMarks {
+            return kanaBoundary(at: max(0, character - 1), forward: false)
         }
         return character
     }

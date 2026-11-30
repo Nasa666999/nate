@@ -7,6 +7,12 @@ struct EastAsianLineContent: OptionSet, Sendable {
     static let hangul = Self(rawValue: 4)
 }
 
+struct HalfwidthKanaContent: Sendable {
+    let startsWithMark: Bool
+    let endsWithMark: Bool
+    let hasMarks: Bool
+}
+
 /// 不可变节点允许快照和历史共享正文；仅修改路径上的节点需要重新建立。
 final class PieceNode: Sendable {
     let identity = UUID()
@@ -27,6 +33,7 @@ final class PieceNode: Sendable {
     let extendedIdeographs: Bool
     let hangulSyllables: Bool
     let independentHalfwidthKana: Bool
+    let halfwidthKanaContent: HalfwidthKanaContent?
     let independentFullwidthKana: Bool
     let eastAsianLineContent: EastAsianLineContent?
     let horizontalASCIIWhitespace: Bool
@@ -69,7 +76,9 @@ final class PieceNode: Sendable {
         unifiedIdeographs = ideographs != nil
         extendedIdeographs = ideographs == true
         hangulSyllables = mayHaveThreeByteStride && ideographs == nil && Self.onlyHangulSyllables(bytes[...])
-        independentHalfwidthKana = mayHaveThreeByteStride && bytes.first == 239 && Self.onlyHalfwidthKana(bytes[...])
+        halfwidthKanaContent =
+            mayHaveThreeByteStride && bytes.first == 239 ? Self.inspectHalfwidthKana(bytes[...]) : nil
+        independentHalfwidthKana = halfwidthKanaContent?.hasMarks == false
         independentFullwidthKana =
             mayHaveThreeByteStride && bytes.first == 227 && Self.onlyFullwidthKana(bytes[...])
         if ideographs == false, !bytes.isEmpty {
@@ -114,6 +123,18 @@ final class PieceNode: Sendable {
         extendedIdeographs = unifiedIdeographs && (left.extendedIdeographs || right.extendedIdeographs)
         hangulSyllables = left.hangulSyllables && right.hangulSyllables
         independentHalfwidthKana = left.independentHalfwidthKana && right.independentHalfwidthKana
+        if let before = left.halfwidthKanaContent, let after = right.halfwidthKanaContent,
+            !before.endsWithMark || !after.startsWithMark
+        {
+            halfwidthKanaContent = HalfwidthKanaContent(
+                startsWithMark: before.startsWithMark,
+                endsWithMark: after.endsWithMark,
+                hasMarks: before.hasMarks || after.hasMarks
+            )
+        }
+        else {
+            halfwidthKanaContent = nil
+        }
         independentFullwidthKana = left.independentFullwidthKana && right.independentFullwidthKana
         if let before = left.eastAsianLineContent, let after = right.eastAsianLineContent {
             eastAsianLineContent = before.union(after)
@@ -162,17 +183,43 @@ final class PieceNode: Sendable {
     /// - bytes: 在 UTF-8 标量边界截取的合法叶片原文。
     /// 返回：每个标量都在 U+FF66 至 U+FF9D 的独立字形范围时为真。
     static func onlyHalfwidthKana(_ bytes: ArraySlice<UInt8>) -> Bool {
+        inspectHalfwidthKana(bytes)?.hasMarks == false
+    }
+
+    /// 业务作用：在共享叶片保留假名和单个附标的组合边界，为跨叶处复验留下原始顺序。
+    /// 参数说明:
+    /// - bytes: 同一叶片内的完整 UTF-8 标量范围。
+    /// 返回：全为半角假名且无连续附标时返回边缘证据；起始附标仍须由外层证明其基字。
+    static func inspectHalfwidthKana(_ bytes: ArraySlice<UInt8>) -> HalfwidthKanaContent? {
         guard !bytes.isEmpty, bytes.count.isMultiple(of: 3) else {
-            return false
+            return nil
         }
+        var previousWasMark = false
+        var hasMarks = false
+        var startsWithMark = false
         for position in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
             let second = bytes[position + 1]
             let third = bytes[position + 2]
-            guard bytes[position] == 239, second == 189 && third >= 166 || second == 190 && third <= 157 else {
-                return false
+            guard bytes[position] == 239, second == 189 && third >= 166 || second == 190 && third <= 159
+            else {
+                return nil
             }
+            let isMark = second == 190 && third >= 158
+            // 两个连续附标可能形成更长字形簇，已确认的单附标步距不能给它取得快速布局资格。
+            guard !isMark || !previousWasMark else {
+                return nil
+            }
+            if isMark {
+                hasMarks = true
+                startsWithMark = startsWithMark || position == bytes.startIndex
+            }
+            previousWasMark = isMark
         }
-        return true
+        return HalfwidthKanaContent(
+            startsWithMark: startsWithMark,
+            endsWithMark: previousWasMark,
+            hasMarks: hasMarks
+        )
     }
 
     /// 业务作用：为纯平假名和片假名缓存原字节资格，附标、异体选择符与其它文字需要另行确认排版。

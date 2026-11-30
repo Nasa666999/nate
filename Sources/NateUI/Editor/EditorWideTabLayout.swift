@@ -631,6 +631,7 @@ extension EditorView {
                     range: key.range,
                     deadline: deadline,
                     allowsHalfwidthKana: true,
+                    allowsHalfwidthKanaMarks: true,
                     allowsFullwidthKana: true,
                     allowsHanAndKana: true,
                     allowsHangulAndKana: true
