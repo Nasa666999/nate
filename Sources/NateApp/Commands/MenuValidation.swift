@@ -150,10 +150,10 @@ extension ApplicationController {
             return enabled
         }
         if let location = DocumentLocationCopyCommand(rawValue: id) {
-            guard let (document, _, _) = quickFindContext(allowingStaleRectangle: true) else {
+            guard let (document, window, _) = quickFindContext(allowingStaleRectangle: true) else {
                 return false
             }
-            return document.copyableLocation(location) != nil
+            return (try? documentLocationValues(location, document: document, in: window)) != nil
         }
         if id == "cancelTextTool" {
             return textTools.task != nil || digests.task != nil
