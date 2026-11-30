@@ -63,6 +63,24 @@ struct NativeLineGeometry {
         )
     }
 
+    /// 业务作用：用每个完整半角假名字形的原生插入点确认已知步距，组合内部保留 TextKit 的本地语境。
+    /// 参数说明:
+    /// - units: 当前视觉行未经规范化的完整 UTF-16 原文。
+    /// - advance: 实际半角标量的已确认步距。
+    /// 返回：每个合法字形端点与实测步距吻合时为真。
+    func provesHalfwidthKanaCarets(in units: ArraySlice<UInt16>, advance: CGFloat) -> Bool {
+        guard upper - lower == units.count else {
+            return false
+        }
+        let origin = caret(at: lower).minX
+        for (offset, scalar) in units.enumerated() where scalar != 0xFF9E && scalar != 0xFF9F {
+            if abs(caret(at: lower + offset).minX - origin - CGFloat(offset) * advance) >= 0.04 {
+                return false
+            }
+        }
+        return abs(caret(at: upper).minX - origin - CGFloat(units.count) * advance) < 0.04
+    }
+
     /// 业务作用：以同一方向的原生行裁剪视口，尾随空格保持在真实可见范围内。
     /// 参数说明:
     /// - viewport: 已包含标记宽度余量的逻辑段落视口。

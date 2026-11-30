@@ -167,6 +167,7 @@ extension LineLayout {
     /// - tabWidth: 原生制表视觉行从自己的起点计算停靠的实际列宽。
     /// - narrowLetters: 同一原文及字体已确认的独立窄字母需要按标量定位宽度时为真。
     /// - combiningLetters: 已确认受支持的组合簇与单字母等宽，按完整字形而非 UTF-16 单元计列时为真。
+    /// - halfwidthKanaMarks: 半角假名可能包含已确认的单附标组合，每条视觉行复验完整字形端点。
     /// - mixedHan: 同一容器中原生验证的两类字形步距与视觉行高度。
     /// - kanaGlyphs: 物理段首选定的假名与混排实际步距，用于逐个视觉行核对字形插入点。
     /// - kanaContext: 片段开始前的真实连续假名级联。
@@ -178,6 +179,7 @@ extension LineLayout {
         tabWidth: Int? = nil,
         narrowLetters: Bool = false,
         combiningLetters: Bool = false,
+        halfwidthKanaMarks: Bool = false,
         mixedHan: MixedHanWrapMetrics? = nil,
         kanaGlyphs: EastAsianGlyphMetrics? = nil,
         kanaContext: EastAsianGlyphMetrics.KanaContext = .ordinary
@@ -217,6 +219,7 @@ extension LineLayout {
         }
         var variableTop: CGFloat = 0
         var glyphContext = kanaContext
+        let kanaUnits = halfwidthKanaMarks ? Array(content.rendered.string.utf16) : []
         for (index, row) in nativeLines.enumerated() {
             let indexed = indexedRows?[index]
             let lower: Int
@@ -301,7 +304,8 @@ extension LineLayout {
                 rowBottom = bottom + originY
                 if let kanaGlyphs, let indexed {
                     let units = content.snapshot.text.text(in: indexed).utf16
-                    guard let positions = kanaGlyphs.caretPositions(in: units, advancingContext: &glyphContext),
+                    guard
+                        let positions = kanaGlyphs.caretPositions(in: units, advancingContext: &glyphContext),
                         positions.count == count + 1, let last = positions.last
                     else {
                         return nil
@@ -324,6 +328,12 @@ extension LineLayout {
                 abs(row.caret(at: lower).minX) < 0.02,
                 abs(row.caret(at: row.upper).minX - rowWidth) < 0.04
             else {
+                return nil
+            }
+            // 窄容器可容纳一个溢出组合，只有其前后插入点真实匹配才允许交付。
+            if halfwidthKanaMarks,
+                !row.provesHalfwidthKanaCarets(in: kanaUnits[row.lower..<row.upper], advance: advance)
+            {
                 return nil
             }
         }

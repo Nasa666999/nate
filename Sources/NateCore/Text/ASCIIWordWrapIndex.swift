@@ -496,20 +496,20 @@ public struct ASCIIWordWrapIndex: Sendable {
         deadline: ContinuousClock.Instant
     ) throws {
         // 韩文和假名有各自的字体与断行条件，不能沿用汉字的标点模型。
-        guard !han.containsHangulSyllables, !han.containsOnlyHalfwidthKana, !han.containsOnlyFullwidthKana,
-            !han.containsHanAndKana
+        guard !han.containsHangulSyllables, !han.containsOnlyHalfwidthKana, !han.containsHalfwidthKanaMarks,
+            !han.containsOnlyFullwidthKana, !han.containsHanAndKana
         else {
             return nil
         }
         try self.init(text: text, range: range, columns: columns, narrow: nil, han: han, deadline: deadline)
     }
 
-    /// 业务作用：根据实际容器的半角字形容量完整记录假名断点，保留小假名和长音符的行首约束。
+    /// 业务作用：根据实际容器的半角步距记录完整断点，保留单附标组合及假名行首约束。
     /// 参数说明:
     /// - text: 当前已提交的不可变正文。
     /// - range: 排除实际结束符后的完整物理行范围。
-    /// - columns: 当前实际字体及容器可容纳的完整半角字形数。
-    /// - source: 绑定同一正文的独立半角假名字形范围。
+    /// - columns: 当前实际字体及容器可容纳的半角步距。
+    /// - source: 绑定同一正文的独立半角假名或已确认单附标组合。
     /// - deadline: 完整断点计算共同遵守的截止。
     /// 返回：完整断点和稀疏锚点。来源或字形范围失配时为空，取消和超限终止本次准备。
     public static func withHalfwidthKana(
@@ -519,10 +519,17 @@ public struct ASCIIWordWrapIndex: Sendable {
         source: PlainHanLine,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard source.containsOnlyHalfwidthKana else {
+        guard source.containsOnlyHalfwidthKana || source.containsHalfwidthKanaMarks else {
             return nil
         }
-        return try Self(text: text, range: range, columns: columns, narrow: nil, han: source, deadline: deadline)
+        return try Self(
+            text: text,
+            range: range,
+            columns: columns,
+            narrow: nil,
+            han: source,
+            deadline: deadline
+        )
     }
 
     /// 业务作用：为实际原生等步距的纯全角假名建立带日文行首约束的完整断点。
@@ -1030,7 +1037,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                 script = .mixedHan(mixedHan)
             }
             else if mixedHan == nil, han.characterCount * 3 == range.count {
-                if han.containsOnlyHalfwidthKana {
+                if han.containsOnlyHalfwidthKana || han.containsHalfwidthKanaMarks {
                     script = .halfwidthKana
                 }
                 else if han.containsOnlyFullwidthKana {

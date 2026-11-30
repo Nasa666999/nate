@@ -66,6 +66,17 @@ extension PieceTree {
                                        leafMatches: PieceNode.onlyHalfwidthKana)
     }
 
+    /// 业务作用：从共享正文判断半角假名单附标是否能沿真实基字成组，供布局选择实际字体和容器。
+    /// 参数说明:
+    /// - range: 排除物理行尾的完整原字节范围。
+    /// 返回：只包含半角假名及与基字配对的单附标，且确实含附标时为真。
+    public func containsHalfwidthKanaMarks(in range: ByteRange) -> Bool {
+        guard let slice = try? slicing(range), let evidence = slice.root.halfwidthKanaContent else {
+            return false
+        }
+        return evidence.hasMarks && !evidence.startsWithMark
+    }
+
     /// 业务作用：在选择原生行宽和断点模型前复用纯全角假名的不可变正文证据。
     /// 参数说明:
     /// - range: 排除物理行尾的完整原字节范围。

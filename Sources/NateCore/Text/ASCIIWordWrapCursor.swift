@@ -53,7 +53,9 @@ extension ASCIIWordWrapIndex {
                 return try nextHanRow(after: start, columns: columns)
             }
             switch script {
-            case .halfwidthKana, .fullwidthKana, .mixedKana:
+            case .halfwidthKana:
+                return nextHalfwidthKanaRow(after: start, capacity: min(range.upper, start + columns * 3))
+            case .fullwidthKana, .mixedKana:
                 return nextKanaRow(after: start, capacity: min(range.upper, start + columns * 3))
             default:
                 break
@@ -954,6 +956,25 @@ extension ASCIIWordWrapIndex {
             return (end, (end - start) / 3)
         }
 
+        /// 业务作用：将半角步距量得的容量收束到实际完整字形，极窄容器仍必须包含整个首字形。
+        /// 参数说明:
+        /// - start: 上一视觉行确认的原字节结束端点。
+        /// - maximum: 按实际半角步距推算的最远原字节端点。
+        /// 返回：独立假名或含单附标的完整断点及实际半角步距数。
+        private mutating func nextHalfwidthKanaRow(after start: Int, capacity maximum: Int) -> (
+            end: Int, cells: Int
+        ) {
+            guard maximum < range.upper, (0xFF9E...0xFF9F).contains(hanScalar(at: maximum)) else {
+                return nextKanaRow(after: start, capacity: maximum)
+            }
+            // 半个组合不能作为可见临时行；首字形超过容量时遵循原生紧急断行。
+            let beforeCluster = maximum - 3
+            if beforeCluster == start {
+                return (maximum + 3, 2)
+            }
+            return nextKanaRow(after: start, capacity: beforeCluster)
+        }
+
         /// 业务作用：在完整字形容量以内尽量避免让小假名和长音符成为下一视觉行的首字形。
         /// 参数说明:
         /// - start: 上一视觉行已经确认的原字节端点。
@@ -974,6 +995,9 @@ extension ASCIIWordWrapIndex {
                     break
                 }
                 end -= 3
+                if script == .halfwidthKana, end > start, (0xFF9E...0xFF9F).contains(hanScalar(at: end)) {
+                    end -= 3
+                }
             }
             // 连续禁入字形可能填满整个视口，此时必须仍能按完整字形向前推进。
             let boundary = end > start ? end : maximum

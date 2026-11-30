@@ -349,6 +349,7 @@ extension EditorView {
                             range: key.range,
                             deadline: deadline,
                             allowsHalfwidthKana: true,
+                            allowsHalfwidthKanaMarks: true,
                             allowsFullwidthKana: true,
                             allowsHanAndKana: true,
                             allowsHangulAndKana: true
@@ -359,7 +360,7 @@ extension EditorView {
                             ?? wrappingColumns.variableMixedKana?.columns ?? wrappingColumns.fullWidth,
                             han.characterCount * 3 == key.range.count
                         {
-                            if han.containsOnlyHalfwidthKana {
+                            if han.containsOnlyHalfwidthKana || han.containsHalfwidthKanaMarks {
                                 let wrapped = try ASCIIWordWrapIndex.withHalfwidthKana(
                                     text: snapshot.text,
                                     range: key.range,
@@ -1198,7 +1199,9 @@ extension EditorView {
         }
         // 每种文字使用实际级联步距和行高，汉字容量不能解释纯韩文或半角假名。
         let script: NativeHanLineFont.Script
-        if snapshot.text.containsOnlyHalfwidthKana(in: range) {
+        if snapshot.text.containsOnlyHalfwidthKana(in: range)
+            || snapshot.text.containsHalfwidthKanaMarks(in: range)
+        {
             script = .halfwidthKana
         }
         else if snapshot.text.containsOnlyFullwidthKana(in: range) {

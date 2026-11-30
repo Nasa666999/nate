@@ -267,17 +267,10 @@ struct NativeHanProjection {
         }
         if plain.containsHalfwidthKanaMarks {
             let units = Array(layout.content.rendered.string.utf16)
-            guard let row = layout.nativeLines.first, row.lower == 0, row.upper == units.count else {
+            guard let row = layout.nativeLines.first, row.lower == 0 else {
                 return false
             }
-            let origin = row.caret(at: 0).minX
-            // 组合内部位置依赖原生前后文，只有完整字形的实际插入点可确定整行前缀距离。
-            for (offset, scalar) in units.enumerated() where scalar != 0xFF9E && scalar != 0xFF9F {
-                if abs(row.caret(at: offset).minX - origin - CGFloat(offset) * advance) >= 0.04 {
-                    return false
-                }
-            }
-            return abs(row.caret(at: row.upper).minX - origin - CGFloat(row.upper) * advance) < 0.04
+            return row.provesHalfwidthKanaCarets(in: units[...], advance: advance)
         }
         guard let metrics = plain.hanKanaMetrics else {
             return true
