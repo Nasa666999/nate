@@ -90,7 +90,11 @@ extension EditorView {
             return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
         }
         let printable = snapshot.text.isPrintableASCII(in: range)
-        if !rtl, wrapLines ? snapshot.text.isAlphanumericASCII(in: range) : printable {
+        if !rtl,
+            wrapLines
+                ? snapshot.text.isAlphanumericASCII(in: range)
+                : printable || snapshot.text.containsOnlyEmoticons(in: range)
+        {
             return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
         }
         let key = wideTabKey(range)

@@ -46,6 +46,7 @@ final class PieceNode: Sendable {
     let unifiedIdeographs: Bool
     let extendedIdeographs: Bool
     let hangulSyllables: Bool
+    let independentEmoticons: Bool
     let independentHalfwidthKana: Bool
     let halfwidthKanaContent: HalfwidthKanaContent?
     let independentFullwidthKana: Bool
@@ -90,6 +91,8 @@ final class PieceNode: Sendable {
         unifiedIdeographs = ideographs != nil
         extendedIdeographs = ideographs == true
         hangulSyllables = mayHaveThreeByteStride && ideographs == nil && Self.onlyHangulSyllables(bytes[...])
+        independentEmoticons =
+            bytes.first == 0xF0 && utf16Count == count / 2 && Self.onlyEmoticons(bytes[...])
         halfwidthKanaContent =
             mayHaveThreeByteStride && bytes.first == 239 ? Self.inspectHalfwidthKana(bytes[...]) : nil
         independentHalfwidthKana = halfwidthKanaContent?.hasMarks == false
@@ -136,6 +139,7 @@ final class PieceNode: Sendable {
         unifiedIdeographs = left.unifiedIdeographs && right.unifiedIdeographs
         extendedIdeographs = unifiedIdeographs && (left.extendedIdeographs || right.extendedIdeographs)
         hangulSyllables = left.hangulSyllables && right.hangulSyllables
+        independentEmoticons = left.independentEmoticons && right.independentEmoticons
         independentHalfwidthKana = left.independentHalfwidthKana && right.independentHalfwidthKana
         if let before = left.halfwidthKanaContent, let after = right.halfwidthKanaContent,
             !before.endsWithMark || !after.startsWithMark
@@ -175,6 +179,26 @@ final class PieceNode: Sendable {
     /// 返回：包含的每个原标量均为受支持统一汉字时为真。
     static func onlyUnifiedIdeographs(_ bytes: ArraySlice<UInt8>) -> Bool {
         unifiedIdeographContent(bytes) != nil
+    }
+
+    /// 业务作用：确认独立表情的固定原字节及 UTF-16 宽度，带变体或连接的原文仍需完整字形布局。
+    /// 参数说明:
+    /// - bytes: 同一叶片上完整标量之间的原字节。
+    /// 返回：全部原标量均在 Unicode Emoticons 区块 U+1F600 至 U+1F64F 时为真。
+    static func onlyEmoticons(_ bytes: ArraySlice<UInt8>) -> Bool {
+        guard !bytes.isEmpty, bytes.count.isMultiple(of: 4) else {
+            return false
+        }
+        for position in stride(from: bytes.startIndex, to: bytes.endIndex, by: 4) {
+            let third = bytes[position + 2]
+            let last = bytes[position + 3]
+            guard bytes[position] == 0xF0, bytes[position + 1] == 0x9F,
+                (0x80...0xBF).contains(last), third == 0x98 || (third == 0x99 && last <= 0x8F)
+            else {
+                return false
+            }
+        }
+        return true
     }
 
     /// 业务作用：确认可独立排版的预组韩文音节，避免将会参与合成的字母或相邻区块并入固定步距。

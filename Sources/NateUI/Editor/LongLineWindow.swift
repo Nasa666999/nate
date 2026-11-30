@@ -16,6 +16,7 @@ final class LongLineWindow: LongLineProjection {
     private let han: NativeHanProjection?
     private let narrow: PlainNarrowUnicodeLine?
     private let combining: PlainCombiningLine?
+    private let emoticons: Bool
     private(set) var unavailableReason: String?
     private(set) var renderedRange: ByteRange
     private var renderedCharacters: Range<Int>
@@ -81,7 +82,14 @@ final class LongLineWindow: LongLineProjection {
         // 整行字节与原生步距必须同时得到证明，缺少任一证据都不能为远处前缀计算字形坐标。
         guard range.lower >= 0, range.upper >= range.lower, range.upper <= snapshot.text.byteCount,
             range.count >= EditorNativeLayoutPolicy.asciiMinimumBytes,
-            range.count <= EditorNativeLayoutPolicy.maximumDocumentBytes,
+            range.count <= EditorNativeLayoutPolicy.maximumDocumentBytes
+        else {
+            return nil
+        }
+        let needsSourceProof =
+            tabs == nil && hanLine == nil && hanTabLine == nil && narrowLine == nil && combiningLine == nil
+        let emoticons = needsSourceProof && snapshot.text.containsOnlyEmoticons(in: range)
+        guard
             tabs == nil || (tabs?.range == range && tabs?.tabWidth == tabWidth),
             hanLine == nil
                 || (tabs == nil && hanLine?.range == range && hanLine?.matches(snapshot.text) == true),
@@ -95,9 +103,15 @@ final class LongLineWindow: LongLineProjection {
                 || (tabs == nil && hanLine == nil && hanTabLine == nil && narrowLine == nil
                     && combiningLine?.range == range
                     && combiningLine?.matches(snapshot.text, tabWidth: tabWidth) == true),
-            tabs != nil || hanLine != nil || hanTabLine != nil || narrowLine != nil || combiningLine != nil
-                || snapshot.text.isPrintableASCII(in: range),
-            let advance = NativeMonospaceGeometry.uniformAdvance(actualFont, appearance: appearance)
+            !needsSourceProof || emoticons || snapshot.text.isPrintableASCII(in: range)
+        else {
+            return nil
+        }
+        let measuredAdvance =
+            emoticons
+            ? NativeEmoticonGeometry.advance(font: actualFont, appearance: appearance).map { $0 / 2 }
+            : NativeMonospaceGeometry.uniformAdvance(actualFont, appearance: appearance)
+        guard let advance = measuredAdvance
         else {
             return nil
         }
@@ -175,8 +189,10 @@ final class LongLineWindow: LongLineProjection {
         narrow = narrowLine
         let completeClusters = combiningLine ?? hanTabLine?.combiningLine
         combining = completeClusters
+        self.emoticons = emoticons
         let count =
-            han?.characterCount ?? narrowLine?.characterCount ?? combiningLine?.characterCount ?? range.count
+            han?.characterCount ?? narrowLine?.characterCount ?? combiningLine?.characterCount
+            ?? (emoticons ? range.count / 2 : range.count)
         characterCount = count
         let candidateEnd = min(count, 8192)
         let upper =
@@ -207,7 +223,7 @@ final class LongLineWindow: LongLineProjection {
             initialWidth = CGFloat(cell) * advance
         }
         else {
-            initialByte = range.lower + upper
+            initialByte = range.lower + (emoticons ? upper * 2 : upper)
             initialWidth = CGFloat(tabs?.column(at: upper) ?? upper) * advance
         }
         renderedCharacters = 0..<upper
@@ -225,7 +241,7 @@ final class LongLineWindow: LongLineProjection {
             hanFont: han?.font
         )
         // 只有真实原生段落与已确认字体度量一致，才允许沿正文前缀平移后续窗口。
-        if han != nil || narrow != nil || combining != nil {
+        if han != nil || narrow != nil || combining != nil || emoticons {
             let start = native.caret(at: 0)
             let end = native.caret(at: upper)
             guard native.isSingleVisualLine, native.characterCount == upper,
@@ -263,7 +279,7 @@ final class LongLineWindow: LongLineProjection {
     func character(at point: NSPoint) -> Int {
         let x = point.x.isFinite ? min(width, max(0, point.x)) : 0
         let approximate = offset(at: x)
-        if han != nil || narrow != nil || combining != nil {
+        if han != nil || narrow != nil || combining != nil || emoticons {
             return nearestInsertion(to: x, around: approximate)
         }
         guard ensureColumn(approximate) else {
@@ -284,7 +300,7 @@ final class LongLineWindow: LongLineProjection {
     /// - approximate: 由已验证前缀步距定位的相邻字符。
     /// 返回：最接近位置的原生插入点；等距时选前一个真实端点。
     private func nearestInsertion(to x: CGFloat, around approximate: Int) -> Int {
-        let usesClusters = combining != nil || han?.hasKanaMarks == true
+        let usesClusters = emoticons || combining != nil || han?.hasKanaMarks == true
         let following = clusterBoundary(at: min(characterCount, approximate + 1), forward: true)
         guard ensureColumn(approximate), ensureColumn(following) else {
             return 0
@@ -314,7 +330,8 @@ final class LongLineWindow: LongLineProjection {
     /// - downstream: 调用点的软换行亲和性，单个视觉行的两种亲和性使用同一位置。
     /// 返回：同一完整行坐标中的原生光标矩形，不建立前缀字形副本。
     func caret(at local: Int, downstream: Bool) -> NSRect {
-        let column = min(characterCount, max(0, local))
+        let bounded = min(characterCount, max(0, local))
+        let column = emoticons ? clusterBoundary(at: bounded, forward: false) : bounded
         guard ensureColumn(column) else {
             return .zero
         }
@@ -407,6 +424,9 @@ final class LongLineWindow: LongLineProjection {
     /// - forward: 请求向字形后端收束时为真。
     /// 返回：当前文字已验证的完整字形端点。
     private func clusterBoundary(at character: Int, forward: Bool) -> Int {
+        if emoticons, !character.isMultiple(of: 2) {
+            return forward ? character + 1 : character - 1
+        }
         if let combining {
             return
                 (forward
@@ -436,8 +456,8 @@ final class LongLineWindow: LongLineProjection {
             // 窗口从真实停靠位起排，局部 Tab 才与完整逻辑行共享同一原生制表网格。
             lower = tabs.offset(atOrBefore: startColumn - startColumn % tabs.tabWidth) ?? 0
         }
-        if combining != nil || han?.hasKanaMarks == true {
-            // 窗口切边必须落在组合字形两侧，独立布局才不会将方才的附标当作另一字形。
+        if emoticons || combining != nil || han?.hasKanaMarks == true {
+            // 窗口切边必须落在完整字形两侧，才能保留代理项对及附标的原布局。
             lower = clusterBoundary(at: lower, forward: false)
             let requiredEnd = clusterBoundary(at: column, forward: true)
             if lower + count < requiredEnd {
@@ -481,23 +501,25 @@ final class LongLineWindow: LongLineProjection {
             tabPhase: phase
         )
         let verifiesKana = han?.includesKana == true
-        if context > 0 || han?.tabWidth != nil || narrow != nil || combining != nil || verifiesKana {
+        if context > 0 || han?.tabWidth != nil || narrow != nil || combining != nil || verifiesKana
+            || emoticons
+        {
             let start = candidate.caret(at: 0)
             let end = candidate.caret(at: upper - lower)
             // 每个混合窗口也必须复验真实段落几何，浮点或原生布局失配时立即撤回坐标权限。
             guard candidate.isSingleVisualLine, abs(start.minX - phase) < 0.02,
                 abs(end.minX - start.minX - windowWidth) < 0.02,
-                context == 0 && !verifiesKana || abs(end.minY - start.minY) < 0.01,
+                context == 0 && !verifiesKana && !emoticons || abs(end.minY - start.minY) < 0.01,
                 !verifiesKana
                     || (candidate.characterCount == upper - lower
                         && abs(candidate.height - native.height) < 0.02
                         && han?.provesKanaCarets(in: candidate, startingAt: lower) != false),
-                combining == nil
+                combining == nil && !emoticons
                     || (candidate.characterCount == upper - lower
                         && abs(candidate.height - native.height) < 0.02)
             else {
                 unavailableReason =
-                    narrow != nil || combining != nil || verifiesKana
+                    narrow != nil || combining != nil || verifiesKana || emoticons
                     ? "超长 Unicode 行的实际字形间距无法确认，已暂停字形呈现。"
                     : "超长汉字行的原生 Tab 停靠位置无法确认，已暂停字形呈现。"
                 return
@@ -520,6 +542,9 @@ final class LongLineWindow: LongLineProjection {
         }
         let count = tabs?.columnCount ?? combining?.cellCount ?? characterCount
         let column = Int(min(CGFloat(count), max(0, floor(x / advance))))
+        if emoticons {
+            return clusterBoundary(at: column, forward: false)
+        }
         return tabs?.offset(atOrBefore: column) ?? combining?.character(atCell: column) ?? column
     }
 
@@ -544,6 +569,12 @@ final class LongLineWindow: LongLineProjection {
         }
         if let combining {
             return combining.byte(at: character)
+        }
+        if emoticons {
+            guard (0...characterCount).contains(character), character.isMultiple(of: 2) else {
+                return nil
+            }
+            return range.lower + character * 2
         }
         return (0...characterCount).contains(character) ? range.lower + character : nil
     }
