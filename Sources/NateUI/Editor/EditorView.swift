@@ -7,6 +7,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     public var document: DocumentBuffer {
         didSet {
             if oldValue !== document {
+                // 切换标签可以复用同一首响应者，正文往返仍须撤销原视图等待中的操作资格。
+                focusGeneration = UUID()
                 clipboard.cancel()
                 boundaries.cancelDelimiterSelection()
                 // 文档生命周期改变后，旧候选和拖选不能沿用相同修订号写入另一个正文。

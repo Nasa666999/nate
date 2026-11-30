@@ -202,6 +202,7 @@ extension ApplicationController {
         let target = document.targetGeneration
         let baseline = document.baseline
         let presentation = window.resultGeneration
+        let focus = window.editor.focusGeneration
         let encoding = document.encoding
         let access = fileAccess, catalog = codecs
         let runtime = documentComparison
@@ -215,7 +216,7 @@ extension ApplicationController {
         let stillOwnsResult = {
             !Task.isCancelled && !self.closing && !document.closing && self.active === document
                 && self.mainWindow === window && window.editor.document === document.buffer
-                && !window.hasMarkedEditorInput
+                && window.editor.focusGeneration == focus && !window.hasMarkedEditorInput
                 && document.url == url && document.targetGeneration == target && document.baseline == baseline
                 && document.buffer.revision == local.revision && window.resultGeneration == presentation
                 && runtime.conflictRequest == request
