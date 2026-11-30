@@ -323,8 +323,8 @@ extension ApplicationController {
     private func playBookmarkAction(_ action: BookmarkAction) async -> Bool {
         var publication: (proof: MacroPlaybackProof, generation: UUID, pasteboard: Int?)?
         let result = bookmarkCommand(action.rawValue) { proof, generation in
-            let pasteboard = action.changesClipboard ? NSPasteboard.general.changeCount : nil
-            publication = (proof, generation, pasteboard)
+            let usesPasteboard = action.changesClipboard || action == .replace
+            publication = (proof, generation, usesPasteboard ? NSPasteboard.general.changeCount : nil)
         }
         switch result {
         case .unavailable:

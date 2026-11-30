@@ -24,9 +24,9 @@ public enum BookmarkAction: String, Sendable {
         self == .copy || self == .cut
     }
 
-    /// 业务作用：录制及播放共用已确认的书签语义，复制和剪切由播放时的书签生成实际原文。
+    /// 业务作用：录制及播放共用书签语义，剪贴板动作按播放时的实际书签与剪贴板求值。
     /// 参数说明: 无。
-    /// 返回：受支持动作的中文名称；其它动作没有书签宏语义。
+    /// 返回：当前书签动作在宏录制、归档预览和播放中共用的中文标题。
     public var macroTitle: String? {
         switch self {
         case .toggle:
@@ -43,12 +43,12 @@ public enum BookmarkAction: String, Sendable {
             return "复制书签行"
         case .cut:
             return "剪切书签行"
+        case .replace:
+            return "用剪贴板替换书签行"
         case .delete:
             return "删除书签行"
         case .deleteOthers:
             return "删除非书签行"
-        case .replace:
-            return nil
         }
     }
 }
