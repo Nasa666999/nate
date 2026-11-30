@@ -4,8 +4,21 @@ import AppKit
 final class WindowScrollSynchronization: NSObject {
     weak var primary: NSScrollView?
     weak var secondary: NSScrollView?
-    var vertical = false
-    var horizontal = false
+    var vertical = false {
+        didSet {
+            if oldValue != vertical {
+                generation = UUID()
+            }
+        }
+    }
+    var horizontal = false {
+        didSet {
+            if oldValue != horizontal {
+                generation = UUID()
+            }
+        }
+    }
+    var generation = UUID()
     private var applying = false
 
     /// 业务作用：窗口只保留本次运行的双向开关，不读取偏好、保存正文或取得其它窗口的滚动控制权。
@@ -49,6 +62,7 @@ final class WindowScrollSynchronization: NSObject {
     func disconnect() {
         // 解除观察先于释放控件引用，后续原生通知不能重新取得已移除视图的控制资格。
         NotificationCenter.default.removeObserver(self)
+        generation = UUID()
         primary = nil
         secondary = nil
     }
@@ -117,6 +131,13 @@ extension EditorWindow {
     /// 返回：本窗口当前水平开关。
     public var horizontalScrollSynchronized: Bool {
         scrollSynchronization.horizontal
+    }
+
+    /// 业务作用：宏在交还事件循环后复验双视图及同步开关，状态往返也不能授权旧意图。
+    /// 参数说明: 无。
+    /// 返回：本窗口当前双视图同步的控制代次。
+    public var scrollSynchronizationGeneration: UUID {
+        scrollSynchronization.generation
     }
 
     /// 业务作用：明确改变所选同步方向，启用本身不滚动另一视图或提交未确认输入。

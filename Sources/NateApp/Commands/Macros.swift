@@ -165,12 +165,19 @@ extension ApplicationController {
             }
             return DocumentFoldCommand(rawValue: name) != nil
         }
+        let trackingScrollSynchronization = actions.contains { action in
+            guard case .command(let name) = action else {
+                return false
+            }
+            return ScrollSynchronizationCommand(rawValue: name) != nil
+        }
         var proof = MacroPlaybackProof(
             document: document,
             window: window,
             editor: editor,
             trackingMarks: trackingMarks,
-            trackingFolds: trackingFolds
+            trackingFolds: trackingFolds,
+            trackingScrollSynchronization: trackingScrollSynchronization
         )
         macroPlaying = true
         defer {
@@ -192,6 +199,7 @@ extension ApplicationController {
             let originalFolds = trackingFolds ? editor.foldedRegions : []
             let originalDirection = editor.rtl
             let originalWrapping = editor.wrapLines
+            let originalScroll = (window.verticalScrollSynchronized, window.horizontalScrollSynchronized)
             let originalContinuation = searchContinuation
             var rangeAnchor: RangeSelectionAnchor?
             if untilDocumentEnd, editor.primarySelection?.head == active.buffer.text.byteCount {
@@ -299,6 +307,12 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let scroll = ScrollSynchronizationCommand(rawValue: name) {
+                        guard setScrollSynchronization(scroll) else {
+                            return
+                        }
+                        proof.acceptScrollSynchronization()
+                    }
                     else if let clear = DocumentMarkClearCommand(rawValue: name) {
                         guard clearDocumentStyles(clear) else {
                             return
@@ -378,18 +392,22 @@ extension ApplicationController {
                     }
                 }
                 // 成功结果先成为下一项的明确来源，再让用户事件进入；让出后发生的外来编辑不能被收编。
-                guard macroPlayback.generation == generation, proof.matchesAuthority(self) else {
+                guard macroPlayback.generation == generation, proof.matchesAuthority(self),
+                    proof.hasCurrentScrollSynchronization
+                else {
                     return
                 }
                 proof.advance()
                 await Task.yield()
             }
+            let currentScroll = (window.verticalScrollSynchronized, window.horizontalScrollSynchronized)
             if active.buffer.revision == revision && editor.viewSelectionState == originalSelection
                 && active.buffer.bookmarks == originalBookmarks
                 && active.buffer.marks == originalMarks
                 && (!trackingFolds || editor.foldedRegions == originalFolds)
                 && editor.rtl == originalDirection
                 && editor.wrapLines == originalWrapping
+                && (!trackingScrollSynchronization || originalScroll == currentScroll)
                 && searchContinuation == originalContinuation
             {
                 mainWindow?.status.stringValue = "宏已停止：完整一轮的正文与编辑器状态均没有净进展。"

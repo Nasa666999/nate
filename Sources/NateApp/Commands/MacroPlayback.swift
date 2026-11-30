@@ -29,6 +29,7 @@ struct MacroPlaybackProof {
     var bookmarks: UUID
     private var marks: UUID?
     private var folding: UUID?
+    private var scrollSynchronization: UUID?
 
     /// 业务作用：固定宏真实作用的文档实例、视图和控制代次，不能沿往返焦点或后来选择继续执行。
     /// 参数说明:
@@ -37,13 +38,15 @@ struct MacroPlaybackProof {
     /// - editor: 原实际正文焦点视图。
     /// - trackingMarks: 当前宏含颜色动作，外部标记变化会使后续动作失去资格。
     /// - trackingFolds: 当前宏含折叠动作，外部投影及结构变化会使旧宏失去资格。
+    /// - trackingScrollSynchronization: 当前宏含同步滚动，并持续核对原双视图与同步轴。
     /// 返回：输入法确认完成后的完整播放依据。
     init(
         document: WorkspaceDocument,
         window: EditorWindow,
         editor: EditorView,
         trackingMarks: Bool = false,
-        trackingFolds: Bool = false
+        trackingFolds: Bool = false,
+        trackingScrollSynchronization: Bool = false
     ) {
         self.document = document
         self.window = window
@@ -58,6 +61,7 @@ struct MacroPlaybackProof {
         bookmarks = document.buffer.bookmarkGeneration
         marks = trackingMarks ? document.buffer.markGeneration : nil
         folding = trackingFolds ? editor.foldingGeneration : nil
+        scrollSynchronization = trackingScrollSynchronization ? window.scrollSynchronizationGeneration : nil
     }
 
     /// 业务作用：宏自己的事务可以推进正文，但窗口、焦点和编辑权限必须一直属于原实例。
@@ -86,6 +90,21 @@ struct MacroPlaybackProof {
             && document.buffer.bookmarkGeneration == bookmarks
             && marks.map { document.buffer.markGeneration == $0 } != false
             && folding.map { editor.foldingGeneration == $0 } != false
+            && hasCurrentScrollSynchronization
+    }
+
+    /// 业务作用：检验原分屏及同步开关在其它异步步骤执行期间仍有当前权限。
+    /// 参数说明: 无。
+    /// 返回：正在跟踪的窗口同步代次仍然一致，或当前宏无需同步证据时为真。
+    var hasCurrentScrollSynchronization: Bool {
+        scrollSynchronization.map { window.scrollSynchronizationGeneration == $0 } != false
+    }
+
+    /// 业务作用：只有明确的同步动作可以把实际新开关登记为宏自己的后继来源。
+    /// 参数说明: 无。
+    /// 返回：原窗口同步结果成为下一项的当前代次。
+    mutating func acceptScrollSynchronization() {
+        scrollSynchronization = window.scrollSynchronizationGeneration
     }
 
     /// 业务作用：只在本项真实成功且控制证据仍有效后登记下一项来源，不接受让出事件循环期间的外来变更。

@@ -134,6 +134,7 @@ extension ApplicationController {
             "compositionEnded", "clipboardBegan", "unrecordedEditorCommand",
             "dateTime", "dateTimeShort", "dateTimeLong",
             "beginEndSelection", "beginEndRectangleSelection",
+            "syncVerticalScroll", "syncHorizontalScroll",
         ]
         guard !quiet.contains(id) else {
             return

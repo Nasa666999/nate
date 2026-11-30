@@ -74,6 +74,9 @@ public enum MacroActionPresentation {
             if let command = RangeSelectionCommand(rawValue: name) {
                 return command.title
             }
+            if let command = ScrollSynchronizationCommand(rawValue: name) {
+                return command.title
+            }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title
             }
@@ -196,6 +199,9 @@ public enum MacroActionPresentation {
             if let command = RangeSelectionCommand(rawValue: name) {
                 let point = command.rectangular ? "原生视觉列和物理行" : "当前文档中的原字节位置"
                 return command.title + "\n本轮宏按" + point + "处理自己的起点。"
+            }
+            if let command = ScrollSynchronizationCommand(rawValue: name) {
+                return command.title + "\n在当前真实分屏设置这条滚动轴，后续实际滚动使用此状态。"
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"
