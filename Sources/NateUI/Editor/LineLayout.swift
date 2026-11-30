@@ -21,6 +21,13 @@ final class LineLayout {
     private let virtualFont: NSFont
     private let appearance: NSAppearance
     private var foregroundVariant: LineForegroundVariant?
+    private var hasTrailingArabicTabs = false
+    private lazy var trailingArabicSelectionBands: [NativeArabicDirectionBand]? = {
+        guard hasTrailingArabicTabs, isSingleVisualLine, let row = nativeLines.first else {
+            return nil
+        }
+        return NativeArabicDirectionBand.measure(in: self, row: row)
+    }()
     var syntaxBackgrounds: [(range: ByteRange, color: NSColor, fillsLineEnd: Bool)] = []
 
     var renderedRange: ByteRange {
@@ -301,6 +308,9 @@ final class LineLayout {
                 )
             }
         }
+        hasTrailingArabicTabs =
+            rtl && !softWrapping && value.string.utf8.reversed().first { $0 != 32 } == 9
+            && value.string.utf16.contains(where: ArabicLineIndex.isStrongArabicLetter)
         content = EditorContentManager(snapshot: snapshot, projection: range, rendered: value)
         manager = NSTextLayoutManager()
         content.addTextLayoutManager(manager)
@@ -492,7 +502,19 @@ final class LineLayout {
         }
         guard !range.isEmpty, range.lower >= self.range.lower, range.upper <= self.range.upper,
             let a = content.snapshot.text.utf16Offset(byte: range.lower),
-            let b = content.snapshot.text.utf16Offset(byte: range.upper),
+            let b = content.snapshot.text.utf16Offset(byte: range.upper)
+        else {
+            return []
+        }
+        // 未换行的尾随 Tab 可以让原生选区偏离已绘制的字形。只在同一原生行的字形位置已核对时替换选区。
+        if let bands = trailingArabicSelectionBands, let row = nativeLines.first {
+            return NativeArabicDirectionBand.selectionRects(
+                (a - originUTF16)..<(b - originUTF16),
+                bands: bands,
+                row: row
+            )
+        }
+        guard
             let selected = NSTextRange(
                 location: EditorTextLocation(
                     documentID: content.snapshot.id,
