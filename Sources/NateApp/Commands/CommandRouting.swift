@@ -471,6 +471,7 @@ extension ApplicationController {
                 setReadOnly(active, value: !active.buffer.isReadOnly)
             }
         case "nextTab", "previousTab": cycleTab(forward: id == "nextTab", event: keyboardEvent)
+        case "beginEndSelection": markOrCompleteRangeSelection()
         case "goto": gotoLine()
         case "importUDL": importUDL()
         case "exportUDL": exportUDL()

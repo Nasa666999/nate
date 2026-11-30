@@ -263,6 +263,14 @@ extension ApplicationController {
         if let enabled = validateMultipleSelectionMenu(menuItem, id: id) {
             return enabled
         }
+        if id == "beginEndSelection" {
+            guard let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) else {
+                menuItem.state = .off
+                return false
+            }
+            menuItem.state = rangeSelectionAnchor?.matches(editor) == true ? .on : .off
+            return true
+        }
         if let action = foldAction(for: id) {
             guard !closing, let window = mainWindow, NSApp.keyWindow === window.window,
                 let editor = NSApp.keyWindow?.firstResponder as? EditorView, editor === window.editor

@@ -165,6 +165,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
         }
     }
     var macroPlaying = false
+    var rangeSelectionAnchor: RangeSelectionAnchor?
     let macroPlayback = MacroPlaybackRuntime()
     let macroRecorder = MacroRecordingRuntime()
     let macroLibrary = MacroLibraryRuntime()
