@@ -16,14 +16,7 @@ public enum DocumentMarkCopyCommand: RawRepresentable, Sendable {
         case "copyAllMarks":
             self = .all
         default:
-            guard rawValue.utf8.count == 16 else {
-                return nil
-            }
-            let parts = rawValue.split(separator: ":", omittingEmptySubsequences: false)
-            guard parts.count == 3, parts[0] == "markStyle", parts[2] == "copy",
-                let index = Int(parts[1]), (1...5).contains(index),
-                let style = DocumentMarkStyle(rawValue: index)
-            else {
+            guard let style = DocumentMarkStyle.numberedMenuStyle(command: rawValue, operation: "copy") else {
                 return nil
             }
             self = .group(style)

@@ -7,6 +7,24 @@ public enum DocumentMarkStyle: Int, Sendable, CaseIterable {
     case style3
     case style4
     case style5
+
+    /// 业务作用：从原生菜单的规范标识读取单个持久样式，拒绝别名和未知颜色。
+    /// 参数说明:
+    /// - command: 宏或固定菜单提供的完整命令。
+    /// - operation: 当前语义允许的固定样式动作名。
+    /// 返回：标识精确对应编号 1 至 5 的样式时返回其颜色。
+    static func numberedMenuStyle(command: String, operation: String) -> Self? {
+        guard command.utf8.count == 12 + operation.utf8.count else {
+            return nil
+        }
+        let parts = command.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "markStyle", parts[2] == operation,
+            let index = Int(parts[1]), (1...5).contains(index)
+        else {
+            return nil
+        }
+        return Self(rawValue: index)
+    }
 }
 
 struct DocumentMarkIndex: Sendable, Equatable {

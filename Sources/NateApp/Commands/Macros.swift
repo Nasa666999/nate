@@ -151,7 +151,18 @@ extension ApplicationController {
         }
         // 明确播放接管新的编辑意图，旧查询必须先失去发布权，不能迟到移动宏正在使用的光标。
         suspendSearchForInput()
-        var proof = MacroPlaybackProof(document: document, window: window, editor: editor)
+        let trackingMarks = actions.contains { action in
+            guard case .command(let name) = action else {
+                return false
+            }
+            return DocumentMarkClearCommand(rawValue: name) != nil
+        }
+        var proof = MacroPlaybackProof(
+            document: document,
+            window: window,
+            editor: editor,
+            trackingMarks: trackingMarks
+        )
         macroPlaying = true
         defer {
             macroPlaying = false
@@ -168,6 +179,7 @@ extension ApplicationController {
             let revision = active.buffer.revision
             let originalSelection = editor.viewSelectionState
             let originalBookmarks = active.buffer.bookmarks
+            let originalMarks = active.buffer.marks
             let originalContinuation = searchContinuation
             if untilDocumentEnd, editor.primarySelection?.head == active.buffer.text.byteCount {
                 mainWindow?.status.stringValue = "宏已到达文档末尾。"
@@ -254,6 +266,11 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let clear = DocumentMarkClearCommand(rawValue: name) {
+                        guard clearDocumentStyles(clear) else {
+                            return
+                        }
+                    }
                     else if let navigation = NateCore.BracketNavigation(rawValue: name) {
                         guard await editor.performBracketNavigation(navigation) else {
                             return
@@ -310,9 +327,10 @@ extension ApplicationController {
             }
             if active.buffer.revision == revision && editor.viewSelectionState == originalSelection
                 && active.buffer.bookmarks == originalBookmarks
+                && active.buffer.marks == originalMarks
                 && searchContinuation == originalContinuation
             {
-                mainWindow?.status.stringValue = "宏已停止：完整一轮的正文、选择、书签和空命中状态均没有净进展。"
+                mainWindow?.status.stringValue = "宏已停止：完整一轮的正文、选择、书签、颜色和空命中状态均没有净进展。"
                 return
             }
         }

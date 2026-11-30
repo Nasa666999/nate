@@ -319,13 +319,8 @@ extension ApplicationController {
             navigateDocumentMarks(.search, backwards: id == "previousSearchMark")
         case "clearSearchMarks": clearSearchMarks()
         case "copySearchMarks": copyDocumentMarks(.group(.search))
-        case "clearStyleMarks":
-            clearDocumentStyles(
-                DocumentMarkStyle.allCases.filter {
-                    $0 != .search
-                }
-            )
-        case "clearAllMarks": clearDocumentStyles(DocumentMarkStyle.allCases)
+        case "clearStyleMarks": clearDocumentStyles(.styles)
+        case "clearAllMarks": clearDocumentStyles(.all)
         case "copyStyleMarks": copyDocumentMarks(.styles)
         case "copyAllMarks": copyDocumentMarks(.all)
         case "styleMatchCase", "styleWholeWord": toggleStyleMarkPreference(id)

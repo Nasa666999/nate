@@ -14,7 +14,7 @@ extension ApplicationController {
         case .selection: applyDocumentStyle(style, allOccurrences: false)
         case .next: navigateDocumentMarks(style, backwards: false)
         case .previous: navigateDocumentMarks(style, backwards: true)
-        case .clear: clearDocumentStyles([style])
+        case .clear: clearDocumentStyles(.group(style))
         case .copy: copyDocumentMarks(.group(style))
         }
     }
@@ -134,20 +134,32 @@ extension ApplicationController {
 
     /// 业务作用：仅清除用户指定的颜色组，组外查找标记、其它样式和书签保持原状态。
     /// 参数说明:
-    /// - styles: 用户明确要求清除的独立颜色组。
-    /// 返回：当前标记计划先失权，随后同步清除所选颜色，不增加正文修订或撤销项。
-    func clearDocumentStyles(_ styles: [DocumentMarkStyle]) {
+    /// - command: 用户明确要求清除的单色、五组样式或全部颜色。
+    /// 返回：至少一个实际标记已清除时为真；保护或空范围不录制，也不改变正文历史。
+    @discardableResult
+    func clearDocumentStyles(_ command: DocumentMarkClearCommand) -> Bool {
         guard let context = currentMarkEditor(modifying: true) else {
-            return
+            return false
         }
+        // 后台旧搜索和颜色复制先失去权限，已清除的标记不能被旧回调重新写入。
         cancelSearchMarking()
         cancelDocumentMarkCopy()
-        let count = Set(styles).reduce(0) {
+        let styles = command.includedStyles
+        let count = styles.reduce(0) {
             $0 + context.document.buffer.clearMarks($1)
+        }
+        if count > 0, macroRecording, !macroPlaying {
+            appendRecordedMacroAction(.command(command.rawValue))
         }
         context.window.refreshEditors()
         refreshUI()
-        markFeedback("已清除 \(count) 个指定颜色标记，正文和书签保留。")
+        if styles == [.search] {
+            markFeedback("已清除 \(count) 个查找标记，书签和其他样式保留。")
+        }
+        else {
+            markFeedback("已清除 \(count) 个指定颜色标记，正文和书签保留。")
+        }
+        return count > 0
     }
 
     /// 业务作用：搜索菜单打开共享标记页，已有输入候选和完整草稿仍由原输入上下文持有。
