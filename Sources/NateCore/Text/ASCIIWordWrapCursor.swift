@@ -71,7 +71,11 @@ extension ASCIIWordWrapIndex {
             }
             if case .variableMixedKana(let metrics) = script {
                 return nextVariableKanaRow(
-                    after: start, columns: metrics.columns, glyphs: metrics.glyphs, fittingWidth: metrics.fittingWidth
+                    after: start,
+                    columns: metrics.columns,
+                    glyphs: metrics.glyphs,
+                    fittingWidth: metrics.fittingWidth,
+                    markedKana: metrics.markedKana
                 )
             }
             if case .mixedHan(let metrics) = script {
@@ -1041,7 +1045,7 @@ extension ASCIIWordWrapIndex {
                     let mark = hanScalar(at: boundary)
                     if PlainHanLine.isFullwidthKanaMark(mark) {
                         // 宽度、禁则与紧急断行都将原附标和真实基字作为同一原生字形。
-                        correction.add(markedKana.correction(for: scalar, mark: mark))
+                        correction.add(markedKana.correction(for: scalar, mark: mark, context: following))
                         boundary += 3
                     }
                 }

@@ -353,7 +353,8 @@ extension EditorView {
                             allowsFullwidthKana: true,
                             allowsFullwidthKanaMarks: true,
                             allowsHanAndKana: true,
-                            allowsHangulAndKana: true
+                            allowsHangulAndKana: true,
+                            allowsMixedKanaMarks: true
                         )
                     {
                         // 纯全角和混排行共享同一次原字节资格检查，给原生断行保留共同预算。
@@ -376,7 +377,9 @@ extension EditorView {
                                     wordWrap: wrapped
                                 )
                             }
-                            if han.containsOnlyFullwidthKana || han.containsFullwidthKanaMarks {
+                            if han.containsOnlyFullwidthKana
+                                || han.containsFullwidthKanaMarks && han.kanaCompanion == nil
+                            {
                                 let wrapped: ASCIIWordWrapIndex?
                                 if let metrics = wrappingColumns.variableKana {
                                     wrapped = try ASCIIWordWrapIndex.withMeasuredFullwidthKana(
@@ -1264,7 +1267,10 @@ extension EditorView {
             )?.columns
             return (fixed, nil, nil)
         }
-        else if let companion = snapshot.text.kanaCompanion(in: range) {
+        else if let companion = snapshot.text.kanaCompanion(in: range)
+            ?? snapshot.text.kanaCompanion(in: range, requiringMarks: true)
+        {
+            let includesMarks = snapshot.text.kanaCompanion(in: range, requiringMarks: true) != nil
             let lead = snapshot.text.text(in: ByteRange(range.lower, range.lower + 3))
             guard let first = lead.utf16.first,
                 let mix = NativeHanLineFont.mixedKana(from: font, first: first, companion: companion),
@@ -1272,13 +1278,27 @@ extension EditorView {
             else {
                 return (nil, nil, nil)
             }
+            let marked =
+                includesMarks
+                ? NativeHanKanaFont.markedMetrics(
+                    from: font,
+                    first: first,
+                    companion: companion,
+                    appearance: effectiveAppearance
+                )
+                : nil
+            // 混排附标必须具有完整原生字形和不同级联下的宽度，不能交给独立标量索引。
+            guard !includesMarks || marked != nil else {
+                return (nil, nil, nil)
+            }
             // 只有固定步距且每个标量的字体独立时才能按列数断行，其他正文沿原文级联状态测量。
-            if !metrics.isUniform || metrics.hasKanaContext {
+            if !metrics.isUniform || metrics.hasKanaContext || marked != nil {
                 let measured = WrappedASCIIWindow.measuredHanKana(
                     font: font,
                     width: nativeBodyLayoutWidth,
                     appearance: effectiveAppearance,
-                    hanKana: mix
+                    hanKana: mix,
+                    marked: marked
                 )
                 return (nil, nil, measured?.metrics)
             }

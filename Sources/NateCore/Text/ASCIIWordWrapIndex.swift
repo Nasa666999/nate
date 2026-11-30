@@ -113,7 +113,10 @@ public struct ASCIIWordWrapIndex: Sendable {
         if let fullwidthKanaWrapMetrics, !fullwidthKanaWrapMetrics.includesMarks {
             return fullwidthKanaWrapMetrics.glyphs.glyphs
         }
-        return mixedKanaWrapMetrics?.glyphs
+        guard let mixedKanaWrapMetrics, mixedKanaWrapMetrics.markedKana == nil else {
+            return nil
+        }
+        return mixedKanaWrapMetrics.glyphs
     }
 
     /// 业务作用：从完整原文的有界锚点恢复任意裁剪起点的连续假名状态。
@@ -685,7 +688,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         metrics: HanKanaWrapMetrics,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard !source.containsFullwidthKanaMarks, source.kanaCompanion == metrics.glyphs.kanaCompanion,
+        guard source.kanaCompanion == metrics.glyphs.kanaCompanion,
+            source.containsFullwidthKanaMarks == (metrics.markedKana != nil),
             source.mixedKanaMetrics == nil || source.mixedKanaMetrics == metrics.glyphs
         else {
             return nil
@@ -1046,18 +1050,22 @@ public struct ASCIIWordWrapIndex: Sendable {
                 if han.containsOnlyHalfwidthKana || han.containsHalfwidthKanaMarks {
                     script = .halfwidthKana
                 }
+                else if let companion = han.kanaCompanion {
+                    // 保留附标的混排行必须使用同一文字和字体的组合证据，不能采用固定列估算。
+                    guard han.containsFullwidthKanaMarks == (variableMixedKana?.markedKana != nil) else {
+                        return nil
+                    }
+                    script = variableMixedKana.map(Script.variableMixedKana) ?? .mixedKana(companion)
+                }
                 else if han.containsFullwidthKanaMarks {
                     // 附标不能进入独立字形的固定列索引，必须具备当前字体的完整组合度量。
-                    guard han.kanaCompanion == nil, let variableKana, variableKana.includesMarks else {
+                    guard let variableKana, variableKana.includesMarks else {
                         return nil
                     }
                     script = .variableFullwidthKana(variableKana)
                 }
                 else if han.containsOnlyFullwidthKana {
                     script = variableKana.map(Script.variableFullwidthKana) ?? .fullwidthKana
-                }
-                else if let companion = han.kanaCompanion {
-                    script = variableMixedKana.map(Script.variableMixedKana) ?? .mixedKana(companion)
                 }
                 else {
                     script = .han

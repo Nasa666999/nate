@@ -307,7 +307,13 @@ extension LineLayout {
                 if let fullwidthKanaMarks, let indexed {
                     let units = content.snapshot.text.text(in: indexed).utf16
                     // 软换行只能公布原生行与完整原文一致的组合端点及宽度。
-                    guard let measured = row.fullwidthKanaWidth(in: units, metrics: fullwidthKanaMarks) else {
+                    guard
+                        let measured = row.fullwidthKanaWidth(
+                            in: units,
+                            metrics: fullwidthKanaMarks,
+                            advancingContext: &glyphContext
+                        )
+                    else {
                         return nil
                     }
                     rowWidth = measured

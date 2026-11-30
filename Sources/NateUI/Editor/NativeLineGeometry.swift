@@ -93,7 +93,23 @@ struct NativeLineGeometry {
         metrics: FullwidthKanaMetrics,
         startingAt: EastAsianGlyphMetrics.KanaContext = .ordinary
     ) -> CGFloat? {
-        guard let positions = metrics.markedCaretPositions(in: units, startingAt: startingAt),
+        var context = startingAt
+        return fullwidthKanaWidth(in: units, metrics: metrics, advancingContext: &context)
+    }
+
+    /// 业务作用：检查当前原生视觉行后向下一行交付同一连续假名段的真实状态。
+    /// 参数说明:
+    /// - units: 当前视觉行未经规范化的完整原始 UTF-16。
+    /// - metrics: 该物理行实际字体确认的全角分解字形度量。
+    /// - advancingContext: 当前真实行首的原文级联，仅在全部光标通过复验后推进。
+    /// 返回：成功时为当前实际原生视觉行宽度，否则为空。
+    func fullwidthKanaWidth(
+        in units: String.UTF16View,
+        metrics: FullwidthKanaMetrics,
+        advancingContext: inout EastAsianGlyphMetrics.KanaContext
+    ) -> CGFloat? {
+        var context = advancingContext
+        guard let positions = metrics.markedCaretPositions(in: units, advancingContext: &context),
             positions.count == upper - lower + 1
         else {
             return nil
@@ -104,6 +120,7 @@ struct NativeLineGeometry {
                 return nil
             }
         }
+        advancingContext = context
         return caret(at: upper).minX - origin
     }
 

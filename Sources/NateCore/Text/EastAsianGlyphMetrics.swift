@@ -270,6 +270,7 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
 
 public struct HanKanaWrapMetrics: Sendable, Equatable {
     public let glyphs: EastAsianGlyphMetrics
+    public let markedKana: FullwidthKanaMetrics?
     public let width: Double
     public let columns: Int
     let fittingWidth: Double
@@ -280,10 +281,18 @@ public struct HanKanaWrapMetrics: Sendable, Equatable {
     /// - width: 当前原生编辑器容器的真实横向宽度。
     /// - columns: 最窄合法字形在当前容器中的最大实际个数。
     /// - fittingWidth: 当前原生拟合容差下的真实断行上界。
+    /// - markedKana: 同一字体与段首下已确认的分解组合宽度，无附标的原文为空。
     /// 返回：完整有界的断行条件，字形或容量证据不足时为空。
-    public init?(glyphs: EastAsianGlyphMetrics, width: Double, columns: Int, fittingWidth: Double) {
+    public init?(
+        glyphs: EastAsianGlyphMetrics,
+        width: Double,
+        columns: Int,
+        fittingWidth: Double,
+        markedKana: FullwidthKanaMetrics? = nil
+    ) {
         guard glyphs.kanaCompanion != nil,
-            !glyphs.isUniform || glyphs.hasKanaContext,
+            !glyphs.isUniform || glyphs.hasKanaContext || markedKana != nil,
+            markedKana.map({ $0.glyphs == glyphs }) != false,
             width.isFinite, width > 0, (1...8192).contains(columns),
             width / glyphs.narrowestGlyph.advance <= 8192,
             fittingWidth.isFinite, (width...width + 0.01).contains(fittingWidth)
@@ -291,6 +300,7 @@ public struct HanKanaWrapMetrics: Sendable, Equatable {
             return nil
         }
         self.glyphs = glyphs
+        self.markedKana = markedKana
         self.width = width
         self.columns = columns
         self.fittingWidth = fittingWidth

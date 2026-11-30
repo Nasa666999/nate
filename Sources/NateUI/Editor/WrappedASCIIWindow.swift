@@ -55,6 +55,9 @@ final class WrappedASCIIWindow: VisualLineProjection {
         if let kana = wordIndex?.fullwidthKanaWrapMetrics, kana.includesMarks {
             return max(containerWidth, kana.glyphs.maximumClusterAdvance)
         }
+        if let marked = wordIndex?.mixedKanaWrapMetrics?.markedKana {
+            return max(containerWidth, marked.maximumClusterAdvance)
+        }
         if let glyphs = wordIndex?.indexedKanaGlyphs {
             return max(containerWidth, glyphs.maximumAdvance)
         }
@@ -162,11 +165,22 @@ final class WrappedASCIIWindow: VisualLineProjection {
         else if let ideographs, let first = ideographs.firstMixedKanaScalar,
             let companion = ideographs.kanaCompanion
         {
+            let marks =
+                ideographs.containsFullwidthKanaMarks
+                ? NativeHanKanaFont.markedMetrics(
+                    from: actual,
+                    first: first,
+                    companion: companion,
+                    appearance: appearance
+                )
+                : nil
             // 原始段首及连续假名级联必须与后台记录一致，视口切片首字不能更换原断点。
             guard wordIndex?.kanaCompanion == companion, ideographs.range == range,
                 ideographs.matches(snapshot.text),
                 let measured = NativeHanLineFont.mixedKana(from: actual, first: first, companion: companion),
                 let metrics = measured.hanKanaMetrics,
+                ideographs.containsFullwidthKanaMarks == (marks != nil),
+                variableMixedKana?.markedKana == marks,
                 variableMixedKana.map({ $0.glyphs == metrics })
                     ?? (metrics.isUniform && !metrics.hasKanaContext),
                 ideographs.mixedKanaMetrics == nil
@@ -323,7 +337,8 @@ final class WrappedASCIIWindow: VisualLineProjection {
                         font: actual,
                         width: containerWidth,
                         appearance: appearance,
-                        hanKana: han
+                        hanKana: han,
+                        marked: variableMixedKana.markedKana
                     ), measured.metrics == variableMixedKana
                 else {
                     return nil
@@ -544,18 +559,24 @@ final class WrappedASCIIWindow: VisualLineProjection {
     /// - width: TextKit 正文容器的实际宽度。
     /// - appearance: 当前原生编辑视图外观。
     /// - hanKana: 当前物理段首已确认的完整混排字体。
+    /// - marked: 混排行实际包含已确认的分解假名时使用对应组合宽度。
     /// 返回：实际字形和边界都通过复验时提供断点度量及原生行距。
     static func measuredHanKana(
         font: NSFont,
         width: CGFloat,
         appearance: NSAppearance,
-        hanKana: NativeHanLineFont
+        hanKana: NativeHanLineFont,
+        marked: FullwidthKanaMetrics? = nil
     ) -> (metrics: HanKanaWrapMetrics, geometry: WrappedASCIIGeometry)? {
         guard let glyphs = hanKana.hanKanaMetrics,
             let proof = measureKanaCapacity(
                 font: font, width: width, appearance: appearance, han: hanKana, narrow: glyphs.narrowestGlyph
             ), let metrics = HanKanaWrapMetrics(
-                glyphs: glyphs, width: width, columns: proof.geometry.columns, fittingWidth: proof.fittingWidth
+                glyphs: glyphs,
+                width: width,
+                columns: proof.geometry.columns,
+                fittingWidth: proof.fittingWidth,
+                markedKana: marked
             )
         else {
             return nil
@@ -1272,7 +1293,8 @@ final class WrappedASCIIWindow: VisualLineProjection {
             combiningLetters: wordIndex?.combiningPairs.isEmpty == false
                 || wordIndex?.combiningTriples.isEmpty == false,
             halfwidthKanaMarks: halfwidthKanaMarks,
-            fullwidthKanaMarks: kana?.includesMarks == true ? kana?.glyphs : nil,
+            fullwidthKanaMarks: kana?.includesMarks == true
+                ? kana?.glyphs : wordIndex?.mixedKanaWrapMetrics?.markedKana,
             mixedHan: wordIndex?.mixedHanMetrics,
             kanaGlyphs: wordIndex?.indexedKanaGlyphs,
             kanaContext: wordIndex?.kanaContext(before: candidate.range.lower) ?? .ordinary

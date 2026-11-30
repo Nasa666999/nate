@@ -212,13 +212,26 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
         in units: String.UTF16View,
         startingAt: EastAsianGlyphMetrics.KanaContext = .ordinary
     ) -> [Double?]? {
+        var context = startingAt
+        return markedCaretPositions(in: units, advancingContext: &context)
+    }
+
+    /// 业务作用：沿同一原文顺序核对分解字形端点，让相邻视觉行继承原文假名级联。
+    /// 参数说明:
+    /// - units: 当前视觉行未经规范化的完整 UTF-16。
+    /// - advancingContext: 从实际前文取得的级联，仅在全部有效时推进至当前行末。
+    /// 返回：从当前行原点起算的完整坐标，组合内部无光标位置；范围无法验证时为空。
+    public func markedCaretPositions(
+        in units: String.UTF16View,
+        advancingContext: inout EastAsianGlyphMetrics.KanaContext
+    ) -> [Double?]? {
         guard units.count <= 65_536 else {
             return nil
         }
         var previous: UInt16 = 0
         var glyphCount = 0
         var counts = EastAsianGlyphMetrics.Counts()
-        var context = startingAt
+        var context = advancingContext
         var correction = KanaWidthCorrection()
         var positions: [Double?] = []
         positions.reserveCapacity(units.count + 1)
@@ -241,6 +254,7 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
             previous = scalar
         }
         positions.append(glyphs.distance(total: glyphCount, counts: counts) + correction.width)
+        advancingContext = context
         return positions
     }
 

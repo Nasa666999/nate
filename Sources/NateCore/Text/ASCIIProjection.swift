@@ -108,10 +108,14 @@ extension PieceTree {
     /// 业务作用：从共享正文验证全角假名混排的文字组合，无需读取完整超长行。
     /// 参数说明:
     /// - range: 排除原物理结束符的完整正文范围。
-    /// 返回：与独立全角假名共同出现的唯一文字；范围不完整或需要组合字形度量时为空。
-    public func kanaCompanion(in range: ByteRange) -> PlainHanLine.KanaCompanion? {
+    /// - requiringMarks: 为真时要求至少一个已确认的完整分解假名，为假时要求全部假名独立。
+    /// 返回：与全角假名共同出现的唯一文字；范围或分解组合证据不足时为空。
+    public func kanaCompanion(in range: ByteRange, requiringMarks: Bool = false) -> PlainHanLine
+        .KanaCompanion?
+    {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= byteCount,
-            let slice = try? slicing(range), let evidence = slice.root.eastAsianLine, !evidence.hasMarks
+            let slice = try? slicing(range), let evidence = slice.root.eastAsianLine,
+            evidence.hasMarks == requiringMarks, evidence.leadingMark == nil
         else {
             return nil
         }
