@@ -47,6 +47,7 @@ final class PieceNode: Sendable {
     let extendedIdeographs: Bool
     let hangulSyllables: Bool
     let independentEmoticons: Bool
+    let printableASCIIAndEmoticons: Bool
     let independentHalfwidthKana: Bool
     let halfwidthKanaContent: HalfwidthKanaContent?
     let independentFullwidthKana: Bool
@@ -93,6 +94,9 @@ final class PieceNode: Sendable {
         hangulSyllables = mayHaveThreeByteStride && ideographs == nil && Self.onlyHangulSyllables(bytes[...])
         independentEmoticons =
             bytes.first == 0xF0 && utf16Count == count / 2 && Self.onlyEmoticons(bytes[...])
+        printableASCIIAndEmoticons =
+            printableASCII || independentEmoticons
+            || (breaks == 0 && utf16Count < count && Self.onlyPrintableASCIIAndEmoticons(bytes[...]))
         halfwidthKanaContent =
             mayHaveThreeByteStride && bytes.first == 239 ? Self.inspectHalfwidthKana(bytes[...]) : nil
         independentHalfwidthKana = halfwidthKanaContent?.hasMarks == false
@@ -140,6 +144,7 @@ final class PieceNode: Sendable {
         extendedIdeographs = unifiedIdeographs && (left.extendedIdeographs || right.extendedIdeographs)
         hangulSyllables = left.hangulSyllables && right.hangulSyllables
         independentEmoticons = left.independentEmoticons && right.independentEmoticons
+        printableASCIIAndEmoticons = left.printableASCIIAndEmoticons && right.printableASCIIAndEmoticons
         independentHalfwidthKana = left.independentHalfwidthKana && right.independentHalfwidthKana
         if let before = left.halfwidthKanaContent, let after = right.halfwidthKanaContent,
             !before.endsWithMark || !after.startsWithMark
@@ -190,15 +195,45 @@ final class PieceNode: Sendable {
             return false
         }
         for position in stride(from: bytes.startIndex, to: bytes.endIndex, by: 4) {
-            let third = bytes[position + 2]
-            let last = bytes[position + 3]
-            guard bytes[position] == 0xF0, bytes[position + 1] == 0x9F,
-                (0x80...0xBF).contains(last), third == 0x98 || (third == 0x99 && last <= 0x8F)
+            guard isEmoticon(in: bytes, at: position) else {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// 业务作用：确认可分别度量的独立表情及可打印 ASCII，共用同一原文范围的两类步距证据。
+    /// 参数说明:
+    /// - bytes: 当前叶片上未经改写的完整 UTF-8 范围。
+    /// 返回：原字节仅含这两类标量时为真，制表、行尾和其它 Unicode 均撤回资格。
+    static func onlyPrintableASCIIAndEmoticons(_ bytes: ArraySlice<UInt8>) -> Bool {
+        var position = bytes.startIndex
+        while position < bytes.endIndex {
+            if (32...126).contains(bytes[position]) {
+                position += 1
+            }
+            else if isEmoticon(in: bytes, at: position) {
+                position += 4
+            }
             else {
                 return false
             }
         }
         return true
+    }
+
+    /// 业务作用：在两种布局来源中复用完全相同的 Unicode 区块边界。
+    /// 参数说明:
+    /// - bytes: 待确认的叶片片段。
+    /// - position: 片段内待确认的标量起点。
+    /// 返回：四个原字节完整组成已许可的独立表情时为真。
+    private static func isEmoticon(in bytes: ArraySlice<UInt8>, at position: Int) -> Bool {
+        guard bytes.endIndex - position >= 4, bytes[position] == 0xF0, bytes[position + 1] == 0x9F else {
+            return false
+        }
+        let third = bytes[position + 2]
+        let last = bytes[position + 3]
+        return (0x80...0xBF).contains(last) && (third == 0x98 || third == 0x99 && last <= 0x8F)
     }
 
     /// 业务作用：确认可独立排版的预组韩文音节，避免将会参与合成的字母或相邻区块并入固定步距。

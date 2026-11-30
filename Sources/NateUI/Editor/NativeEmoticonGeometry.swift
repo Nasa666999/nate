@@ -21,6 +21,7 @@ enum NativeEmoticonGeometry {
     }
 
     private static var cache: [Key: Proof] = [:]
+    private static var mixedCache: [Key: Bool] = [:]
 
     /// 业务作用：只把已由系统彩色字形和 TextKit 实际插入点确认的步距交给超长横向表情行。
     /// 参数说明:
@@ -41,6 +42,73 @@ enum NativeEmoticonGeometry {
         }
         cache[key] = measured.map(Proof.verified) ?? .unavailable
         return measured
+    }
+
+    /// 业务作用：仅当三类局部窗口具有相同的实际行高及相加的原生字距时，才允许全行混排平移。
+    /// 参数说明:
+    /// - font: 来源视图的实际基础字体。
+    /// - appearance: 来源视图用于布局的实际外观。
+    /// - asciiAdvance: 可打印 ASCII 已确认的每字形步距。
+    /// - emoticonAdvance: 系统彩色表情已确认的每字形步距。
+    /// 返回：纯 ASCII、纯表情及相邻混排的原生插入点都匹配时为真。
+    static func provesPrintableASCIIMixture(
+        font: NSFont,
+        appearance: NSAppearance,
+        asciiAdvance: CGFloat,
+        emoticonAdvance: CGFloat
+    ) -> Bool {
+        let key = Key(font: font, appearance: appearance.name)
+        if let cached = mixedCache[key] {
+            return cached
+        }
+        let ascii = (32...126).map { UnicodeScalar(UInt8($0)) }
+        let emoticons = (0x1F600...0x1F64F).compactMap { UnicodeScalar($0) }
+        let mixed = ascii.enumerated().flatMap { offset, letter in
+            [letter, emoticons[offset % emoticons.count], emoticons[(offset * 17) % emoticons.count], letter]
+        }
+        var firstCaret: NSRect?
+        let verified = [ascii, emoticons, mixed].allSatisfy { scalars in
+            let value = String(String.UnicodeScalarView(scalars))
+            let tree = PieceTree(value)
+            let layout = LongLineWindow.project(
+                snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: tree),
+                range: ByteRange(0, tree.byteCount),
+                font: font,
+                appearance: appearance,
+                width: CGFloat(scalars.count) * max(asciiAdvance, emoticonAdvance),
+                theme: nil,
+                language: nil,
+                fontZoomAdjustment: 0,
+                tabWidth: 4
+            )
+            let origin = layout.caret(at: 0)
+            let reference = firstCaret ?? origin
+            // 视口可能完全由其中一类文字组成，行高或基线变化会使滚动及命中采用不同坐标。
+            guard layout.isSingleVisualLine, layout.characterCount == tree.utf16Count,
+                abs(origin.minX) < 0.02, abs(origin.minY - reference.minY) < 0.01,
+                abs(origin.height - reference.height) < 0.02
+            else {
+                return false
+            }
+            firstCaret = reference
+            var offset = 0
+            var distance: CGFloat = 0
+            for scalar in scalars {
+                let face = scalar.value > 126
+                offset += face ? 2 : 1
+                distance += face ? emoticonAdvance : asciiAdvance
+                let caret = layout.caret(at: offset)
+                if abs(caret.minX - distance) >= 0.02 || abs(caret.minY - origin.minY) >= 0.01 {
+                    return false
+                }
+            }
+            return true
+        }
+        if mixedCache.count >= 64 {
+            mixedCache.removeAll(keepingCapacity: true)
+        }
+        mixedCache[key] = verified
+        return verified
     }
 
     /// 业务作用：每对相邻表情的系统字形能够独立呈现时，才按整组字符确认完整行前缀步距。

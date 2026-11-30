@@ -18,6 +18,7 @@ enum EditorNativeLayoutPolicy {
         )
         identity.append(contentsOf: ";unwrappedEmoticons=singleColorGlyphs".utf8)
         identity.append(contentsOf: ";wrappedEmoticons=nativeScalarRows".utf8)
+        identity.append(contentsOf: ";unwrappedASCIIEmoticons=sourcePrefixAdvances".utf8)
         return identity
     }
 }

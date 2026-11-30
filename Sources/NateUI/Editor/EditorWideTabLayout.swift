@@ -93,6 +93,7 @@ extension EditorView {
         if !rtl,
             (wrapLines ? snapshot.text.isAlphanumericASCII(in: range) : printable)
                 || snapshot.text.containsOnlyEmoticons(in: range)
+                || !wrapLines && snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range)
         {
             return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
         }

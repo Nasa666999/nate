@@ -66,6 +66,19 @@ extension PieceTree {
             && containsOnly(in: range, cached: \.independentEmoticons, leafMatches: PieceNode.onlyEmoticons)
     }
 
+    /// 业务作用：以共享正文节点证明混排长行只包含两种已知原始宽度的标量。
+    /// 参数说明:
+    /// - range: 当前正文的非空 UTF-8 范围，两端必须是完整标量边界。
+    /// 返回：完整范围仅包含可打印 ASCII 与 U+1F600 至 U+1F64F 时为真。
+    public func containsOnlyPrintableASCIIAndEmoticons(in range: ByteRange) -> Bool {
+        !range.isEmpty
+            && containsOnly(
+                in: range,
+                cached: \.printableASCIIAndEmoticons,
+                leafMatches: PieceNode.onlyPrintableASCIIAndEmoticons
+            )
+    }
+
     /// 业务作用：复用共享子树验证完整范围内的独立半角假名，为当前字体选择正确的原生步距。
     /// 参数说明:
     /// - range: 当前正文上两个原标量之间的完整范围。
