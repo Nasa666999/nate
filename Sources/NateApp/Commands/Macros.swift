@@ -330,7 +330,7 @@ extension ApplicationController {
                     }
                     else if let navigation = TabNavigationCommand(rawValue: name) {
                         // 实际浏览交回原文档的编辑权限，禁止推进证明或开始下一轮。
-                        if cycleTab(forward: navigation == .next) {
+                        if navigateTab(navigation) {
                             window.status.stringValue = "宏已完成：已切换标签。"
                         }
                         else {

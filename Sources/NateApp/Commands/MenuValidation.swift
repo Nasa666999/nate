@@ -25,6 +25,9 @@ extension ApplicationController {
         if let command = ActiveTabMoveCommand(rawValue: id) {
             return canMoveActiveTab(command)
         }
+        if case .position(let position) = TabNavigationCommand(rawValue: id) {
+            return positionalTabDestination(position) != nil
+        }
         if id == "hideSelectedLines" || id == "showManuallyHiddenLines" {
             guard let (_, _, editor) = quickFindContext(allowingStaleRectangle: true) else {
                 return false

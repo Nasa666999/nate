@@ -93,6 +93,60 @@ extension ApplicationController {
         }
     }
 
+    /// 业务作用：主菜单、快捷键和宏把相邻浏览及明确位置交给同一窗口的标签导航。
+    /// 参数说明:
+    /// - command: 用户选择的浏览方向或可见位置。
+    /// - event: 实际按键事件，仅相邻浏览使用 Control 的持续状态。
+    /// 返回：目标实际激活时为真；原位、保护或来源失效时为假。
+    @discardableResult
+    func navigateTab(_ command: TabNavigationCommand, event: NSEvent? = nil) -> Bool {
+        switch command {
+        case .next: return cycleTab(forward: true, event: event)
+        case .previous: return cycleTab(forward: false, event: event)
+        case .position(let position):
+            return navigateTab(to: position)
+        }
+    }
+
+    /// 业务作用：按当前窗口的可见顺序确定位置，超出组内数量时选择该组末标签。
+    /// 参数说明:
+    /// - position: 一至九的明确可见位置。
+    /// 返回：目标所在的真实窗口与稳定身份；原位、关闭、空组或后台窗口为空。
+    func positionalTabDestination(_ position: TabNavigationCommand.Position) -> (EditorWindow, UUID)? {
+        // 按位置只使用当前实际窗口，失去焦点不能把位置交给另一个工作区。
+        guard !closing, let window = mainWindow, window.window?.isKeyWindow == true,
+            isWorkspaceWindowAvailable(window), let activeID, window.editor.document.id == activeID
+        else {
+            return nil
+        }
+        let tabs = workspaceTabIDs(in: window)
+        guard !tabs.isEmpty else {
+            return nil
+        }
+        let target = tabs[min(position.rawValue, tabs.count) - 1]
+        guard target != activeID, canActivateTabDuringNavigation(target) else {
+            return nil
+        }
+        return (window, target)
+    }
+
+    /// 业务作用：位置切换按同一窗口的可见标签发布，候选确认仍由原激活入口控制。
+    /// 参数说明:
+    /// - position: 用户当前选定的可见位置。
+    /// 返回：实际激活后才记录宏收尾；保护或原输入未确认时保留现有文档。
+    private func navigateTab(to position: TabNavigationCommand.Position) -> Bool {
+        guard let (window, target) = positionalTabDestination(position) else {
+            return false
+        }
+        let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
+        finishWorkspaceTabCycle()
+        guard activate(target, in: window) else {
+            return false
+        }
+        recordTerminalTabNavigation(.position(position), recording: recording)
+        return true
+    }
+
     /// 业务作用：按当前选择的顺序在所属窗口循环浏览标签。
     /// 参数说明:
     /// - forward: 正向切换，反向使用同一顺序。
@@ -142,7 +196,7 @@ extension ApplicationController {
         let next = order[(index + (forward ? 1 : order.count - 1)) % order.count]
         let recording = macroRecording && !macroPlaying ? macroRecordingGeneration : nil
         // 正在关闭的标签已失去交互资格；先核对目标，再交给会确认原候选的切换入口。
-        guard documents.contains(where: { $0.buffer.id == next && !$0.closing }),
+        guard canActivateTabDuringNavigation(next),
             activate(next, in: window, recordTabVisit: !holdingControl)
         else {
             finishWorkspaceTabCycle()
@@ -158,6 +212,26 @@ extension ApplicationController {
             )
         }
         let command: TabNavigationCommand = forward ? .next : .previous
+        recordTerminalTabNavigation(command, recording: recording)
+        return true
+    }
+
+    /// 业务作用：标签切换先确认目标仍参与窗口交互，再允许激活入口处理原候选。
+    /// 参数说明:
+    /// - target: 当前窗口顺序确认的目标文档身份。
+    /// 返回：目标仍存在且未开始关闭时为真。
+    private func canActivateTabDuringNavigation(_ target: UUID) -> Bool {
+        documents.contains {
+            $0.buffer.id == target && !$0.closing
+        }
+    }
+
+    /// 业务作用：成功的原生相邻或位置切换使用同一宏收尾合同。
+    /// 参数说明:
+    /// - command: 刚刚成功激活目标的语义命令。
+    /// - recording: 切换前固定的录制代次。
+    /// 返回：同一录制内成功追加后收回其后续输入权；未录制时保持原状态。
+    private func recordTerminalTabNavigation(_ command: TabNavigationCommand, recording: UUID?) {
         if let recording, macroRecordingGeneration == recording,
             appendRecordedMacroAction(.command(command.rawValue))
         {
@@ -166,6 +240,5 @@ extension ApplicationController {
             refreshUI()
             refreshMacroLibraryPresentation()
         }
-        return true
     }
 }

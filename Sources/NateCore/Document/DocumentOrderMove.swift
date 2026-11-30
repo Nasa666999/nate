@@ -1,16 +1,65 @@
 import Foundation
 
-public enum TabNavigationCommand: String, Sendable {
-    case next = "nextTab"
-    case previous = "previousTab"
+public enum TabNavigationCommand: RawRepresentable, Equatable, Sendable {
+    public enum Position: Int, CaseIterable, Sendable {
+        case first = 1
+        case second
+        case third
+        case fourth
+        case fifth
+        case sixth
+        case seventh
+        case eighth
+        case ninth
+    }
 
-    /// 业务作用：宏预览说明最后一步在当前窗口浏览的方向。
+    case next
+    case previous
+    case position(Position)
+
+    private static let positionPrefix = "tabAtPosition:"
+
+    /// 业务作用：旧相邻动作保留原身份，按位置动作只接受可辨认的标准数字。
+    /// 参数说明:
+    /// - rawValue: 主菜单或宏中的完整动作名。
+    /// 返回：有效方向或第一至第九位；其他名称和非标准数字为空。
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "nextTab":
+            self = .next
+        case "previousTab":
+            self = .previous
+        default:
+            guard rawValue.hasPrefix(Self.positionPrefix),
+                let number = Int(rawValue.dropFirst(Self.positionPrefix.count)),
+                let position = Position(rawValue: number),
+                Self.position(position).rawValue == rawValue
+            else {
+                return nil
+            }
+            self = .position(position)
+        }
+    }
+
+    /// 业务作用：宏归档保存明确的相对动作，不持有当前窗口或文档 UUID。
+    /// 参数说明: 无。
+    /// 返回：可供命令路由和归档读取的稳定动作名。
+    public var rawValue: String {
+        switch self {
+        case .next: return "nextTab"
+        case .previous: return "previousTab"
+        case .position(let value): return Self.positionPrefix + String(value.rawValue)
+        }
+    }
+
+    /// 业务作用：宏预览说明最后一步在当前窗口浏览的方向或位置。
     /// 参数说明: 无。
     /// 返回：与窗口菜单一致的动作名称。
     public var title: String {
         switch self {
         case .next: return "下一个标签"
         case .previous: return "上一个标签"
+        case .position(let value): return "第 \(value.rawValue) 个标签"
         }
     }
 }

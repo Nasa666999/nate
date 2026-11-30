@@ -68,6 +68,10 @@ extension ApplicationController {
             moveActiveTab(command)
             return
         }
+        if let command = TabNavigationCommand(rawValue: id) {
+            navigateTab(command, event: keyboardEvent)
+            return
+        }
         if id.hasPrefix("workspacePanelPlacement:") {
             applyWorkspacePanelCommand(id)
             return
@@ -474,7 +478,6 @@ extension ApplicationController {
             if let active {
                 setReadOnly(active, value: !active.buffer.isReadOnly)
             }
-        case "nextTab", "previousTab": cycleTab(forward: id == "nextTab", event: keyboardEvent)
         case "beginEndSelection": markOrCompleteRangeSelection()
         case "beginEndRectangleSelection": markOrCompleteRangeSelection(rectangular: true)
         case "goto": gotoLine()

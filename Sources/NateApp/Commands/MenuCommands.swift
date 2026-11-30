@@ -457,6 +457,12 @@ extension ApplicationController: NSMenuItemValidation {
         for command in [TabNavigationCommand.next, .previous] {
             add(windows, command.title, command.rawValue)
         }
+        let tabPositions = NSMenu(title: "按位置切换标签")
+        for position in TabNavigationCommand.Position.allCases {
+            let command = TabNavigationCommand.position(position)
+            add(tabPositions, command.title, command.rawValue)
+        }
+        attach(tabPositions, to: windows)
         for command in ActiveTabMoveCommand.allCases {
             add(windows, command.title, command.rawValue)
         }
