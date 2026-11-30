@@ -66,6 +66,8 @@ public struct ArabicLineIndex: Sendable {
     private static let contextWords = 3
     private static let maximumMixedSectionCharacters = 8192
     private static let asciiNumericPunctuation = Set("%+,-./:".utf8)
+    private static let asciiBracketPairs = Dictionary(uniqueKeysWithValues: zip("([{".utf8, ")]}".utf8))
+    private static let asciiBracketClosers = Set(")]}".utf8)
 
     /// 业务作用：用原文空格分隔相邻的阿拉伯文整形范围，沿实际字距建立右到左距离索引。
     /// 参数说明:
@@ -88,7 +90,8 @@ public struct ArabicLineIndex: Sendable {
                 range: range,
                 deadline: deadline,
                 permitsLatinAndDigits: permitsLatinAndDigits,
-                permitsNumericPunctuation: permitsLatinAndDigits
+                permitsNumericPunctuation: permitsLatinAndDigits,
+                permitsPairedPunctuation: permitsLatinAndDigits
             )
         else {
             return nil
@@ -114,7 +117,11 @@ public struct ArabicLineIndex: Sendable {
                 return nil
             }
             if let previous {
-                let next = Self.context(in: text, beforeSeam: false)
+                let next = Self.context(
+                    in: text,
+                    beforeSeam: false,
+                    protectsPairs: evidence.pairedPunctuation
+                )
                 // 空格分隔连写词。验证两侧真实词语共同整形的接缝，避免重排整个相邻段落消耗窗口预算。
                 guard previous.vertical == shape.vertical,
                     let left = Self.cachedMeasurement(previous.edge, in: &cache, measure: measure),
@@ -135,7 +142,12 @@ public struct ArabicLineIndex: Sendable {
                 }
             }
             previous = (
-                Self.context(in: text, beforeSeam: true, needsArabic: evidence.mixed),
+                Self.context(
+                    in: text,
+                    beforeSeam: true,
+                    needsArabic: evidence.mixed,
+                    protectsPairs: evidence.pairedPunctuation
+                ),
                 shape.vertical
             )
             let nextDistance = distance + shape.width
@@ -158,18 +170,25 @@ public struct ArabicLineIndex: Sendable {
     /// - text: 已确认可以在空格处分隔的原段。
     /// - beforeSeam: 片段位于接缝之前时从尾端读取，否则从头端读取。
     /// - needsArabic: 混排接缝前需要实际阿拉伯字母提供数字方向依据。
+    /// - protectsPairs: 裁剪范围包含已确认的括号配对，切口必须在配对之外。
     /// 返回：包含原接缝空格及相邻完整词的 UTF-8 原文。
-    private static func context(in text: String, beforeSeam: Bool, needsArabic: Bool = false) -> String {
+    private static func context(
+        in text: String,
+        beforeSeam: Bool,
+        needsArabic: Bool = false,
+        protectsPairs: Bool = false
+    ) -> String {
         let bytes = text.utf8
         var words = 0
         var inWord = false
+        var depth = 0
         if beforeSeam {
             var includesArabic = false
             for position in bytes.indices.reversed() {
                 if bytes[position] == 32 {
                     if inWord {
                         words += 1
-                        if words >= contextWords, includesArabic || !needsArabic {
+                        if words >= contextWords, depth == 0, includesArabic || !needsArabic {
                             return String(text[bytes.index(after: position)...])
                         }
                     }
@@ -177,6 +196,14 @@ public struct ArabicLineIndex: Sendable {
                 }
                 else {
                     inWord = true
+                    if protectsPairs {
+                        if asciiBracketClosers.contains(bytes[position]) {
+                            depth += 1
+                        }
+                        else if asciiBracketPairs[bytes[position]] != nil {
+                            depth -= 1
+                        }
+                    }
                     if needsArabic, !includesArabic, (216...217).contains(bytes[position]) {
                         let next = bytes.index(after: position)
                         if next < bytes.endIndex {
@@ -192,7 +219,7 @@ public struct ArabicLineIndex: Sendable {
                 if bytes[position] == 32 {
                     if inWord {
                         words += 1
-                        if words == contextWords {
+                        if words >= contextWords, depth == 0 {
                             return String(text[..<position])
                         }
                     }
@@ -200,6 +227,14 @@ public struct ArabicLineIndex: Sendable {
                 }
                 else {
                     inWord = true
+                    if protectsPairs {
+                        if asciiBracketPairs[bytes[position]] != nil {
+                            depth += 1
+                        }
+                        else if asciiBracketClosers.contains(bytes[position]) {
+                            depth -= 1
+                        }
+                    }
                 }
             }
         }
@@ -300,14 +335,16 @@ public struct ArabicLineIndex: Sendable {
     /// - deadline: 字节扫描和字体测量共用的实际截止。
     /// - permitsLatinAndDigits: 是否允许有界的数字、拉丁字母及数字标点混排。
     /// - permitsNumericPunctuation: 调用方会复验当前排版中的数字标点时为真。
-    /// 返回：真实段落边界及混排状态，方向控制、未知标量或方向作用域超出证据时为空。
+    /// - permitsPairedPunctuation: 当前排版会复验保留完整配对的 ASCII 括号时为真。
+    /// 返回：已确认的原字节边界、混排状态及括号证据；方向或配对超出证据时为空。
     public static func sourceSections(
         in source: PieceTree,
         range: ByteRange,
         deadline: ContinuousClock.Instant,
         permitsLatinAndDigits: Bool,
-        permitsNumericPunctuation: Bool = false
-    ) throws -> (boundaries: [Boundary], mixed: Bool)? {
+        permitsNumericPunctuation: Bool = false,
+        permitsPairedPunctuation: Bool = false
+    ) throws -> (boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool)? {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             range.count <= ASCIITabColumns.maximumBytes,
             source.isBoundary(range.lower), source.isBoundary(range.upper)
@@ -325,6 +362,8 @@ public struct ArabicLineIndex: Sendable {
         var chunkStart = range.lower
         var hasArabic = false
         var hasMixed = false
+        var hasPairs = false
+        var closingBrackets: [UInt8] = []
         do {
             try text.forEachChunk(maximumBytes: 65_536) { chunk in
                 try requireTime(until: deadline)
@@ -345,6 +384,29 @@ public struct ArabicLineIndex: Sendable {
                     }
                     guard word < targetCharacters else {
                         throw Refusal.unsupported
+                    }
+                    if permitsLatinAndDigits, permitsPairedPunctuation,
+                        asciiBracketPairs[first] != nil || asciiBracketClosers.contains(first)
+                    {
+                        // 括号方向可能依赖内部和此前的实际字母。完整配对才能留在同一个整形片段。
+                        if let expected = asciiBracketPairs[first] {
+                            // Unicode 双向配对栈只有 63 层。超过实测边界不能沿部分配对决定方向。
+                            guard closingBrackets.count < 63 else {
+                                throw Refusal.unsupported
+                            }
+                            closingBrackets.append(expected)
+                        }
+                        else {
+                            guard closingBrackets.popLast() == first else {
+                                throw Refusal.unsupported
+                            }
+                        }
+                        hasMixed = true
+                        hasPairs = true
+                        acceptsMark = false
+                        word += 1
+                        offset += 1
+                        continue
                     }
                     if permitsLatinAndDigits,
                         (48...57).contains(first) || (65...90).contains(first)
@@ -389,7 +451,7 @@ public struct ArabicLineIndex: Sendable {
                     guard letter || mark && acceptsMark else {
                         throw Refusal.unsupported
                     }
-                    if permitsLatinAndDigits, letter, word == 0,
+                    if permitsLatinAndDigits, letter, word == 0, closingBrackets.isEmpty,
                         characters - 1 - mixedStart >= targetCharacters
                     {
                         // 后继片段从强阿拉伯字母开始，前段的数字方向和原空格留在原作用域中。
@@ -412,7 +474,7 @@ public struct ArabicLineIndex: Sendable {
         catch Refusal.unsupported {
             return nil
         }
-        guard hasArabic else {
+        guard hasArabic, closingBrackets.isEmpty else {
             return nil
         }
         if hasMixed {
@@ -425,12 +487,12 @@ public struct ArabicLineIndex: Sendable {
             else {
                 return nil
             }
-            return (mixedBoundaries, true)
+            return (mixedBoundaries, true, hasPairs)
         }
         if result.last?.byte != range.upper {
             result.append(Boundary(character: characters, byte: range.upper))
         }
-        return (result, false)
+        return (result, false, false)
     }
 
     /// 业务作用：让资格扫描与实际软换行共用同一组需要保留原词的数字标点。
