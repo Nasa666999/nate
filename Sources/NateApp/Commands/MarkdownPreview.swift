@@ -118,6 +118,14 @@ private enum MarkdownPreviewPage {
         let indentation: Int
     }
 
+    private struct OpenList {
+        let marker: UInt8
+        let element: String
+        var closing: String {
+            "</" + element + ">\n"
+        }
+    }
+
     static let maximumSourceBytes = 4_194_304
     static let maximumLines = 50_000
     static let capacityMessage = "Markdown 预览最多读取 4 MiB 正文及五万个物理行。"
@@ -138,13 +146,17 @@ private enum MarkdownPreviewPage {
         var body = ""
         var bodyBytes = 0
         var openFence: CodeFence?
+        var openList: OpenList?
         for line in lines {
             try Task.checkCancellation()
             guard .now < deadline else {
                 throw NateError.message("Markdown 预览超过五秒，未显示部分正文。")
             }
             let value = line.body
-            let prefix = fencePrefix(value)
+            let bytes = value.utf8
+            let indentation = bytes.prefix(4).prefix(while: { $0 == 32 }).count
+            let unindented = bytes.dropFirst(indentation)
+            let prefix = indentation < 4 ? fencePrefix(unindented, indentation: indentation) : nil
             let block: String
             if let fence = openFence {
                 // 示例中的短围栏、另一种围栏和带说明文字的行仍属于代码正文。
@@ -155,17 +167,37 @@ private enum MarkdownPreviewPage {
                     block = "</code></pre>\n"
                 }
                 else {
-                    let bytes = value.utf8
-                    let indentation = bytes.prefix(fence.indentation).prefix(while: { $0 == 32 }).count
-                    block = escape(String(decoding: bytes.dropFirst(indentation), as: UTF8.self)) + "\n"
+                    let removed = min(indentation, fence.indentation)
+                    block = escape(String(decoding: bytes.dropFirst(removed), as: UTF8.self)) + "\n"
                 }
             }
             else if let (candidate, suffix) = prefix, candidate.delimiter == 126 || !suffix.contains(96) {
                 openFence = candidate
-                block = "<pre><code>"
+                block = (openList?.closing ?? "") + "<pre><code>"
+                openList = nil
+            }
+            else if indentation < 4, let (marker, ordinal, content) = listItem(unindented) {
+                let item = try "<li>\(inline(content, deadline: deadline))</li>\n"
+                if openList?.marker == marker {
+                    block = item
+                }
+                else {
+                    let previous = openList?.closing ?? ""
+                    let element = ordinal == nil ? "ul" : "ol"
+                    openList = OpenList(marker: marker, element: element)
+                    var attributes = ""
+                    if let ordinal, ordinal != 1 {
+                        attributes = " start=\"\(ordinal)\""
+                    }
+                    block = previous + "<" + element + attributes + ">\n" + item
+                }
+            }
+            else if openList != nil, bytes.allSatisfy({ $0 == 32 || $0 == 9 }) {
+                block = ""
             }
             else {
-                block = try textBlock(value, deadline: deadline) + "\n"
+                block = try (openList?.closing ?? "") + textBlock(value, deadline: deadline) + "\n"
+                openList = nil
             }
             let blockBytes = block.utf8.count
             guard blockBytes <= maximumBodyBytes - bodyBytes else {
@@ -178,7 +210,7 @@ private enum MarkdownPreviewPage {
         guard .now < deadline else {
             throw NateError.message("Markdown 预览超过五秒，未显示部分正文。")
         }
-        let endOfBody = openFence == nil ? "" : "</code></pre>"
+        let endOfBody = openFence == nil ? (openList?.closing ?? "") : "</code></pre>"
         guard bodyBytes + endOfBody.utf8.count <= maximumBodyBytes else {
             throw NateError.message("Markdown 预览的页面正文超过 16 MiB，未显示部分正文。")
         }
@@ -187,15 +219,13 @@ private enum MarkdownPreviewPage {
 
     /// 业务作用：识别代码围栏的原始 ASCII 字节，保留标记种类、长度与外层缩进供闭合时核对。
     /// 参数说明:
-    /// - value: 还未解释 Markdown 的完整物理行。
+    /// - candidate: 已去除最多三个前导空格的物理行字节。
+    /// - indentation: 实际去除的空格数。
     /// 返回：由至少三个同类型标记组成的合法前缀及其余原字节，否则返回空。
-    private static func fencePrefix(_ value: String) -> (CodeFence, String.UTF8View.SubSequence)? {
-        let bytes = value.utf8
-        let indentation = bytes.prefix(4).prefix(while: { $0 == 32 }).count
-        guard indentation < 4 else {
-            return nil
-        }
-        let candidate = bytes.dropFirst(indentation)
+    private static func fencePrefix(
+        _ candidate: String.UTF8View.SubSequence,
+        indentation: Int
+    ) -> (CodeFence, String.UTF8View.SubSequence)? {
         guard let marker = candidate.first, marker == 96 || marker == 126 else {
             return nil
         }
@@ -209,7 +239,39 @@ private enum MarkdownPreviewPage {
         )
     }
 
-    /// 业务作用：按行首标记确定块结构，标题、条目和引用的内容沿用正文的行内语义。
+    /// 业务作用：从物理行读取顶层列表标记，有序列表首项保留源编号，后续显示按项依次递增。
+    /// 参数说明:
+    /// - item: 已去除最多三个前导空格的物理行字节。
+    /// 返回：标记、可选起始数字与项文字；小数、过长编号和无分隔空白的文字不构成列表。
+    private static func listItem(_ item: String.UTF8View.SubSequence)
+        -> (marker: UInt8, ordinal: Int?, content: String)?
+    {
+        let digits = item.prefix(10).prefix(while: { (48...57).contains($0) })
+        guard digits.count <= 9, let marker = item.dropFirst(digits.count).first else {
+            return nil
+        }
+        let ordinal: Int?
+        if digits.isEmpty {
+            guard marker == 42 || marker == 43 || marker == 45 else {
+                return nil
+            }
+            ordinal = nil
+        }
+        else {
+            guard marker == 46 || marker == 41 else {
+                return nil
+            }
+            ordinal = Int(String(decoding: digits, as: UTF8.self))
+        }
+        let remainder = item.dropFirst(digits.count + 1)
+        if let first = remainder.first, first != 32 && first != 9 {
+            return nil
+        }
+        let content = remainder.drop(while: { $0 == 32 || $0 == 9 })
+        return (marker, ordinal, String(decoding: content, as: UTF8.self))
+    }
+
+    /// 业务作用：按行首标记确定标题、引用或普通文字，块内内容沿用正文的行内语义。
     /// 参数说明:
     /// - value: 不含物理结束符的一行正文。
     /// - deadline: 本次完整页面准备的共同截止。
@@ -219,9 +281,6 @@ private enum MarkdownPreviewPage {
         if (1...6).contains(hashes) {
             let title = String(value.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)
             return try "<h\(hashes)>\(inline(title, deadline: deadline))</h\(hashes)>"
-        }
-        if value.hasPrefix("- ") || value.hasPrefix("* ") {
-            return try "<p>• \(inline(String(value.dropFirst(2)), deadline: deadline))</p>"
         }
         if value.hasPrefix("> ") {
             return try "<blockquote>\(inline(String(value.dropFirst(2)), deadline: deadline))</blockquote>"
@@ -294,7 +353,7 @@ private enum MarkdownPreviewPage {
     static func document(body: String) -> String {
         """
         <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-        <style>body{font:16px -apple-system;padding:32px;line-height:1.6;color:#243247}pre{background:#edf2f7;padding:16px;overflow:auto}p,blockquote,h1,h2,h3,h4,h5,h6{white-space:pre-wrap;overflow-wrap:anywhere}code{background:#edf2f7}blockquote{border-left:3px solid #3689df;padding-left:16px;color:#637386}h1,h2{border-bottom:1px solid #dae2ec}.reference{text-decoration:underline dotted;text-underline-offset:.18em}</style>
+        <style>body{font:16px -apple-system;padding:32px;line-height:1.6;color:#243247}pre{background:#edf2f7;padding:16px;overflow:auto}p,li,blockquote,h1,h2,h3,h4,h5,h6{white-space:pre-wrap;overflow-wrap:anywhere}code{background:#edf2f7}blockquote{border-left:3px solid #3689df;padding-left:16px;color:#637386}h1,h2{border-bottom:1px solid #dae2ec}.reference{text-decoration:underline dotted;text-underline-offset:.18em}</style>
         \(body)
         """
     }
