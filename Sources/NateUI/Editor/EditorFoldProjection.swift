@@ -119,7 +119,8 @@ extension EditorView {
         guard composition == nil, let selection = selection ?? primarySelection else {
             return
         }
-        var removed = revealManuallyHiddenLines(for: selection)
+        let revealedManual = revealManuallyHiddenLines(for: selection)
+        var revealedFolds: [ByteRange] = []
         let line = document.text.lineNumber(at: selection.head)
         for region in folds.index?.regions ?? [] where folds.collapsed.contains(region.range) {
             let body = ByteRange(
@@ -130,11 +131,14 @@ extension EditorView {
                 || (!selection.range.isEmpty && selection.range.lower < body.upper
                     && selection.range.upper > body.lower)
             {
-                folds.collapsed.remove(region.range)
-                removed = true
+                revealedFolds.append(region.range)
             }
         }
-        if removed {
+        // 一次更新所有挡住目标的嵌套折叠，公开代次与可见区间对应同一次导航。
+        if !revealedFolds.isEmpty {
+            folds.collapsed.subtract(revealedFolds)
+        }
+        if revealedManual || !revealedFolds.isEmpty {
             rebuildFoldVisibility()
             refresh()
         }

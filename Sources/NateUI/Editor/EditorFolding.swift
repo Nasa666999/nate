@@ -1,6 +1,7 @@
 import AppKit
 import NateCore
 import NateSyntax
+import os
 
 public enum FoldAction: Sendable, Equatable {
     case toggle
@@ -12,12 +13,18 @@ public enum FoldAction: Sendable, Equatable {
 }
 
 struct FoldRequest {
+    let id: UUID
     let context: BracketContext
-    let selections: [TextSelection]
+    let selectionGeneration: UUID
+    let focusGeneration: UUID
+    let editingGeneration: UUID
     let action: FoldAction
     let line: Int
     let wasKeyWindow: Bool
     let wasApplicationActive: Bool
+    let cancellation: OSAllocatedUnfairLock<Bool>?
+    let mayPublish: (@MainActor () -> Bool)?
+    let onSuccess: (@MainActor () -> Void)?
 }
 
 struct EditorStructureResult: Sendable {
@@ -30,7 +37,14 @@ struct EditorStructureResult: Sendable {
 final class FoldViewState {
     var context: BracketContext?
     var index: FoldIndex?
-    var collapsed: Set<ByteRange> = []
+    var collapsed: Set<ByteRange> = [] {
+        didSet {
+            if oldValue != collapsed {
+                generation = UUID()
+            }
+        }
+    }
+    var generation = UUID()
     var pending: FoldRequest?
     var failure: String?
 }
@@ -40,8 +54,23 @@ extension EditorView {
     /// 参数说明: 无。
     /// 返回：当前完整结构证据下已收起的区域数量。
     public var foldedRegionCount: Int {
+        foldedRegions.count
+    }
+
+    /// 业务作用：比较本视图真实收起的范围，宏循环能够区分数量相同的不同折叠。
+    /// 参数说明: 无。
+    /// 返回：有完整结构证据时返回已收起的原字节范围，否则为空。
+    public var foldedRegions: Set<ByteRange> {
         synchronizeBracketContext()
-        return folds.index == nil ? 0 : folds.collapsed.count
+        return folds.index == nil ? [] : folds.collapsed
+    }
+
+    /// 业务作用：识别折叠视图变化和结构规则失效，外部收起并展开的往返也会撤销旧宏资格。
+    /// 参数说明: 无。
+    /// 返回：当前视图的折叠控制代次。
+    public var foldingGeneration: UUID {
+        synchronizeBracketContext()
+        return folds.generation
     }
 
     /// 业务作用：将结构计算的等待或预算边界保留在状态栏，正文保持可访问。
@@ -137,10 +166,89 @@ extension EditorView {
     /// - line: 边栏点击的真实行；为空时使用当前光标行。
     /// 返回：仅改变本视图投影；保护态、失效上下文或无完整结构时保留原正文。
     public func performFold(_ action: FoldAction, line: Int? = nil) {
+        requestFold(action, line: line, onSuccess: nil)
+    }
+
+    /// 业务作用：菜单录制依实际折叠发布追加语义，等待结构计算不产生宏动作。
+    /// 参数说明:
+    /// - action: 当前菜单的结构折叠意图。
+    /// - onSuccess: 完整折叠投影及选择发布后通知菜单录制。
+    /// 返回：无变化、保护态或失效时没有成功通知。
+    public func performFold(_ action: FoldAction, onSuccess: @escaping @MainActor () -> Void) {
+        requestFold(action, onSuccess: onSuccess)
+    }
+
+    /// 业务作用：宏等待真实折叠结果，撤销播放资格时只取消当前请求持有的意图。
+    /// 参数说明:
+    /// - action: 当前宏的结构折叠语义。
+    /// - mayPublish: 视图之外的宏控制证据在实际发布前的复验。
+    /// 返回：本视图的折叠范围实际改变且没有取消时为真。
+    public func performMacroFold(
+        _ action: FoldAction,
+        mayPublish: @escaping @MainActor () -> Bool
+    ) async -> Bool {
+        let id = UUID()
+        let cancellation = OSAllocatedUnfairLock(initialState: false)
+        let revoke: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, self.folds.pending?.id == id else {
+                return
+            }
+            self.folds.pending = nil
+            self.brackets.task?.cancel()
+        }
+        return await withTaskCancellationHandler(
+            operation: {
+                guard !Task.isCancelled else {
+                    return false
+                }
+                var applied = false
+                requestFold(action, id: id, cancellation: cancellation, mayPublish: mayPublish) {
+                    applied = true
+                }
+                while !applied, folds.pending?.id == id, let task = brackets.task, !Task.isCancelled {
+                    await task.value
+                }
+                if folds.pending?.id == id {
+                    folds.pending = nil
+                }
+                return applied && !Task.isCancelled
+            },
+            onCancel: {
+                // 立即撤销后台结果的发布资格，清理时只处理仍属于该宏的请求。
+                cancellation.withLock {
+                    $0 = true
+                }
+                Task { @MainActor in
+                    revoke()
+                }
+            }
+        )
+    }
+
+    /// 业务作用：普通菜单、边栏和宏共用同一份折叠位置及结构证据。
+    /// 参数说明:
+    /// - action: 本次折叠语义。
+    /// - line: 边栏的实际行；空值以主光标取行。
+    /// - id: 本次请求身份。
+    /// - cancellation: 播放取消时立即失效的共享发布权限。
+    /// - mayPublish: 发布前验证宏控制代次的回调。
+    /// - onSuccess: 实际更新本视图后发出的完成通知。
+    /// 返回：有完整索引时直接发布，否则固定请求并等待原结构计算。
+    private func requestFold(
+        _ action: FoldAction,
+        line: Int? = nil,
+        id: UUID = UUID(),
+        cancellation: OSAllocatedUnfairLock<Bool>? = nil,
+        mayPublish: (@MainActor () -> Bool)? = nil,
+        onSuccess: (@MainActor () -> Void)?
+    ) {
         if case .level(let level) = action, level <= 0 || level > 65_536 {
             return
         }
-        guard !document.isEditingSuspended, FoldIndex.supports(language: language, udl: userLanguage) else {
+        // 暂停期间的视图必须保留关闭或外部变更确认时的投影。
+        guard window?.firstResponder === self, !document.isEditingSuspended,
+            FoldIndex.supports(language: language, udl: userLanguage)
+        else {
             return
         }
         // 候选尚未安全进入正文时，后续动作会丢失输入或沿旧坐标操作，确认失败必须原地停止。
@@ -149,6 +257,7 @@ extension EditorView {
         }
         synchronizeBracketContext()
         brackets.pending = nil
+        folds.pending = nil
         guard let context = brackets.context, let selection = primarySelection else {
             return
         }
@@ -157,12 +266,18 @@ extension EditorView {
             return
         }
         let request = FoldRequest(
+            id: id,
             context: context,
-            selections: viewSelections,
+            selectionGeneration: selectionGeneration,
+            focusGeneration: focusGeneration,
+            editingGeneration: document.editingAuthorityGeneration,
             action: action,
             line: line,
             wasKeyWindow: window?.isKeyWindow == true,
-            wasApplicationActive: NSApp?.isActive == true
+            wasApplicationActive: NSApp?.isActive == true,
+            cancellation: cancellation,
+            mayPublish: mayPublish,
+            onSuccess: onSuccess
         )
         if let index = folds.index {
             applyFold(request, index: index)
@@ -212,13 +327,17 @@ extension EditorView {
         guard window?.firstResponder === self, composition == nil, !document.isEditingSuspended,
             request.context == brackets.context, folds.context == request.context,
             document.id == index.documentID, document.revision == index.revision,
-            viewSelections == request.selections,
+            selectionGeneration == request.selectionGeneration, focusGeneration == request.focusGeneration,
+            document.editingAuthorityGeneration == request.editingGeneration,
             (window?.isKeyWindow == true) == request.wasKeyWindow,
-            (NSApp?.isActive == true) == request.wasApplicationActive
+            (NSApp?.isActive == true) == request.wasApplicationActive,
+            request.mayPublish?() != false,
+            request.cancellation?.withLock({ $0 }) != true
         else {
             return
         }
         let anchor = viewportAnchor()
+        let previousGeneration = folds.generation
         switch request.action {
         case .expandAll: folds.collapsed.removeAll()
         case .collapseAll: folds.collapsed = Set(index.regions.map(\.range))
@@ -242,6 +361,10 @@ extension EditorView {
                 folds.collapsed.insert(region.range)
             }
         }
+        // 相同范围不产生新投影，也不能让后续宏把空动作当成成功。
+        guard previousGeneration != folds.generation else {
+            return
+        }
         rebuildFoldVisibility()
         viewSelections = viewSelections.map {
             let line = document.text.lineNumber(at: $0.head)
@@ -254,5 +377,6 @@ extension EditorView {
         refresh()
         restoreViewportAnchor(anchor)
         onSelection?()
+        request.onSuccess?()
     }
 }

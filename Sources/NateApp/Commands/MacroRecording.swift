@@ -119,7 +119,7 @@ extension ApplicationController {
             BookmarkAction(rawValue: id)?.macroTitle == nil, NateCore.BracketNavigation(rawValue: id) == nil,
             QuickFindAction(rawValue: id) == nil, ModificationNavigation(rawValue: id) == nil,
             LineEditCommand(rawValue: id) == nil, CommentEditCommand(rawValue: id) == nil,
-            MatchSelectionCommand(rawValue: id) == nil
+            MatchSelectionCommand(rawValue: id) == nil, DocumentFoldCommand(rawValue: id) == nil
         else {
             return
         }

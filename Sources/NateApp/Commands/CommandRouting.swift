@@ -183,7 +183,7 @@ extension ApplicationController {
             return
         }
         if let action = foldAction(for: id) {
-            mainWindow?.editor.performFold(action)
+            foldEditor(action, command: id)
             return
         }
         if let navigation = NateCore.BracketNavigation(rawValue: id) {

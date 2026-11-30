@@ -121,7 +121,7 @@ extension ApplicationController {
     /// - repetitions: 用户指定次数。
     /// - selectedActions: 命名宏或文件预览明确选择的动作，省略时使用当前临时录制。
     /// - untilDocumentEnd: 每轮完整动作之间按主光标检查文末，不采用固定次数。
-    /// 返回：动作失败、取消或失权立即停止；正文、选择、书签及空命中状态无净进展时停止，文末模式另有预算。
+    /// 返回：动作失败、取消、失权或整轮无净进展时停止，文末模式另有预算。
     func playMacro(repetitions: Int, selectedActions: [MacroAction]? = nil, untilDocumentEnd: Bool = false)
         async
     {
@@ -159,11 +159,18 @@ extension ApplicationController {
                 || DocumentMarkNavigationCommand(rawValue: name) != nil
                 || DocumentStyleMarkCommand(rawValue: name) != nil
         }
+        let trackingFolds = actions.contains { action in
+            guard case .command(let name) = action else {
+                return false
+            }
+            return DocumentFoldCommand(rawValue: name) != nil
+        }
         var proof = MacroPlaybackProof(
             document: document,
             window: window,
             editor: editor,
-            trackingMarks: trackingMarks
+            trackingMarks: trackingMarks,
+            trackingFolds: trackingFolds
         )
         macroPlaying = true
         defer {
@@ -182,6 +189,7 @@ extension ApplicationController {
             let originalSelection = editor.viewSelectionState
             let originalBookmarks = active.buffer.bookmarks
             let originalMarks = active.buffer.marks
+            let originalFolds = trackingFolds ? editor.foldedRegions : []
             let originalContinuation = searchContinuation
             if untilDocumentEnd, editor.primarySelection?.head == active.buffer.text.byteCount {
                 mainWindow?.status.stringValue = "宏已到达文档末尾。"
@@ -283,6 +291,22 @@ extension ApplicationController {
                             return
                         }
                     }
+                    else if let fold = DocumentFoldCommand(rawValue: name) {
+                        let source = proof
+                        guard
+                            await editor.performMacroFold(
+                                foldAction(for: fold),
+                                mayPublish: { [weak self] in
+                                    guard let self, self.macroPlayback.generation == generation else {
+                                        return false
+                                    }
+                                    return source.matches(self)
+                                }
+                            )
+                        else {
+                            return
+                        }
+                    }
                     else if let navigation = NateCore.BracketNavigation(rawValue: name) {
                         guard await editor.performBracketNavigation(navigation) else {
                             return
@@ -340,9 +364,10 @@ extension ApplicationController {
             if active.buffer.revision == revision && editor.viewSelectionState == originalSelection
                 && active.buffer.bookmarks == originalBookmarks
                 && active.buffer.marks == originalMarks
+                && (!trackingFolds || editor.foldedRegions == originalFolds)
                 && searchContinuation == originalContinuation
             {
-                mainWindow?.status.stringValue = "宏已停止：完整一轮的正文、选择、书签、颜色和空命中状态均没有净进展。"
+                mainWindow?.status.stringValue = "宏已停止：完整一轮的正文与编辑器状态均没有净进展。"
                 return
             }
         }

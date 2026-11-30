@@ -143,6 +143,7 @@ extension EditorView {
         folds.context = nil
         folds.index = nil
         folds.collapsed.removeAll()
+        folds.generation = UUID()
         folds.pending = nil
         folds.failure = nil
         rebuildFoldVisibility()

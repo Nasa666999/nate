@@ -28,6 +28,7 @@ struct MacroPlaybackProof {
     var clipboard: UUID
     var bookmarks: UUID
     private var marks: UUID?
+    private var folding: UUID?
 
     /// 业务作用：固定宏真实作用的文档实例、视图和控制代次，不能沿往返焦点或后来选择继续执行。
     /// 参数说明:
@@ -35,8 +36,15 @@ struct MacroPlaybackProof {
     /// - window: 原工作区窗口。
     /// - editor: 原实际正文焦点视图。
     /// - trackingMarks: 当前宏含颜色动作，外部标记变化会使后续动作失去资格。
+    /// - trackingFolds: 当前宏含折叠动作，外部投影及结构变化会使旧宏失去资格。
     /// 返回：输入法确认完成后的完整播放依据。
-    init(document: WorkspaceDocument, window: EditorWindow, editor: EditorView, trackingMarks: Bool = false) {
+    init(
+        document: WorkspaceDocument,
+        window: EditorWindow,
+        editor: EditorView,
+        trackingMarks: Bool = false,
+        trackingFolds: Bool = false
+    ) {
         self.document = document
         self.window = window
         self.editor = editor
@@ -49,6 +57,7 @@ struct MacroPlaybackProof {
         clipboard = editor.clipboardOperationGeneration
         bookmarks = document.buffer.bookmarkGeneration
         marks = trackingMarks ? document.buffer.markGeneration : nil
+        folding = trackingFolds ? editor.foldingGeneration : nil
     }
 
     /// 业务作用：宏自己的事务可以推进正文，但窗口、焦点和编辑权限必须一直属于原实例。
@@ -76,6 +85,7 @@ struct MacroPlaybackProof {
             && editor.clipboardOperationGeneration == clipboard
             && document.buffer.bookmarkGeneration == bookmarks
             && marks.map { document.buffer.markGeneration == $0 } != false
+            && folding.map { editor.foldingGeneration == $0 } != false
     }
 
     /// 业务作用：只在本项真实成功且控制证据仍有效后登记下一项来源，不接受让出事件循环期间的外来变更。
@@ -89,6 +99,9 @@ struct MacroPlaybackProof {
         bookmarks = document.buffer.bookmarkGeneration
         if marks != nil {
             marks = document.buffer.markGeneration
+        }
+        if folding != nil {
+            folding = editor.foldingGeneration
         }
     }
 }

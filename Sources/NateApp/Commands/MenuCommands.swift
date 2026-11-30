@@ -321,8 +321,8 @@ extension ApplicationController: NSMenuItemValidation {
                 shifted ? [.command, .option, .shift] : [.command, .option]
         }
         let levels = NSMenu(title: "按层级收起")
-        for level in 1...8 {
-            add(levels, "第 \(level) 层", "foldLevel:\(level)")
+        for level in DocumentFoldCommand.FoldLevel.allCases {
+            add(levels, "第 \(level.rawValue) 层", DocumentFoldCommand.level(level).rawValue)
         }
         attach(levels, to: view)
         addWorkspacePanelMenus(to: view)
