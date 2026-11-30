@@ -74,6 +74,7 @@ final class WorkspaceDocument {
     var nextRetry = ContinuousClock.now
     var retryCount = 0
     var monitoring = false
+    var monitoringSource: (baseline: DiskBaseline, byteCount: Int64)?
     var readOnlyBeforeMonitoring = false
     var isDirty: Bool {
         dirtyHint || encoding != savedEncoding

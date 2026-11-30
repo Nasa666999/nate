@@ -180,13 +180,20 @@ extension ApplicationController {
     /// 业务作用：外部变化以身份和内容复验判定，非活动标签同样受保护。
     /// 参数说明:
     /// - force: 激活检查忽略轻量标记，周期观察只在元数据变化时读取摘要。
-    /// 返回：冲突暂停原路径覆盖；监视模式只读更新，不把删除解释为空文件。
+    /// 返回：冲突暂停原路径覆盖；监视模式只更新已确认的原文件，截断、替换和脱离时保留最后可读正文。
     func inspectExternalChanges(force: Bool = true) async {
         for document in documents
         where document.url != nil && document.saveTask == nil && !document.bindingChange && !document.closing
         {
             guard let url = document.url, let expected = document.baseline else {
                 continue
+            }
+            let generation = document.targetGeneration
+            let ownsObservation = {
+                !self.closing && !document.closing && document.saveTask == nil && !document.bindingChange
+                    && document.targetGeneration == generation && document.url == url
+                    && document.baseline == expected
+                    && self.documents.contains { $0 === document }
             }
             do {
                 let stamp = try await readIO.read {
@@ -196,34 +203,80 @@ extension ApplicationController {
                     continue
                 }
                 let current = try await readIO.read {
-                    try self.fileAccess.baseline(url)
+                    try self.fileAccess.withRead(at: url) { _ in
+                        try FileStorage.observeBaseline(url)
+                    }
                 }
-                guard document.saveTask == nil, !document.bindingChange, document.baseline == expected,
-                    document.url == url,
-                    documents.contains(where: {
-                        $0 === document
-                    })
-                else {
+                // 读取期间被关闭、改绑或接受了新的磁盘基线时，旧证据没有资格更新正文或保护状态。
+                guard ownsObservation() else {
                     continue
                 }
                 externalStamps[document.buffer.id] = stamp
-                if current != expected {
-                    document.evaluateDirty()
-                    if document.monitoring && !document.isDirty {
-                        await reload(document)
+                if current.baseline == expected {
+                    if document.monitoring {
+                        // 只有原路径、身份和摘要重新完全一致时，才能解除失联或截断后的监视保护。
+                        document.monitoringSource = current
+                        if document.conflict {
+                            document.conflict = false
+                            document.failure = nil
+                            document.state = "监视中 · 原文件已恢复"
+                        }
                     }
+                    continue
+                }
+                document.evaluateDirty()
+                if document.monitoring && !document.isDirty {
+                    // 新 inode 或路径可能是日志轮转或别名改向，原窗口应继续提供最后可读版本。
+                    guard current.baseline.device == expected.device,
+                        current.baseline.inode == expected.inode,
+                        current.baseline.resolvedPath == expected.resolvedPath
                     else {
-                        document.conflict = true
-                        document.failure = "外部文件已变化；请重新载入、比较或另存为。自动覆盖已暂停。"
+                        recordMonitoringIssue(document, reason: "监视目标已被替换或移到其它路径。请检查后重新载入。")
+                        continue
                     }
+                    // 长度必须和旧基线来自同一原文件。较短正文可能是截断过程中的临时状态，不能获得发布权。
+                    guard let source = document.monitoringSource, source.baseline == expected else {
+                        recordMonitoringIssue(document, reason: "原文件已变化，尚无法确认监视起点。请检查后重新载入。")
+                        continue
+                    }
+                    guard current.byteCount >= source.byteCount else {
+                        recordMonitoringIssue(document, reason: "监视文件已截断。请检查后重新载入。")
+                        continue
+                    }
+                    await reload(document, monitoredBaseline: current.baseline)
+                }
+                else {
+                    document.conflict = true
+                    document.failure = "外部文件已变化；请重新载入、比较或另存为。自动覆盖已暂停。"
                 }
             }
             catch {
-                document.conflict = true
-                document.failure = "原目标缺失或不可访问，自动保存不会重建：" + error.localizedDescription
+                // 过期的失败也不能把后来的路径或工作区标记为不可访问。
+                guard ownsObservation() else {
+                    continue
+                }
+                externalStamps.removeValue(forKey: document.buffer.id)
+                if document.monitoring {
+                    recordMonitoringIssue(document, reason: "监视目标缺失或不可访问：" + error.localizedDescription)
+                }
+                else {
+                    document.conflict = true
+                    document.failure = "原目标缺失或不可访问，自动保存不会重建：" + error.localizedDescription
+                }
             }
         }
         refreshUI()
+    }
+
+    /// 业务作用：在原文件失去自动更新依据时，保留最后正文并提供可见的非模态提示。
+    /// 参数说明:
+    /// - document: 仍由本次监视请求负责的文档。
+    /// - reason: 当前不能使用磁盘内容的原因。
+    /// 返回：标记文件冲突，原正文和磁盘基线继续用于查看与比较。
+    func recordMonitoringIssue(_ document: WorkspaceDocument, reason: String) {
+        document.conflict = true
+        document.failure = reason
+        document.state = "监视中 · 保留上次正文"
     }
 
     /// 业务作用：重命名先收束在途保存，未命名标签改名不创建磁盘文件。

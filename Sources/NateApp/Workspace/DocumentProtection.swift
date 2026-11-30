@@ -18,6 +18,7 @@ extension ApplicationController {
         document.buffer.isReadOnly = value
         if !value {
             document.monitoring = false
+            document.monitoringSource = nil
         }
         refreshUI()
     }
@@ -35,6 +36,7 @@ extension ApplicationController {
         }
         if document.monitoring {
             document.monitoring = false
+            document.monitoringSource = nil
             document.state = "监视已停止"
             setReadOnly(document, value: document.readOnlyBeforeMonitoring)
             return
@@ -67,6 +69,7 @@ extension ApplicationController {
             return
         }
         document.readOnlyBeforeMonitoring = document.buffer.isReadOnly
+        document.monitoringSource = nil
         document.monitoring = true
         document.buffer.isReadOnly = true
         document.state = "监视中 · 等待外部更新"

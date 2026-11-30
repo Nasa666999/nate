@@ -52,7 +52,22 @@ public enum FileStorage {
             true
         }
     ) throws -> DiskBaseline {
-        try readEvidence(url, collectBytes: false, maximumBytes: Int.max, permit: permit).baseline
+        try observeBaseline(url, permit: permit).baseline
+    }
+
+    /// 业务作用：为只读文件监视从同一描述符获得身份、完整摘要及实际原字节长度。
+    /// 参数说明:
+    /// - url: 当前监视的原路径。
+    /// - permit: 完整证据读取仍有效的请求权限。
+    /// 返回：原始长度与精确基线来自同次读取；原文件变化时拒绝部分证据。
+    public static func observeBaseline(
+        _ url: URL,
+        permit: @Sendable () -> Bool = {
+            true
+        }
+    ) throws -> (baseline: DiskBaseline, byteCount: Int64) {
+        let evidence = try readEvidence(url, collectBytes: false, maximumBytes: Int.max, permit: permit)
+        return (evidence.baseline, evidence.totalByteCount)
     }
 
     /// 业务作用：固定描述符读取并复验路径，防止将多个外部修订拼为同一缓冲区。

@@ -368,8 +368,13 @@ extension ApplicationController {
     /// 参数说明:
     /// - document: 待重新载入文档。
     /// - encoding: 重新解释代码页，为空时按文件证据识别。
+    /// - monitoredBaseline: 自动监视已经批准的完整磁盘证据。为空表示用户明确重新载入。
     /// 返回：旧正文仍可撤销；基线只取新读取内容。
-    func reload(_ document: WorkspaceDocument, encoding: TextEncoding? = nil) async {
+    func reload(
+        _ document: WorkspaceDocument,
+        encoding: TextEncoding? = nil,
+        monitoredBaseline: DiskBaseline? = nil
+    ) async {
         // 重新载入会替换已提交正文，先确认目标全部候选，失败不能撤去覆盖层后改用磁盘旧内容。
         guard finishWorkspaceCompositions(documentID: document.buffer.id) else {
             return
@@ -387,6 +392,13 @@ extension ApplicationController {
         }
         let snapshot = document.buffer.snapshot
         let monitoring = document.monitoring
+        let sourceBaseline = document.baseline
+        let generation = document.targetGeneration
+        let ownsReload = {
+            !self.closing && !document.closing && (!monitoring || document.monitoring)
+                && document.url == url && document.targetGeneration == generation
+                && document.baseline == sourceBaseline
+        }
         guard await waitForOriginalSave(document) else {
             return
         }
@@ -404,6 +416,10 @@ extension ApplicationController {
                         !token.isCancelled
                     }
                 )
+                // 观察之后还可能发生截断或轮转。只有先前获准的同一字节证据才能作为本次自动刷新来源。
+                guard monitoredBaseline == nil || loaded.baseline == monitoredBaseline else {
+                    throw NateError.message("自动更新期间监视文件再次变化。")
+                }
                 let format = DocumentFormat(
                     codePage: loaded.encoding.codePage,
                     bom: loaded.encoding.bom,
@@ -419,7 +435,7 @@ extension ApplicationController {
                 return (loaded, prepared)
             }
             // 停止监视或开始关闭后，旧读取结果不得继续发布到缓冲区。
-            guard !closing, !document.closing, !monitoring || document.monitoring else {
+            guard ownsReload() else {
                 return
             }
             let readOnly = document.buffer.isReadOnly
@@ -430,6 +446,9 @@ extension ApplicationController {
             try document.buffer.commit(prepared)
             document.buffer.isReadOnly = readOnly
             document.baseline = loaded.baseline
+            if monitoring {
+                document.monitoringSource = (loaded.baseline, Int64(loaded.originalBytes.count))
+            }
             document.savedEncoding = loaded.encoding
             document.savedText = document.buffer.text
             document.dirtyHint = false
@@ -452,7 +471,18 @@ extension ApplicationController {
             return
         }
         catch {
-            SystemIntegration.alert("无法重新载入", error.localizedDescription)
+            guard ownsReload() else {
+                return
+            }
+            if monitoredBaseline != nil {
+                // 重新观察后来变化的文件，保留最后可读正文，并让自动刷新失败留在状态区。
+                externalStamps.removeValue(forKey: document.buffer.id)
+                recordMonitoringIssue(document, reason: "无法刷新监视文件：" + error.localizedDescription)
+                refreshUI()
+            }
+            else {
+                SystemIntegration.alert("无法重新载入", error.localizedDescription)
+            }
         }
     }
 
