@@ -248,7 +248,9 @@ extension EditorView {
                             range: key.range,
                             deadline: deadline,
                             permitsLatinAndDigits: true,
+                            permitsDirectionalIsolates: true,
                             tabs: (arabicMeasurement.tabInterval, arabicMeasurement.measureTabbed),
+                            measureIndependentContexts: arabicMeasurement.measureIsolatedContexts,
                             measure: arabicMeasurement.measure
                         )
                     }

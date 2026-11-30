@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import NateCore
 
 struct NativeArabicDirectionBand {
     let units: NSRange
@@ -11,9 +12,14 @@ struct NativeArabicDirectionBand {
     /// 参数说明:
     /// - document: 与实际阿拉伯文屏幕片段对应的 TextKit 段落。
     /// - row: 当前片段中已经复验的单条原生视觉行。
+    /// - retainsDirectionalIsolates: 片段可能包含完整隔离及零宽控制字符的原生停靠。
     /// 返回：视觉位置与原始 UTF-16 的映射；字体、宽度或方向证据不符时为空。
     @MainActor
-    static func measure(in document: LineLayout, row: NativeLineGeometry) -> [Self]? {
+    static func measure(
+        in document: LineLayout,
+        row: NativeLineGeometry,
+        retainsDirectionalIsolates: Bool = false
+    ) -> [Self]? {
         let line = CTLineCreateWithAttributedString(document.content.rendered)
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
         let trailing = CTLineGetTrailingWhitespaceWidth(line)
@@ -26,6 +32,7 @@ struct NativeArabicDirectionBand {
         var bands: [Self] = []
         bands.reserveCapacity(CTLineGetGlyphCount(line))
         let origin = row.bounds.minX + CGFloat(trailing)
+        let source = retainsDirectionalIsolates ? Array(document.content.rendered.string.utf16) : []
         var checkedRTL = false
         var checkedLTR = false
         for run in runs {
@@ -63,14 +70,29 @@ struct NativeArabicDirectionBand {
                 // 抽取每种实际方向的原生点核对坐标原点；远端窗口的大量字形复用 Core Text 的字串索引。
                 if rtl ? !checkedRTL : !checkedLTR {
                     let hit = row.character(at: CGPoint(x: (left + right) / 2, y: row.bounds.midY))
-                    guard (index...limit).contains(hit) else {
-                        return nil
+                    var agrees = (index...limit).contains(hit)
+                    if !agrees {
+                        // 隔离边界处的真实鼠标命中可能落到零宽控制符。改用当前字形内部的其它点，或以同方向后续字形验证。
+                        guard
+                            [index - 1, index, limit, end, hit - 1, hit].contains(where: {
+                                source.indices.contains($0)
+                                    && ArabicLineIndex.directionalIsolateDepthChange(source[$0]) != 0
+                            })
+                        else {
+                            return nil
+                        }
+                        agrees = [0.25, 0.75].contains { fraction in
+                            let point = CGPoint(x: left + (right - left) * fraction, y: row.bounds.midY)
+                            return (index...limit).contains(row.character(at: point))
+                        }
                     }
-                    if rtl {
-                        checkedRTL = true
-                    }
-                    else {
-                        checkedLTR = true
+                    if agrees {
+                        if rtl {
+                            checkedRTL = true
+                        }
+                        else {
+                            checkedLTR = true
+                        }
                     }
                 }
                 bands.append(
@@ -83,7 +105,11 @@ struct NativeArabicDirectionBand {
                 )
             }
         }
-        return bands.isEmpty ? nil : bands
+        // 零宽控制符可以让个别位置含有两个停靠；仍须为每个实际绘制方向取得一个普通原生匹配。
+        guard !bands.isEmpty, bands.allSatisfy({ $0.rightToLeft ? checkedRTL : checkedLTR }) else {
+            return nil
+        }
+        return bands
     }
 
     /// 业务作用：沿实际绘制字形取得尾随 Tab 段落的选区，避免原生段落边界将选区移到相邻字形。

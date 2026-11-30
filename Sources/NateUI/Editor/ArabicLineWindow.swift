@@ -576,7 +576,13 @@ final class ArabicLineWindow: VisualLineProjection {
         let bands: [NativeArabicDirectionBand]?
         if index.hasMixedDirection {
             // 拉丁字与数字的视觉顺序不能靠完整行两端推断；先核对实际方向字串的命中再开放视口。
-            guard let measured = NativeArabicDirectionBand.measure(in: native, row: row) else {
+            guard
+                let measured = NativeArabicDirectionBand.measure(
+                    in: native,
+                    row: row,
+                    retainsDirectionalIsolates: index.includesDirectionalIsolates
+                )
+            else {
                 return nil
             }
             bands = measured

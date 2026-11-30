@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import NateCore
+import os
 
 struct NativeArabicLineMeasurement: @unchecked Sendable {
     private let font: CTFont
@@ -33,14 +34,7 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
     /// - boundary: 需要复验时，连接处在该段中的 UTF-16 位置。
     /// 返回：实际字宽与垂直度量；缺少有序的右到左端点时为空。
     func measure(_ text: String, at boundary: Int?) -> ArabicLineIndex.Measurement? {
-        let attributed = NSAttributedString(
-            string: text,
-            attributes: [
-                NSAttributedString.Key(kCTFontAttributeName as String): font,
-                NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraph,
-            ]
-        )
-        guard let shaped = measure(attributed, boundaries: boundary.map { [$0] } ?? []) else {
+        guard let shaped = measure(directionalText(text), boundaries: boundary.map { [$0] } ?? []) else {
             return nil
         }
         return ArabicLineIndex.Measurement(
@@ -59,6 +53,10 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
     func measureTabbed(_ text: String, at boundaries: [Int], firstStop: Double?) -> ArabicLineIndex
         .TabMeasurement?
     {
+        if firstStop == nil, !text.utf8.contains(9) {
+            // 无真实 Tab 的隔离片段复用同一不可变方向样式，以原字体和全部原字节验证接缝。
+            return measure(directionalText(text), boundaries: boundaries)
+        }
         let style = NSMutableParagraphStyle()
         style.baseWritingDirection = .rightToLeft
         style.defaultTabInterval = tabInterval
@@ -76,6 +74,43 @@ struct NativeArabicLineMeasurement: @unchecked Sendable {
             }
         }
         return measure(attributed, boundaries: boundaries, hasTrailingTabs: hasTrailingTabs)
+    }
+
+    /// 业务作用：在同一实际字体下并行取得无制表相位依赖的原文度量。
+    /// 参数说明:
+    /// - requests: 同一逻辑行中需要复验的有限原文片段及其原插入点。
+    /// 返回：按原请求顺序交付原生度量，任一片段缺少证据时相应位置为空。
+    func measureIsolatedContexts(_ requests: [ArabicLineIndex.ContextRequest]) -> [ArabicLineIndex
+        .TabMeasurement?]
+    {
+        let shapes = OSAllocatedUnfairLock(
+            initialState: [ArabicLineIndex.TabMeasurement?](repeating: nil, count: requests.count)
+        )
+        // 每个片段独立创建属性文本和布局行，线程之间只共用不可变字体与段落样式。
+        DispatchQueue.concurrentPerform(iterations: requests.count) { index in
+            let request = requests[index]
+            let shape = autoreleasepool {
+                measure(directionalText(request.text), boundaries: request.positions)
+            }
+            shapes.withLock {
+                $0[index] = shape
+            }
+        }
+        return shapes.withLock { $0 }
+    }
+
+    /// 业务作用：复用实际字体和段落基本方向整形不含真实 Tab 的原文。
+    /// 参数说明:
+    /// - text: 原字节按原顺序解码的实际正文。
+    /// 返回：用于核对真实连写和隔离位置的原生文本。
+    private func directionalText(_ text: String) -> NSAttributedString {
+        NSAttributedString(
+            string: text,
+            attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraph,
+            ]
+        )
     }
 
     /// 业务作用：从实际形态提取可用于完整原文坐标的字宽、行高和接缝位置。

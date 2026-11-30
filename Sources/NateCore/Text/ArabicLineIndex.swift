@@ -72,6 +72,11 @@ public struct ArabicLineIndex: Sendable {
         }
     }
 
+    public struct ContextRequest: Sendable {
+        public let text: String
+        public let positions: [Int]
+    }
+
     private struct MeasurementKey: Hashable {
         let bytes: Data
         let boundary: Int?
@@ -91,11 +96,14 @@ public struct ArabicLineIndex: Sendable {
     public let characterCount: Int
     public let anchors: [Anchor]
     public let hasMixedDirection: Bool
+    public let includesDirectionalIsolates: Bool
     public let rightOverhang: Double
     private let tabInterval: Double?
     private let identity: UUID
     private static let targetCharacters = 2048
     private static let targetTabbedCharacters = 256
+    private static let targetIsolatedCharacters = 1024
+    private static let contextBatchSize = 8
     private static let contextWords = 3
     private static let maximumMixedSectionCharacters = 8192
     private static let maximumIsolateDepth = 62
@@ -109,7 +117,9 @@ public struct ArabicLineIndex: Sendable {
     /// - range: 排除实际物理换行的完整原字节范围。
     /// - deadline: 资格验证与全部整形衡量共同使用的截止。
     /// - permitsLatinAndDigits: 允许横向窗口保留拉丁字母、数字及支持的数字标点。
-    /// - tabs: 当前字体的真实制表间距及恢复原文首个制表位的测量器。
+    /// - permitsDirectionalIsolates: 调用方会按真实原文恢复完整隔离及其外部方向时为真。
+    /// - tabs: 当前字体的实际制表间距，以及可复验完整制表或隔离上下文的测量器。
+    /// - measureIndependentContexts: 可选的原生批量测量器，只接收不依赖制表相位的原文。
     /// - measure: 原生字形工具，第二参数为复验接缝所在的逻辑 UTF-16 位置。
     /// 返回：所有分段与相邻位置均能复现时提供完整索引，未知方向、组合或字体时为空。
     public init?(
@@ -117,7 +127,9 @@ public struct ArabicLineIndex: Sendable {
         range: ByteRange,
         deadline: ContinuousClock.Instant,
         permitsLatinAndDigits: Bool = false,
+        permitsDirectionalIsolates: Bool = false,
         tabs: (interval: Double, measure: (String, [Int], Double?) -> TabMeasurement?)? = nil,
+        measureIndependentContexts: (([ContextRequest]) -> [TabMeasurement?])? = nil,
         measure: (String, Int?) -> Measurement?
     ) throws {
         guard
@@ -129,8 +141,9 @@ public struct ArabicLineIndex: Sendable {
                 permitsNumericPunctuation: permitsLatinAndDigits,
                 permitsPairedPunctuation: permitsLatinAndDigits,
                 permitsTabs: tabs != nil,
-                permitsDirectionalIsolates: false,
-                tabAnchorCharacters: Self.targetTabbedCharacters
+                permitsDirectionalIsolates: permitsDirectionalIsolates,
+                tabAnchorCharacters: Self.targetTabbedCharacters,
+                isolateAnchorCharacters: Self.targetIsolatedCharacters
             )
         else {
             return nil
@@ -139,21 +152,23 @@ public struct ArabicLineIndex: Sendable {
         self.range = range
         characterCount = boundaries[boundaries.count - 1].character
         hasMixedDirection = evidence.mixed
+        includesDirectionalIsolates = evidence.isolates
         identity = source.sourceIdentity
-        if evidence.tabbed {
+        if evidence.tabbed || evidence.isolates {
             guard let tabs, tabs.interval.isFinite, tabs.interval > 0,
-                let confirmed = try Self.tabAnchors(
+                let confirmed = try Self.contextAnchors(
                     in: source,
                     boundaries: boundaries,
-                    interval: tabs.interval,
+                    interval: evidence.tabbed ? tabs.interval : nil,
                     trailingTabs: evidence.trailingTabs,
                     deadline: deadline,
-                    measure: tabs.measure
+                    measure: tabs.measure,
+                    measureIndependentContexts: measureIndependentContexts
                 )
             else {
                 return nil
             }
-            tabInterval = tabs.interval
+            tabInterval = evidence.tabbed ? tabs.interval : nil
             anchors = confirmed.anchors
             rightOverhang = confirmed.rightOverhang
             return
@@ -227,22 +242,24 @@ public struct ArabicLineIndex: Sendable {
         self.anchors = anchors
     }
 
-    /// 业务作用：按整行制表相位建立横向索引，断点后的实际强方向词保留内部 Tab 的真实进位。
+    /// 业务作用：为制表或隔离范围建立横向索引，保留断点前后真实强词及其实际原生方向。
     /// 参数说明:
     /// - source: 当前物理行所属的不可变原文。
     /// - boundaries: 原字节和强方向已确认的连续切分端点。
-    /// - interval: 当前实际字体和语言的制表间距。
+    /// - interval: 含真实 Tab 时为当前字体和语言的制表间距。
     /// - trailingTabs: 原物理行末尾空白中含有真实 Tab 时为真。
     /// - deadline: 完整正文和原生接缝共用的截止。
     /// - measure: 固定当前字体及方向的原生整形器。
+    /// - measureIndependentContexts: 不含 Tab 的片段可共用的有界原生测量。
     /// 返回：接缝像素距离一致时提供完整锚点及行末空白对应的制表网格偏移。
-    private static func tabAnchors(
+    private static func contextAnchors(
         in source: PieceTree,
         boundaries: [Boundary],
-        interval: Double,
+        interval: Double?,
         trailingTabs: Bool,
         deadline: ContinuousClock.Instant,
-        measure: (String, [Int], Double?) -> TabMeasurement?
+        measure: (String, [Int], Double?) -> TabMeasurement?,
+        measureIndependentContexts: (([ContextRequest]) -> [TabMeasurement?])?
     ) throws -> (anchors: [Anchor], rightOverhang: Double)? {
         let terminal = boundaries[boundaries.count - 1].byte
         var anchors = [Anchor(character: 0, byte: boundaries[0].byte, distance: 0, contextEndByte: nil)]
@@ -251,39 +268,60 @@ public struct ArabicLineIndex: Sendable {
         var preceding: (character: Int, byte: Int, distance: Double)?
         var metrics: VerticalMetrics?
         var rightOverhang = 0.0
-        for (start, end) in zip(boundaries, boundaries.dropFirst()) {
+        for (ordinal, limits) in zip(boundaries, boundaries.dropFirst()).enumerated() {
             try requireTime(until: deadline)
+            if interval == nil, let measureIndependentContexts, ordinal.isMultiple(of: contextBatchSize) {
+                let upper = min(boundaries.count - 1, ordinal + contextBatchSize)
+                // 无真实 Tab 的隔离片段没有前段相位依赖。先测一组原文，后续仍按顺序复验每个实际接缝。
+                guard
+                    premeasureContexts(
+                        in: source,
+                        boundaries: boundaries,
+                        sections: ordinal..<upper,
+                        terminal: terminal,
+                        cache: &cache,
+                        measure: measureIndependentContexts
+                    )
+                else {
+                    return nil
+                }
+                try requireTime(until: deadline)
+            }
+            let (start, end) = limits
             let current = anchors[anchors.count - 1]
-            let contextEnd = tabContextEnd(in: source, from: end.byte, through: terminal)
             let origin = preceding ?? (start.character, start.byte, current.distance)
-            let seam = start.character > origin.character ? start.character - origin.character : nil
+            let context = contextRequest(
+                in: source,
+                start: start,
+                end: end,
+                origin: (origin.character, origin.byte),
+                terminal: terminal
+            )
             let nextContext = end.tabContextStart
-            let contextPosition = nextContext.map { $0.character - origin.character }
-            let stop = contextEnd > end.byte ? end.character - origin.character : nil
-            let positions = [seam, contextPosition, stop].compactMap { $0 }
-            let contents = source.text(in: ByteRange(origin.byte, contextEnd))
-            let firstTab = nextTabStop(after: origin.distance, interval: interval)
+            let firstTab = interval.flatMap {
+                nextTabStop(after: origin.distance, interval: $0)
+            }
             let key = TabMeasurementKey(
-                bytes: Data(contents.utf8),
-                positions: positions,
+                bytes: Data(context.request.text.utf8),
+                positions: context.request.positions,
                 firstTabStop: firstTab
             )
-            let offered = cache[key] ?? measure(contents, positions, firstTab)
+            let offered = cache[key] ?? measure(context.request.text, context.request.positions, firstTab)
             let terminalTabs = trailingTabs && end.byte == terminal
-            guard let shape = offered, shape.distances.count == positions.count,
+            guard let shape = offered, shape.distances.count == context.request.positions.count,
                 metrics == nil || metrics == shape.vertical, shape.width.isFinite, shape.width > 0,
                 shape.rightOverhang.isFinite, shape.rightOverhang >= 0,
                 terminalTabs || shape.rightOverhang == 0
             else {
                 return nil
             }
-            if cache.count >= 128 {
+            if cache.count >= 128, interval != nil || measureIndependentContexts == nil {
                 cache.removeAll(keepingCapacity: true)
             }
             cache[key] = shape
             var distances = shape.distances.makeIterator()
             // 从前一段末尾的实际强字母重排接缝。失去已确认位置时，整段不能再用于编辑和命中。
-            if seam != nil {
+            if start.character > origin.character {
                 guard let observed = distances.next(),
                     abs(origin.distance + observed - current.distance) < 0.000_001
                 else {
@@ -299,7 +337,7 @@ public struct ArabicLineIndex: Sendable {
             else {
                 preceding = (start.character, start.byte, current.distance)
             }
-            let distance = origin.distance + (stop == nil ? shape.width : distances.next() ?? .nan)
+            let distance = origin.distance + (context.endByte == nil ? shape.width : distances.next() ?? .nan)
             guard distance.isFinite, distance > current.distance,
                 let preceding, preceding.distance.isFinite, preceding.distance < distance
             else {
@@ -315,7 +353,7 @@ public struct ArabicLineIndex: Sendable {
                     character: end.character,
                     byte: end.byte,
                     distance: distance,
-                    contextEndByte: contextEnd > end.byte ? contextEnd : nil
+                    contextEndByte: context.endByte
                 )
             )
         }
@@ -323,16 +361,105 @@ public struct ArabicLineIndex: Sendable {
         return (anchors, rightOverhang)
     }
 
-    /// 业务作用：保留分界后第一个实际阿拉伯词，使原生引擎按内部 Tab 而非段落末尾计算。
+    /// 业务作用：在有限原文窗口内预取独立隔离度量，避免把逐段整形附加到接缝发布顺序。
+    /// 参数说明:
+    /// - source: 拥有所有输入端点的同一不可变正文。
+    /// - boundaries: 原文强方向已经核定的合法原文边界。
+    /// - sections: 当前准备的一组连续分段索引。
+    /// - terminal: 原物理行真实字节末端。
+    /// - cache: 只保存同一字体、方向、原字节与端点的证据。
+    /// - measure: 每个输入使用独立原生排版对象的测量器。
+    /// 返回：各原文段均取得度量时为真，位置发布仍需要调用方逐段核验。
+    private static func premeasureContexts(
+        in source: PieceTree,
+        boundaries: [Boundary],
+        sections: Range<Int>,
+        terminal: Int,
+        cache: inout [TabMeasurementKey: TabMeasurement],
+        measure: ([ContextRequest]) -> [TabMeasurement?]
+    ) -> Bool {
+        if cache.count + sections.count > 128 {
+            cache.removeAll(keepingCapacity: true)
+        }
+        var missing: [TabMeasurementKey: ContextRequest] = [:]
+        for section in sections {
+            let start = boundaries[section]
+            let end = boundaries[section + 1]
+            let prior = boundaries[max(0, section - 1)]
+            let origin = start.tabContextStart ?? (prior.character, prior.byte)
+            let request = contextRequest(
+                in: source,
+                start: start,
+                end: end,
+                origin: origin,
+                terminal: terminal
+            ).request
+            let key = TabMeasurementKey(
+                bytes: Data(request.text.utf8),
+                positions: request.positions,
+                firstTabStop: nil
+            )
+            if cache[key] == nil {
+                missing[key] = request
+            }
+        }
+        if missing.isEmpty {
+            return true
+        }
+        let requests = Array(missing)
+        let measured = measure(requests.map(\.value))
+        guard measured.count == requests.count else {
+            return false
+        }
+        for (item, result) in zip(requests, measured) {
+            guard let result else {
+                return false
+            }
+            cache[item.key] = result
+        }
+        return true
+    }
+
+    /// 业务作用：为接缝的预先测量和按序复核生成完全相同的原文切片与插入点。
+    /// 参数说明:
+    /// - source: 提供实际字节的同一不可变正文。
+    /// - start: 该段起点，对应上次公布的右到左距离。
+    /// - end: 该段拟公布的末端。
+    /// - origin: 参与整形的真实前文起点。
+    /// - terminal: 原物理行实际末端。
+    /// 返回：原文及按核对顺序排列的插入点，以及实际接入后继文字时的末端位置。
+    private static func contextRequest(
+        in source: PieceTree,
+        start: Boundary,
+        end: Boundary,
+        origin: (character: Int, byte: Int),
+        terminal: Int
+    ) -> (request: ContextRequest, endByte: Int?) {
+        let tail = contextEnd(in: source, from: end.byte, through: terminal)
+        let positions = [
+            start.character > origin.character ? start.character - origin.character : nil,
+            end.tabContextStart.map { $0.character - origin.character },
+            tail > end.byte ? end.character - origin.character : nil,
+        ].compactMap { $0 }
+        let text = source.text(in: ByteRange(origin.byte, tail))
+        return (ContextRequest(text: text, positions: positions), tail > end.byte ? tail : nil)
+    }
+
+    /// 业务作用：保留分界后的实际阿拉伯词，使制表或隔离边缘沿完整段落的上下文整形。
     /// 参数说明:
     /// - source: 含字节位置的原文。
     /// - boundary: 已从强阿拉伯字母起步的原分界。
     /// - terminal: 原物理行实际末端。
-    /// 返回：原词的尾端，位于普通空格、Tab 或物理行末。
-    private static func tabContextEnd(in source: PieceTree, from boundary: Int, through terminal: Int) -> Int
-    {
+    /// 返回：原词的尾端，位于分隔符、后续隔离边界或物理行末。
+    private static func contextEnd(in source: PieceTree, from boundary: Int, through terminal: Int) -> Int {
         var end = boundary
         while end < terminal, let byte = source.byte(at: end), byte != 32, byte != 9 {
+            // 保留开始于强字母的真实词头，避免证据附带一个无法在当前片段闭合的方向范围。
+            if byte == 0xE2, terminal - end >= 3, source.byte(at: end + 1) == 0x81,
+                let last = source.byte(at: end + 2), (0xA6...0xA9).contains(last)
+            {
+                break
+            }
             end += 1
         }
         return end
@@ -560,7 +687,8 @@ public struct ArabicLineIndex: Sendable {
                 permitsPairedPunctuation: permitsPairedPunctuation,
                 permitsTabs: permitsTabs,
                 permitsDirectionalIsolates: permitsDirectionalIsolates,
-                tabAnchorCharacters: targetCharacters
+                tabAnchorCharacters: targetCharacters,
+                isolateAnchorCharacters: targetCharacters
             )
         else {
             return nil
@@ -579,6 +707,7 @@ public struct ArabicLineIndex: Sendable {
     /// - permitsTabs: 调用方可复验真实制表位置时为真。
     /// - permitsDirectionalIsolates: 调用方能按原文复验完整隔离范围时为真。
     /// - tabAnchorCharacters: 发现真实制表符后，各段实际方向证据的目标字符数。
+    /// - isolateAnchorCharacters: 无 Tab 隔离范围的实际方向证据目标字符数。
     /// 返回：已确认的边界与行末制表证据；任意原文片段缺少资格时为空。
     private static func scanSections(
         in source: PieceTree,
@@ -589,9 +718,11 @@ public struct ArabicLineIndex: Sendable {
         permitsPairedPunctuation: Bool,
         permitsTabs: Bool,
         permitsDirectionalIsolates: Bool,
-        tabAnchorCharacters: Int
+        tabAnchorCharacters: Int,
+        isolateAnchorCharacters: Int
     ) throws -> (
-        boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool, tabbed: Bool, trailingTabs: Bool
+        boundaries: [Boundary], mixed: Bool, pairedPunctuation: Bool, tabbed: Bool, trailingTabs: Bool,
+        isolates: Bool
     )? {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             range.count <= ASCIITabColumns.maximumBytes,
@@ -613,6 +744,7 @@ public struct ArabicLineIndex: Sendable {
         var hasPairs = false
         var hasTabs = false
         var trailingTabs = false
+        var hasIsolates = false
         var previousStrongWord: (character: Int, byte: Int)?
         var closingBrackets: [UInt8] = []
         var isolateBracketDepths: [Int] = []
@@ -661,6 +793,7 @@ public struct ArabicLineIndex: Sendable {
                             isolateBracketDepths.append(closingBrackets.count)
                         }
                         hasMixed = true
+                        hasIsolates = true
                         acceptsMark = false
                         word += 1
                         offset += 3
@@ -738,9 +871,13 @@ public struct ArabicLineIndex: Sendable {
                         isolateBracketDepths.isEmpty
                     {
                         let here = (character: characters - 1, byte: chunkStart + offset)
-                        if here.character - mixedStart >= (hasTabs ? tabAnchorCharacters : targetCharacters) {
+                        let needsContext = hasTabs || hasIsolates
+                        let target =
+                            hasTabs
+                            ? tabAnchorCharacters : (hasIsolates ? isolateAnchorCharacters : targetCharacters)
+                        if here.character - mixedStart >= target {
                             let context = previousStrongWord.flatMap { word in
-                                hasTabs && word.character > mixedStart ? word : nil
+                                needsContext && word.character > mixedStart ? word : nil
                             }
                             // 从作用域之外的强字母续排。保留同一片段内的前一强词，接缝不用再排完整前段。
                             mixedStart = here.character
@@ -774,12 +911,12 @@ public struct ArabicLineIndex: Sendable {
             else {
                 return nil
             }
-            return (mixedBoundaries, true, hasPairs, hasTabs, trailingTabs)
+            return (mixedBoundaries, true, hasPairs, hasTabs, trailingTabs, hasIsolates)
         }
         if result.last?.byte != range.upper {
             result.append(Boundary(character: characters, byte: range.upper))
         }
-        return (result, false, false, false, false)
+        return (result, false, false, false, false, false)
     }
 
     /// 业务作用：让资格扫描与实际软换行共用同一组需要保留原词的数字标点。
