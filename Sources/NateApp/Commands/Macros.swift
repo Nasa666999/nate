@@ -321,13 +321,17 @@ extension ApplicationController {
     /// - action: 宏归档中已经明确支持的书签动作。
     /// 返回：同步语义完成或后台发布成功时为真；取消、失权和失败时停止后续动作。
     private func playBookmarkAction(_ action: BookmarkAction) async -> Bool {
-        switch bookmarkCommand(action.rawValue) {
+        var publication: (proof: MacroPlaybackProof, generation: UUID)?
+        let result = bookmarkCommand(action.rawValue) { proof, generation in
+            publication = (proof, generation)
+        }
+        switch result {
         case .unavailable:
             return false
         case .completed:
             return true
         case .pending(let task):
-            // 取消播放先回收反转的发布资格，已经结束的动作保留其真实结果。
+            // 取消播放只回收同一次批量动作，已发布的正文和书签仍可沿原事务撤销。
             let applied = await withTaskCancellationHandler(
                 operation: {
                     await task.value
@@ -336,7 +340,11 @@ extension ApplicationController {
                     task.cancel()
                 }
             )
-            return applied && !Task.isCancelled
+            // 发布到恢复宏之间允许用户操作，续步只接受同一次书签行发布的内容和选择。
+            guard applied, let publication, bookmarkActions.generation == publication.generation else {
+                return false
+            }
+            return publication.proof.matches(self)
         }
     }
 

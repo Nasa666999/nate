@@ -32,9 +32,13 @@ extension ApplicationController {
     /// 业务作用：书签导航、元数据和正文动作经明确类型分派，未知标识不能落入删除分支。
     /// 参数说明:
     /// - command: 用户明确选择的稳定书签命令。
+    /// - onPublication: 宏等待批量动作后使用其实际发布的正文、选区和书签证据。
     /// 返回：同步动作已完成，或返回可等待的实际发布任务；候选输入、保护或来源失效时不可用。
     @discardableResult
-    func bookmarkCommand(_ command: String) -> BookmarkCommandResult {
+    func bookmarkCommand(
+        _ command: String,
+        onPublication: (@MainActor (MacroPlaybackProof, UUID) -> Void)? = nil
+    ) -> BookmarkCommandResult {
         if command == "cancelBookmarkAction" {
             cancelBookmarkAction()
             markFeedback("书签行操作已取消。")
@@ -85,22 +89,25 @@ extension ApplicationController {
                 : lines.last(where: {
                     $0 < row
                 }) ?? lines.last
-            if let target {
-                // 显式导航接管光标，先撤销尚未完成的查找和外部路径定位意图。
-                searchNavigationGeneration = UUID()
-                cancelIncrementalSearch(resetOrigin: true)
-                cancelSearchResultPathOpen()
-                resultNavigationGeneration = UUID()
-                context.editor.setCaret(buffer.text.lineStart(target))
-                context.editor.refresh(reveal: true)
+            guard let target else {
+                markFeedback("当前没有可定位的书签。")
+                return .unavailable
             }
+            // 显式导航接管光标，先撤销尚未完成的查找和外部路径定位意图。
+            searchNavigationGeneration = UUID()
+            cancelIncrementalSearch(resetOrigin: true)
+            cancelSearchResultPathOpen()
+            resultNavigationGeneration = UUID()
+            context.editor.setCaret(buffer.text.lineStart(target))
+            context.editor.refresh(reveal: true)
         default:
             return .pending(
                 beginBookmarkAction(
                     action,
                     document: context.document,
                     window: context.window,
-                    recording: recording
+                    recording: recording,
+                    onPublication: onPublication
                 )
             )
         }
@@ -116,12 +123,14 @@ extension ApplicationController {
     /// - document: 开始动作时属于工作区的真实文档。
     /// - window: 持有当前编辑视图的窗口。
     /// - recording: 开始时符合条件的宏录制代次。
+    /// - onPublication: 宏接续前复验本次完整发布状态的回调。
     /// 返回：可等待的完整发布结果；剪切在剪贴板成功接受完整内容后才删除原文。
     private func beginBookmarkAction(
         _ action: BookmarkAction,
         document: WorkspaceDocument,
         window: EditorWindow,
-        recording: UUID?
+        recording: UUID?,
+        onPublication: (@MainActor (MacroPlaybackProof, UUID) -> Void)?
     ) -> Task<Bool, Never> {
         let authority = SearchDocumentAuthority(document)
         let snapshot = document.buffer.snapshot
@@ -130,6 +139,9 @@ extension ApplicationController {
         let generation = bookmarkActions.generation
         let input = SearchRequestInput(findWindow)
         let selections = window.editor.viewSelections
+        let selection = window.editor.selectionGeneration
+        let focus = window.editor.focusGeneration
+        let editing = document.buffer.editingAuthorityGeneration
         let movement = searchNavigationGeneration
         let clipboard = NSPasteboard.general.changeCount
         let replacement = action == .replace ? NSPasteboard.general.string(forType: .string) : nil
@@ -141,12 +153,15 @@ extension ApplicationController {
                 window.editor === editor, !window.hasMarkedEditorInput,
                 input.matches(self.findWindow), self.findWindow?.isEditingInput != true,
                 self.searchNavigationGeneration == movement, editor?.viewSelections == selections,
+                editor?.selectionGeneration == selection, editor?.focusGeneration == focus,
                 let source = authority.document, self.active === source,
                 self.documents.contains(where: {
                     $0 === source
-                }), authority.matches(source),
+                }), authority.matches(source, requireTarget: action.changesText),
                 editor?.document === source.buffer,
+                source.buffer.editingAuthorityGeneration == editing,
                 source.buffer.bookmarkGeneration == bookmarkGeneration,
+                (onPublication == nil || self.quickFindContext()?.2 === editor),
                 (!action.changesText || !source.buffer.isReadOnly),
                 (action == .copy || !source.buffer.isEditingSuspended)
             else {
@@ -219,6 +234,12 @@ extension ApplicationController {
                 }
                 // 本任务已完成发布，后续正文通知只取消其它旧任务，不能把成功动作误报为取消。
                 self.bookmarkActions.task = nil
+                if (action == .delete || action == .deleteOthers), !edited,
+                    source.buffer.bookmarks == bookmarks
+                {
+                    self.markFeedback("没有需要删除的行，原文保留。")
+                    return false
+                }
                 self.recordBookmarkAction(action, generation: recording)
                 if edited {
                     self.didEdit()
@@ -228,6 +249,10 @@ extension ApplicationController {
                     self.refreshUI()
                 }
                 self.markFeedback("书签行操作完成 · \(plan.affectedLines) 行。")
+                onPublication?(
+                    MacroPlaybackProof(document: source, window: window, editor: window.editor),
+                    self.bookmarkActions.generation
+                )
                 return true
             }
             catch {

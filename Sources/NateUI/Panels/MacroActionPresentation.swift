@@ -134,8 +134,12 @@ public enum MacroActionPresentation {
                     : "使用播放时的正文、选区、光标词及独立的大小写与整词选项。"
                 return command.title + "\n" + effect + "\n选区改变后继续。无变化、失效或取消时停止。"
             }
-            if let title = BookmarkAction(rawValue: name)?.macroTitle {
-                return title + "\n使用播放时的当前文档、书签集合及主光标。"
+            if let command = BookmarkAction(rawValue: name), let title = command.macroTitle {
+                let context = title + "\n使用播放时的当前文档、书签集合及主光标。"
+                if command == .deleteOthers {
+                    return context + "\n当前文档没有书签时，此动作删除全文。"
+                }
+                return context
             }
             if let navigation = BracketNavigation(rawValue: name) {
                 return navigation.title + "\n使用播放时的正文、语言和主光标。"
