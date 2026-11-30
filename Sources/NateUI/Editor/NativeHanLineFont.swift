@@ -273,12 +273,16 @@ struct NativeHanLineFont {
         if let hanKana {
             var context = kanaContext
             if let alternate = hanKana.alternateRendering {
-                hanKana.rendering.apply(to: value, alternate: alternate) { scalar in
+                hanKana.rendering.apply(
+                    to: value,
+                    alternate: alternate,
+                    keepsFullwidthKanaClusters: keepsFullwidthKanaClusters
+                ) { scalar in
                     hanKana.metrics.usesAlternateKana(scalar, context: &context)
                 }
             }
             else {
-                hanKana.rendering.apply(to: value)
+                hanKana.rendering.apply(to: value, keepsFullwidthKanaClusters: keepsFullwidthKanaClusters)
             }
             return
         }

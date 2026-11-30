@@ -28,6 +28,7 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
 
     let glyphs: EastAsianGlyphMetrics
     private let corrections: [MarkedKana: Double]
+    private let alternateCorrections: [MarkedKana: Double]
 
     /// 业务作用：让全角假名窗口读取已按真实段首确认的主步距。
     /// 参数说明: 无。
@@ -52,16 +53,23 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
         }
         self.glyphs = glyphs
         corrections = [:]
+        alternateCorrections = [:]
     }
 
     /// 业务作用：在纯假名索引对外提供现有的步距检查入口。
     /// 参数说明:
     /// - glyphs: 已经按纯全角假名完整集合验证的字形步距。
     /// - corrections: 当前原生分解组合相对基字的实测距离差。
+    /// - alternateCorrections: 从原汉字继承次级级联时的原生距离差。
     /// 返回：同一测量的纯假名度量。
-    init(glyphs: EastAsianGlyphMetrics, corrections: [MarkedKana: Double] = [:]) {
+    init(
+        glyphs: EastAsianGlyphMetrics,
+        corrections: [MarkedKana: Double] = [:],
+        alternateCorrections: [MarkedKana: Double] = [:]
+    ) {
         self.glyphs = glyphs
         self.corrections = corrections
+        self.alternateCorrections = alternateCorrections
     }
 
     /// 业务作用：为当前原生字体记录分解组合的实际宽度，防止将附标位置误当成对应预组字形。
@@ -69,6 +77,51 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
     /// - advances: 所有已知分解组合从当前原生段落获得的总宽度。
     /// 返回：原生宽度完整且在排版上限内时得到可复验的度量，否则为空。
     public func measuringMarks(_ advances: [MarkedKana: Double]) -> Self? {
+        guard glyphs.kanaCompanion == nil,
+            let corrections = Self.corrections(from: advances, glyphs: glyphs, context: .ordinary)
+        else {
+            return nil
+        }
+        return Self(glyphs: glyphs, corrections: corrections)
+    }
+
+    /// 业务作用：固定同一汉字或韩文混排行的分解组合原生宽度，包括实际采用的次级假名段。
+    /// 参数说明:
+    /// - glyphs: 完整物理段首的已验证混排字距。
+    /// - advances: 正常级联中完整分解组合的实测宽度。
+    /// - alternateAdvances: 需要次级假名段时实测的同一组合宽度。
+    /// 返回：全部实际可达的字体状态均具备完整证据时提供混排度量。
+    public static func measuringMixedMarks(
+        glyphs: EastAsianGlyphMetrics,
+        advances: [MarkedKana: Double],
+        alternateAdvances: [MarkedKana: Double]
+    ) -> Self? {
+        guard glyphs.kanaCompanion != nil, glyphs.hasKanaContext == !alternateAdvances.isEmpty,
+            let corrections = Self.corrections(from: advances, glyphs: glyphs, context: .ordinary)
+        else {
+            return nil
+        }
+        let alternate =
+            glyphs.hasKanaContext
+            ? Self.corrections(from: alternateAdvances, glyphs: glyphs, context: .alternate)
+            : [:]
+        guard let alternate else {
+            return nil
+        }
+        return Self(glyphs: glyphs, corrections: corrections, alternateCorrections: alternate)
+    }
+
+    /// 业务作用：只在同一原生字体和级联状态下比较分解组合与它的基字步距。
+    /// 参数说明:
+    /// - advances: 当前字体状态已实测的全部分解组合。
+    /// - glyphs: 同一字体状态所在的完整步距表。
+    /// - context: 分解组合实际继承的假名级联状态。
+    /// 返回：可安全累计的完整差值，未确认或可能使前缀无序时为空。
+    private static func corrections(
+        from advances: [MarkedKana: Double],
+        glyphs: EastAsianGlyphMetrics,
+        context: EastAsianGlyphMetrics.KanaContext
+    ) -> [MarkedKana: Double]? {
         guard advances.count == Self.supportedMarkedKana.count else {
             return nil
         }
@@ -78,7 +131,8 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
                 return nil
             }
             var counts = EastAsianGlyphMetrics.Counts()
-            counts.add(glyphs.group(of: word.base))
+            var selected = context
+            counts.add(glyphs.group(of: word.base, context: &selected))
             let delta = advance - glyphs.distance(total: 1, counts: counts)
             // 只有完成组合后的前缀保持有序，横向查找才可复用同一稀疏索引。
             guard delta >= -0.000_000_001 else {
@@ -88,16 +142,22 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
                 measured[word] = delta
             }
         }
-        return Self(glyphs: glyphs, corrections: measured)
+        return measured
     }
 
     /// 业务作用：将已确认的分解字形宽度与同一位置的实际基字距离联系起来。
     /// 参数说明:
     /// - base: 原文紧邻的基字。
     /// - mark: 原文附标。
+    /// - context: 基字已确定的原始假名段状态。
     /// 返回：在当前原生字体下测得的组合宽度差。
-    func correction(for base: UInt16, mark: UInt16) -> Double {
-        corrections[MarkedKana(base: base, mark: mark)] ?? 0
+    func correction(
+        for base: UInt16,
+        mark: UInt16,
+        context: EastAsianGlyphMetrics.KanaContext = .ordinary
+    ) -> Double {
+        let pair = MarkedKana(base: base, mark: mark)
+        return (context == .alternate ? alternateCorrections[pair] : corrections[pair]) ?? 0
     }
 
     /// 业务作用：同一步距时继续复用正文的固定坐标，避免扫描不需要宽度索引的长行。
@@ -118,11 +178,18 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
     /// 参数说明: 无。
     /// 返回：当前字体在已确认的字形范围内可能使用的最大步距。
     public var maximumClusterAdvance: Double {
-        corrections.reduce(glyphs.maximumAdvance) { width, entry in
-            var counts = EastAsianGlyphMetrics.Counts()
-            counts.add(glyphs.group(of: entry.key.base))
-            return max(width, glyphs.distance(total: 1, counts: counts) + entry.value)
+        var width = glyphs.maximumAdvance
+        for (context, values) in [
+            (EastAsianGlyphMetrics.KanaContext.ordinary, corrections), (.alternate, alternateCorrections),
+        ] {
+            for (pair, addition) in values {
+                var selected = context
+                var counts = EastAsianGlyphMetrics.Counts()
+                counts.add(glyphs.group(of: pair.base, context: &selected))
+                width = max(width, glyphs.distance(total: 1, counts: counts) + addition)
+            }
         }
+        return width
     }
 
     /// 业务作用：为原生视口逐项复验两种宽度，不能只用相同的行末坐标掩盖互换的字形距离。
@@ -139,14 +206,19 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
     /// 业务作用：用实际基字步距核对分解假名，附标处保留原始 UTF-16 单元且不产生独立插入点。
     /// 参数说明:
     /// - units: 当前完整全角假名片段的原始 UTF-16，保留实际附标。
+    /// - startingAt: 片段之前真实原文已确认的假名级联状态。
     /// 返回：以原文位置对齐的几何，完整字形内的端点为空；任何未确认组合使整份结果为空。
-    public func markedCaretPositions(in units: String.UTF16View) -> [Double?]? {
+    public func markedCaretPositions(
+        in units: String.UTF16View,
+        startingAt: EastAsianGlyphMetrics.KanaContext = .ordinary
+    ) -> [Double?]? {
         guard units.count <= 65_536 else {
             return nil
         }
         var previous: UInt16 = 0
         var glyphCount = 0
         var counts = EastAsianGlyphMetrics.Counts()
+        var context = startingAt
         var correction = KanaWidthCorrection()
         var positions: [Double?] = []
         positions.reserveCapacity(units.count + 1)
@@ -156,15 +228,15 @@ public struct FullwidthKanaMetrics: Sendable, Equatable {
                     return nil
                 }
                 positions.append(nil)
-                correction.add(self.correction(for: previous, mark: scalar))
+                correction.add(self.correction(for: previous, mark: scalar, context: context))
             }
             else {
-                guard PlainHanLine.usesFullwidthKana(scalar) else {
+                guard glyphs.containsGlyph(scalar) else {
                     return nil
                 }
                 positions.append(glyphs.distance(total: glyphCount, counts: counts) + correction.width)
                 glyphCount += 1
-                counts.add(glyphs.group(of: scalar))
+                counts.add(glyphs.group(of: scalar, context: &context))
             }
             previous = scalar
         }
@@ -231,7 +303,7 @@ struct EastAsianGlyphDistances: Sendable {
         ) {
             if let markedKana, PlainHanLine.isFullwidthKanaMark(scalar) {
                 marks += 1
-                correction.add(markedKana.correction(for: previous, mark: scalar))
+                correction.add(markedKana.correction(for: previous, mark: scalar, context: context))
             }
             else {
                 counts.add(metrics.group(of: scalar, context: &context))

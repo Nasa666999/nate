@@ -55,6 +55,7 @@ public struct PlainHanLine: Sendable {
     /// - allowsFullwidthKanaMarks: 当前横向视口能复验全角基字与已知分解附标的原生位置。
     /// - allowsHanAndKana: 当前视口会确认基本汉字与全角假名共用的实际级联和步距。
     /// - allowsHangulAndKana: 当前视口会确认预组韩文与全角假名共用的实际级联和步距。
+    /// - allowsMixedKanaMarks: 混排视口能按相邻文字和假名段级联复验原始单附标。
     /// 返回：原标量、已启用的完整组合与有界查找证据；未知组合、方向控制和超限正文不能取得此布局资格。
     public init?(
         text source: PieceTree,
@@ -65,7 +66,8 @@ public struct PlainHanLine: Sendable {
         allowsFullwidthKana: Bool = false,
         allowsFullwidthKanaMarks: Bool = false,
         allowsHanAndKana: Bool = false,
-        allowsHangulAndKana: Bool = false
+        allowsHangulAndKana: Bool = false,
+        allowsMixedKanaMarks: Bool = false
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= source.byteCount,
             source.isBoundary(range.lower), source.isBoundary(range.upper),
@@ -85,21 +87,23 @@ public struct PlainHanLine: Sendable {
             && kanaEvidence?.hasMarks == true && kanaEvidence?.startsWithMark == false
         let onlyHalfwidthKana = allowsHalfwidthKana && slice.root.independentHalfwidthKana
         let onlyFullwidthKana = allowsFullwidthKana && slice.root.independentFullwidthKana
-        let hasFullwidthKanaMarks =
-            allowsFullwidthKana && allowsFullwidthKanaMarks
-            && slice.root.fullwidthKanaContent.map {
-                $0.hasMarks && !Self.isFullwidthKanaMark($0.first)
-            } == true
+        let eastAsian = slice.root.eastAsianLine
+        let hasMarks = eastAsian?.hasMarks == true && eastAsian?.leadingMark == nil
+        let canUseCompanion = eastAsian?.hasMarks != true || (allowsMixedKanaMarks && hasMarks)
         let companion: KanaCompanion?
-        if allowsHanAndKana && slice.root.eastAsianLineContent == [.han, .kana] {
+        if allowsHanAndKana, canUseCompanion, eastAsian?.scripts == [.han, .kana] {
             companion = .han
         }
-        else if allowsHangulAndKana && slice.root.eastAsianLineContent == [.hangul, .kana] {
+        else if allowsHangulAndKana, canUseCompanion, eastAsian?.scripts == [.hangul, .kana] {
             companion = .hangul
         }
         else {
             companion = nil
         }
+        let hasFullwidthKanaMarks =
+            hasMarks
+            && (companion != nil
+                || (allowsFullwidthKana && allowsFullwidthKanaMarks && eastAsian?.scripts == .kana))
         if onlyIdeographs || onlyHangul || onlyHalfwidthKana || hasHalfwidthKanaMarks || onlyFullwidthKana
             || hasFullwidthKanaMarks || companion != nil
         {
@@ -238,6 +242,7 @@ public struct PlainHanLine: Sendable {
     /// 返回：当前端点恰好位于可用全角基字与附标之间时为真。
     public func isInsideFullwidthKanaCluster(at character: Int) -> Bool {
         guard containsFullwidthKanaMarks, character > 0, character < characterCount,
+            text.byte(at: character * 3) == 227,
             let second = text.byte(at: character * 3 + 1), let third = text.byte(at: character * 3 + 2)
         else {
             return false
@@ -300,7 +305,9 @@ public struct PlainHanLine: Sendable {
         with metrics: FullwidthKanaMetrics,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard containsOnlyFullwidthKana || containsFullwidthKanaMarks else {
+        guard kanaCompanion == nil, containsOnlyFullwidthKana || containsFullwidthKanaMarks,
+            metrics.glyphs.kanaCompanion == nil
+        else {
             return nil
         }
         try Self.requireTime(until: deadline)
@@ -323,7 +330,9 @@ public struct PlainHanLine: Sendable {
     /// 参数说明: 无。
     /// 返回：该行已固定的双步距度量，固定步距行为空。
     public var fullwidthKanaMetrics: FullwidthKanaMetrics? {
-        guard containsOnlyFullwidthKana || containsFullwidthKanaMarks, let glyphDistances else {
+        guard kanaCompanion == nil, containsOnlyFullwidthKana || containsFullwidthKanaMarks,
+            let glyphDistances
+        else {
             return nil
         }
         return glyphDistances.markedKana ?? FullwidthKanaMetrics(glyphs: glyphDistances.metrics)
@@ -347,24 +356,31 @@ public struct PlainHanLine: Sendable {
     /// 业务作用：为全角假名及其相邻文字建立同一原文的实际前缀字宽。
     /// 参数说明:
     /// - metrics: 与该行文字组合相同的原生字距证据。
+    /// - markedKana: 原文另含分解附标时，已按实际混排级联测得的完整字形度量。
     /// - deadline: 正文准备与字距索引共同遵守的截止。
     /// 返回：真实多步距或固定坐标的完整正文索引，文字或度量不吻合时为空。
     public func measuringMixedKana(
         with metrics: EastAsianGlyphMetrics,
+        markedKana: FullwidthKanaMetrics? = nil,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard let kanaCompanion, kanaCompanion == metrics.kanaCompanion else {
+        // 含附标的混排行必须先取得同一字体及相邻文字的完整字距，不能套用独立假名点位。
+        guard let kanaCompanion, kanaCompanion == metrics.kanaCompanion,
+            containsFullwidthKanaMarks == (markedKana != nil),
+            markedKana.map({ $0.glyphs == metrics }) != false
+        else {
             return nil
         }
         try Self.requireTime(until: deadline)
         var measured = self
-        if metrics.isUniform && !metrics.hasKanaContext {
+        if metrics.isUniform && !metrics.hasKanaContext && markedKana == nil {
             measured.glyphDistances = nil
         }
         else {
             measured.glyphDistances = try EastAsianGlyphDistances(
                 text: text,
                 metrics: metrics,
+                markedKana: markedKana,
                 deadline: deadline
             )
         }
@@ -385,6 +401,13 @@ public struct PlainHanLine: Sendable {
         kanaCompanion == nil ? nil : glyphDistances?.metrics
     }
 
+    /// 业务作用：原生混排裁剪复验建立完整前缀索引时采用的附标宽度。
+    /// 参数说明: 无。
+    /// 返回：含分解附标的混排度量，其它原文或尚未测量时为空。
+    public var mixedKanaMarks: FullwidthKanaMetrics? {
+        kanaCompanion == nil ? nil : glyphDistances?.markedKana
+    }
+
     /// 业务作用：让有界原生窗口继承原文中从汉字到连续假名的真实字体状态。
     /// 参数说明:
     /// - character: 窗口开始前的完整原始 UTF-16 端点。
@@ -400,7 +423,7 @@ public struct PlainHanLine: Sendable {
     /// 参数说明: 无。
     /// 返回：已确认的纯全角假名物理行的首个原标量，其它行为空。
     public var firstFullwidthKanaScalar: UInt16? {
-        guard containsOnlyFullwidthKana || containsFullwidthKanaMarks else {
+        guard kanaCompanion == nil, containsOnlyFullwidthKana || containsFullwidthKanaMarks else {
             return nil
         }
         let first = text.bytes(in: ByteRange(0, 3))

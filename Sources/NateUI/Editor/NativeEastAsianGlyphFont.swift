@@ -139,10 +139,21 @@ struct NativeEastAsianGlyphFont {
     /// 业务作用：确认固定段首级联后全角分解原文仍使用同一字体、字形和附标位置。
     /// 参数说明:
     /// - raw: 含实际基础字体及原生间距属性的完整分解试样。
+    /// - alternate: 当前混排行实际采用的次级级联，独立字体为空。
+    /// - usesAlternate: 按实际混排原文推进级联并选择当前字形字体。
     /// 返回：固定与继承级联的全部字形及原始位置都吻合时为真。
-    func preservesFullwidthKanaGlyphs(in raw: NSAttributedString) -> Bool {
+    func preservesFullwidthKanaGlyphs(
+        in raw: NSAttributedString,
+        alternate: Self? = nil,
+        usesAlternate: ((UInt16) -> Bool)? = nil
+    ) -> Bool {
         let replay = NSMutableAttributedString(attributedString: raw)
-        apply(to: replay, keepsFullwidthKanaClusters: true)
+        apply(
+            to: replay,
+            alternate: alternate,
+            keepsFullwidthKanaClusters: true,
+            usesAlternate: usesAlternate
+        )
         guard let original = Self.positionedGlyphs(in: raw), let restored = Self.positionedGlyphs(in: replay),
             original.count == restored.count
         else {

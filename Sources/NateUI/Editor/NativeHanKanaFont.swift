@@ -9,8 +9,13 @@ struct NativeHanKanaFont {
         let companion: PlainHanLine.KanaCompanion
     }
 
-    private enum Entry {
-        case accepted(NativeHanKanaFont)
+    private struct MarkedKey: Hashable {
+        let source: Key
+        let appearance: NSAppearance.Name
+    }
+
+    private enum Entry<Value> {
+        case accepted(Value)
         case unavailable
     }
 
@@ -23,7 +28,8 @@ struct NativeHanKanaFont {
     let metrics: EastAsianGlyphMetrics
     let rendering: NativeEastAsianGlyphFont
     let alternateRendering: NativeEastAsianGlyphFont?
-    private static var measured: [Key: Entry] = [:]
+    private static var measured: [Key: Entry<Self>] = [:]
+    private static var marked: [MarkedKey: Entry<FullwidthKanaMetrics>] = [:]
 
     /// 业务作用：按真实物理段首与相邻文字取得全角假名混排的原生字距和级联。
     /// 参数说明:
@@ -47,6 +53,189 @@ struct NativeHanKanaFont {
         }
         measured[key] = proof.map(Entry.accepted) ?? .unavailable
         return proof
+    }
+
+    /// 业务作用：取得实际混排字体在正常与次级假名段中的分解字形，供全文坐标和裁剪共用。
+    /// 参数说明:
+    /// - base: 当前真实基础字体。
+    /// - first: 完整物理行的第一个原标量。
+    /// - companion: 与全角假名同一物理行的实际文字。
+    /// - appearance: 当前原生编辑视图的外观。
+    /// 返回：两种文字的步距、附标和字形复现均符合时得到完整度量。
+    static func markedMetrics(
+        from base: NSFont,
+        first: UInt16,
+        companion: PlainHanLine.KanaCompanion,
+        appearance: NSAppearance
+    ) -> FullwidthKanaMetrics? {
+        let key = MarkedKey(
+            source: Key(base: base, first: first, companion: companion),
+            appearance: appearance.name
+        )
+        if let cached = marked[key] {
+            if case .accepted(let metrics) = cached {
+                return metrics
+            }
+            return nil
+        }
+        guard let proof = resolve(from: base, first: first, companion: companion) else {
+            return nil
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        let result = proof.measureMarked(
+            from: base,
+            first: first,
+            companion: companion,
+            appearance: appearance,
+            deadline: deadline
+        )
+        // 短暂的计算截止不能把实际可用的字体永久记为不可用。
+        guard ContinuousClock.now < deadline else {
+            return nil
+        }
+        if marked.count >= 16 {
+            marked.removeAll()
+        }
+        marked[key] = result.map(Entry.accepted) ?? .unavailable
+        return result
+    }
+
+    /// 业务作用：以实际相邻文字测量全部允许的分解组合，检查段首级联延续时的宽度稳定性。
+    /// 参数说明:
+    /// - base: 当前原生基础字体。
+    /// - first: 完整混排行的首标量。
+    /// - companion: 原文使用的基本汉字或预组韩文。
+    /// - appearance: 本次字体测量绑定的编辑视图外观。
+    /// - deadline: 本次完整混排字体测量的共同截止。
+    /// 返回：各可能级联的字形都可复现时交付完整宽度。
+    private func measureMarked(
+        from base: NSFont,
+        first: UInt16,
+        companion: PlainHanLine.KanaCompanion,
+        appearance: NSAppearance,
+        deadline: ContinuousClock.Instant
+    ) -> FullwidthKanaMetrics? {
+        let head = String(decoding: [first], as: UTF16.self)
+        let (near, far) = companion == .han ? ("中", "鿿") : ("가", "힣")
+        guard
+            let ordinary = PlainHanLine.fullwidthKanaScalars.first(where: { scalar in
+                var context = EastAsianGlyphMetrics.KanaContext.afterHan
+                return !metrics.usesAlternateKana(scalar, context: &context)
+            })
+        else {
+            return nil
+        }
+        let normal = String(decoding: [ordinary], as: UTF16.self)
+        var neighbors = [
+            (head + near, "ぁケ" + far),
+            (head + near + normal, "ケ" + far + "ぁ"),
+            (head + far + normal + "ア", near + "ぁ"),
+        ]
+        if let alternate = metrics.alternateKanaStarter {
+            let starter = String(decoding: [alternate], as: UTF16.self)
+            neighbors += [
+                (head + near + starter, "ア" + far + "っ"),
+                (head + far + starter + "ケ", near + "ぁ"),
+            ]
+        }
+        var ordinaryAdvances: [FullwidthKanaMetrics.MarkedKana: Double] = [:]
+        var alternateAdvances: [FullwidthKanaMetrics.MarkedKana: Double] = [:]
+        for pair in FullwidthKanaMetrics.supportedMarkedKana {
+            guard ContinuousClock.now < deadline else {
+                return nil
+            }
+            for (before, after) in neighbors {
+                guard
+                    let sample = markedWidth(
+                        pair,
+                        before: before,
+                        after: after,
+                        base: base,
+                        appearance: appearance
+                    )
+                else {
+                    return nil
+                }
+                if sample.alternate {
+                    guard abs(alternateAdvances[pair, default: sample.width] - sample.width) < 0.000_000_01
+                    else {
+                        return nil
+                    }
+                    alternateAdvances[pair] = sample.width
+                }
+                else {
+                    guard abs(ordinaryAdvances[pair, default: sample.width] - sample.width) < 0.000_000_01
+                    else {
+                        return nil
+                    }
+                    ordinaryAdvances[pair] = sample.width
+                }
+            }
+        }
+        return FullwidthKanaMetrics.measuringMixedMarks(
+            glyphs: metrics,
+            advances: ordinaryAdvances,
+            alternateAdvances: alternateAdvances
+        )
+    }
+
+    /// 业务作用：检查混排原文中一个分解组合及相邻字形，确认附标增量可以独立累积。
+    /// 参数说明:
+    /// - pair: 当前允许的基字和附标组合。
+    /// - before: 保留实际物理段首至当前假名的原邻接写法。
+    /// - after: 当前组合之后用于校验级联不被改变的原文字。
+    /// - base: 编辑视图实际基础字体。
+    /// - appearance: 编辑视图实际外观。
+    /// 返回：合格的实测原生宽度和实际次级状态，坐标或原字形失配时为空。
+    private func markedWidth(
+        _ pair: FullwidthKanaMetrics.MarkedKana,
+        before: String,
+        after: String,
+        base: NSFont,
+        appearance: NSAppearance
+    ) -> (width: Double, alternate: Bool)? {
+        let leading = before.utf16.count
+        let raw = PieceTree(before + String(decoding: [pair.base, pair.mark], as: UTF16.self) + after)
+        let candidate = LineLayout(
+            snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: raw),
+            range: ByteRange(0, raw.byteCount),
+            font: base,
+            width: 64_000,
+            tokens: [],
+            rtl: false,
+            appearance: appearance,
+            nativeASCII: true
+        )
+        var renderingContext = EastAsianGlyphMetrics.KanaContext.ordinary
+        // 宽度相同也须核对原字形，显式级联不能改变附标图形或原文位置。
+        guard candidate.isSingleVisualLine,
+            rendering.preservesFullwidthKanaGlyphs(
+                in: candidate.content.rendered,
+                alternate: alternateRendering,
+                usesAlternate: {
+                    metrics.usesAlternateKana($0, context: &renderingContext)
+                }
+            ),
+            let nominal = metrics.caretPositions(
+                in: (before + String(decoding: [pair.base], as: UTF16.self) + after).utf16
+            )
+        else {
+            return nil
+        }
+        let width = Double(candidate.caret(at: leading + 2).minX - candidate.caret(at: leading).minX)
+        let delta = width - (nominal[leading + 1] - nominal[leading])
+        for (position, expected) in nominal.enumerated() {
+            let follows = position > leading
+            let actual = candidate.caret(at: follows ? position + 1 : position).minX
+            guard abs(actual - expected - (follows ? delta : 0)) < 0.04 else {
+                return nil
+            }
+        }
+        var context = EastAsianGlyphMetrics.KanaContext.ordinary
+        for unit in before.utf16 {
+            _ = metrics.usesAlternateKana(unit, context: &context)
+        }
+        return (width, metrics.usesAlternateKana(pair.base, context: &context))
     }
 
     /// 业务作用：确认两种文字的全部受支持标量在真实段首下的字体、字形及实际步距。

@@ -637,7 +637,8 @@ extension EditorView {
                     allowsFullwidthKana: true,
                     allowsFullwidthKanaMarks: true,
                     allowsHanAndKana: true,
-                    allowsHangulAndKana: true
+                    allowsHangulAndKana: true,
+                    allowsMixedKanaMarks: true
                 )
                 let combining =
                     han == nil
@@ -759,14 +760,30 @@ extension EditorView {
                     // 多种实际步距或共用基字步距的附标需要全文索引，沿用本次布局的取消和截止。
                     let measurement: (@Sendable () throws -> PlainHanLine?)?
                     if let companion = plain.kanaCompanion {
+                        let marks =
+                            plain.containsFullwidthKanaMarks
+                            ? NativeHanKanaFont.markedMetrics(
+                                from: actual,
+                                first: first,
+                                companion: companion,
+                                appearance: self.effectiveAppearance
+                            )
+                            : nil
                         if let metrics = NativeHanLineFont.mixedKana(
                             from: actual,
                             first: first,
                             companion: companion
                         )?.hanKanaMetrics,
-                            !metrics.isUniform || metrics.hasKanaContext
+                            plain.containsFullwidthKanaMarks == (marks != nil),
+                            !metrics.isUniform || metrics.hasKanaContext || marks != nil
                         {
-                            measurement = { try plain.measuringMixedKana(with: metrics, deadline: deadline) }
+                            measurement = {
+                                try plain.measuringMixedKana(
+                                    with: metrics,
+                                    markedKana: marks,
+                                    deadline: deadline
+                                )
+                            }
                         }
                         else {
                             measurement = nil

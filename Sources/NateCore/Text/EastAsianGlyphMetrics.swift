@@ -147,6 +147,13 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
         !alternateStarters.isEmpty
     }
 
+    /// 业务作用：为混排附标测量提供能够真实触发次级级联的原文段首。
+    /// 参数说明: 无。
+    /// 返回：级联有次级假名段时，其字节顺序最靠前的有效段首。
+    public var alternateKanaStarter: UInt16? {
+        alternateStarters.min()
+    }
+
     /// 业务作用：为原生容器校准提供实际最窄字形。
     /// 参数说明: 无。
     /// 返回：实际最窄组的原标量及对应步距。
@@ -173,6 +180,15 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
     /// 返回：实际使用的零起始步距组。
     func group(of scalar: UInt16) -> UInt8 {
         groups[Int(scalar) - Int(firstScalar)]
+    }
+
+    /// 业务作用：复验原生可见片段上的标量已属于完整行的字形和级联证据。
+    /// 参数说明:
+    /// - scalar: 裁剪中将参与排版的单个原标量。
+    /// 返回：字形表能提供该标量的位置和步距时为真。
+    func containsGlyph(_ scalar: UInt16) -> Bool {
+        let index = Int(scalar) - Int(firstScalar)
+        return groups.indices.contains(index) && groups[index] != .max
     }
 
     /// 业务作用：让宽度索引和原生渲染沿相同原字形确定连续假名段的实际级联。
@@ -241,8 +257,7 @@ public struct EastAsianGlyphMetrics: Sendable, Equatable {
         var counts = Counts()
         var context = advancingContext
         for scalar in units {
-            let index = Int(scalar) - Int(firstScalar)
-            guard groups.indices.contains(index), groups[index] != .max else {
+            guard containsGlyph(scalar) else {
                 return nil
             }
             counts.add(group(of: scalar, context: &context))

@@ -86,9 +86,15 @@ struct NativeLineGeometry {
     /// 参数说明:
     /// - units: 当前原生视觉行未经规范化的完整 UTF-16 原文。
     /// - metrics: 物理段首及实际字体确认的完整组合宽度。
+    /// - startingAt: 当前原文片段从前段继承的真实假名级联。
     /// 返回：全部合法端点吻合时为实际行宽，任何几何或原文失配时为空。
-    func fullwidthKanaWidth(in units: String.UTF16View, metrics: FullwidthKanaMetrics) -> CGFloat? {
-        guard let positions = metrics.markedCaretPositions(in: units), positions.count == upper - lower + 1
+    func fullwidthKanaWidth(
+        in units: String.UTF16View,
+        metrics: FullwidthKanaMetrics,
+        startingAt: EastAsianGlyphMetrics.KanaContext = .ordinary
+    ) -> CGFloat? {
+        guard let positions = metrics.markedCaretPositions(in: units, startingAt: startingAt),
+            positions.count == upper - lower + 1
         else {
             return nil
         }

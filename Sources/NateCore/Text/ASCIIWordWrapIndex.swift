@@ -629,7 +629,8 @@ public struct ASCIIWordWrapIndex: Sendable {
         source: PlainHanLine,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard source.kanaCompanion != nil, source.mixedKanaMetrics == nil else {
+        guard source.kanaCompanion != nil, source.mixedKanaMetrics == nil, !source.containsFullwidthKanaMarks
+        else {
             return nil
         }
         return try Self(
@@ -684,7 +685,7 @@ public struct ASCIIWordWrapIndex: Sendable {
         metrics: HanKanaWrapMetrics,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard source.kanaCompanion == metrics.glyphs.kanaCompanion,
+        guard !source.containsFullwidthKanaMarks, source.kanaCompanion == metrics.glyphs.kanaCompanion,
             source.mixedKanaMetrics == nil || source.mixedKanaMetrics == metrics.glyphs
         else {
             return nil
@@ -1047,7 +1048,7 @@ public struct ASCIIWordWrapIndex: Sendable {
                 }
                 else if han.containsFullwidthKanaMarks {
                     // 附标不能进入独立字形的固定列索引，必须具备当前字体的完整组合度量。
-                    guard let variableKana, variableKana.includesMarks else {
+                    guard han.kanaCompanion == nil, let variableKana, variableKana.includesMarks else {
                         return nil
                     }
                     script = .variableFullwidthKana(variableKana)

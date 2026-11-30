@@ -137,15 +137,26 @@ struct NativeHanProjection {
             source = .tabbed(tabbed)
         }
         else if let plain, let first = plain.firstMixedKanaScalar, let companion = plain.kanaCompanion {
+            let marks =
+                plain.containsFullwidthKanaMarks
+                ? NativeHanKanaFont.markedMetrics(
+                    from: base,
+                    first: first,
+                    companion: companion,
+                    appearance: appearance
+                )
+                : nil
             // 背景步距及其所有字形分组必须对应当前段首和实际字体，旧配置不能换算远端位置。
             guard let measured = NativeHanLineFont.mixedKana(from: base, first: first, companion: companion),
                 let metrics = measured.hanKanaMetrics,
-                plain.mixedKanaMetrics == (metrics.isUniform && !metrics.hasKanaContext ? nil : metrics)
+                plain.containsFullwidthKanaMarks == (marks != nil), plain.mixedKanaMarks == marks,
+                plain.mixedKanaMetrics
+                    == (metrics.isUniform && !metrics.hasKanaContext && marks == nil ? nil : metrics)
             else {
                 return nil
             }
             source = .plain(plain, measured.advance)
-            font = measured
+            font = marks == nil ? measured : measured.keepingFullwidthKanaClusters()
         }
         else if let plain, let first = plain.firstFullwidthKanaScalar {
             // 原文字宽索引绑定实际段首和字体证据，局部视口不能从自己的首字符推断级联。
@@ -281,11 +292,15 @@ struct NativeHanProjection {
         }
         if plain.containsFullwidthKanaMarks {
             guard let row = layout.nativeLines.first, row.lower == 0,
-                let metrics = plain.fullwidthKanaMetrics
+                let metrics = plain.mixedKanaMarks ?? plain.fullwidthKanaMetrics
             else {
                 return false
             }
-            return row.fullwidthKanaWidth(in: layout.content.rendered.string.utf16, metrics: metrics) != nil
+            return row.fullwidthKanaWidth(
+                in: layout.content.rendered.string.utf16,
+                metrics: metrics,
+                startingAt: plain.kanaContext(before: character)
+            ) != nil
         }
         guard let metrics = plain.hanKanaMetrics else {
             return true

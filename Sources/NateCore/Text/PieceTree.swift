@@ -13,10 +13,18 @@ struct HalfwidthKanaContent: Sendable {
     let hasMarks: Bool
 }
 
-struct FullwidthKanaContent: Sendable {
-    let first: UInt16
-    let last: UInt16
+struct EastAsianLineEvidence: Sendable {
+    let scripts: EastAsianLineContent
+    let firstKana: UInt16?
+    let lastKana: UInt16?
     let hasMarks: Bool
+
+    /// 业务作用：对子树接缝和完整物理行识别仍需左侧基字的原附标。
+    /// 参数说明: 无。
+    /// 返回：子树由分解附标开始时返回其原标量，其它情况为空。
+    var leadingMark: UInt16? {
+        firstKana.flatMap { PlainHanLine.isFullwidthKanaMark($0) ? $0 : nil }
+    }
 }
 
 /// 不可变节点允许快照和历史共享正文；仅修改路径上的节点需要重新建立。
@@ -41,8 +49,7 @@ final class PieceNode: Sendable {
     let independentHalfwidthKana: Bool
     let halfwidthKanaContent: HalfwidthKanaContent?
     let independentFullwidthKana: Bool
-    let fullwidthKanaContent: FullwidthKanaContent?
-    let eastAsianLineContent: EastAsianLineContent?
+    let eastAsianLine: EastAsianLineEvidence?
     let horizontalASCIIWhitespace: Bool
     let onlyASCIITabs: Bool
 
@@ -86,24 +93,23 @@ final class PieceNode: Sendable {
         halfwidthKanaContent =
             mayHaveThreeByteStride && bytes.first == 239 ? Self.inspectHalfwidthKana(bytes[...]) : nil
         independentHalfwidthKana = halfwidthKanaContent?.hasMarks == false
-        fullwidthKanaContent =
-            mayHaveThreeByteStride && bytes.first == 227 ? Self.inspectFullwidthKana(bytes[...]) : nil
-        independentFullwidthKana = fullwidthKanaContent?.hasMarks == false
-        if ideographs == false, !bytes.isEmpty {
-            eastAsianLineContent = .han
-        }
-        else if independentFullwidthKana {
-            eastAsianLineContent = .kana
-        }
-        else if hangulSyllables, !bytes.isEmpty {
-            eastAsianLineContent = .hangul
+        let eastAsian: EastAsianLineEvidence?
+        if !bytes.isEmpty, ideographs == false || hangulSyllables {
+            eastAsian = EastAsianLineEvidence(
+                scripts: hangulSyllables ? .hangul : .han,
+                firstKana: nil,
+                lastKana: nil,
+                hasMarks: false
+            )
         }
         else if mayHaveThreeByteStride, let first = bytes.first, (227...237).contains(first) {
-            eastAsianLineContent = Self.inspectEastAsianLine(bytes[...])
+            eastAsian = Self.inspectEastAsianLine(bytes[...])
         }
         else {
-            eastAsianLineContent = nil
+            eastAsian = nil
         }
+        eastAsianLine = eastAsian
+        independentFullwidthKana = eastAsian?.scripts == .kana && eastAsian?.hasMarks == false
         horizontalASCIIWhitespace = bytes.allSatisfy { $0 == 9 || $0 == 32 }
         onlyASCIITabs = horizontalASCIIWhitespace && bytes.allSatisfy { $0 == 9 }
     }
@@ -144,24 +150,20 @@ final class PieceNode: Sendable {
             halfwidthKanaContent = nil
         }
         independentFullwidthKana = left.independentFullwidthKana && right.independentFullwidthKana
-        if let before = left.fullwidthKanaContent, let after = right.fullwidthKanaContent,
-            !PlainHanLine.isFullwidthKanaMark(after.first)
-                || PlainHanLine.permitsFullwidthKanaMark(after.first, after: before.last)
+        // 肯定跨叶片的附标前必须证明紧邻的实际基字，汉字和韩文都不能接收假名附标。
+        if let before = left.eastAsianLine, let after = right.eastAsianLine,
+            after.leadingMark.map({ PlainHanLine.permitsFullwidthKanaMark($0, after: before.lastKana ?? 0) })
+                != false
         {
-            fullwidthKanaContent = FullwidthKanaContent(
-                first: before.first,
-                last: after.last,
+            eastAsianLine = EastAsianLineEvidence(
+                scripts: before.scripts.union(after.scripts),
+                firstKana: before.firstKana,
+                lastKana: after.lastKana,
                 hasMarks: before.hasMarks || after.hasMarks
             )
         }
         else {
-            fullwidthKanaContent = nil
-        }
-        if let before = left.eastAsianLineContent, let after = right.eastAsianLineContent {
-            eastAsianLineContent = before.union(after)
-        }
-        else {
-            eastAsianLineContent = nil
+            eastAsianLine = nil
         }
         horizontalASCIIWhitespace = left.horizontalASCIIWhitespace && right.horizontalASCIIWhitespace
         onlyASCIITabs = left.onlyASCIITabs && right.onlyASCIITabs
@@ -248,46 +250,10 @@ final class PieceNode: Sendable {
     /// - bytes: 端点已经通过 UTF-8 校验的完整叶片范围。
     /// 返回：非空且每个原标量都属于固定步距可能支持的全角假名集合时为真。
     static func onlyFullwidthKana(_ bytes: ArraySlice<UInt8>) -> Bool {
-        inspectFullwidthKana(bytes)?.hasMarks == false
-    }
-
-    /// 业务作用：确认全角假名或已知分解字形的原顺序，保留跨下一个分块复验所需的原边缘。
-    /// 参数说明:
-    /// - bytes: 源分块上已经验证的完整 UTF-8 标量。
-    /// 返回：全角假名和已知基字附标组合的证明；分块开端的附标须检查左邻分块。
-    static func inspectFullwidthKana(_ bytes: ArraySlice<UInt8>) -> FullwidthKanaContent? {
-        guard !bytes.isEmpty, bytes.count.isMultiple(of: 3) else {
-            return nil
+        guard bytes.first == 227, let evidence = inspectEastAsianLine(bytes) else {
+            return false
         }
-        var first: UInt16?
-        var previous: UInt16 = 0
-        var hasMarks = false
-        for index in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
-            guard bytes[index] == 227 else {
-                return nil
-            }
-            let scalar = fullwidthKanaScalar(second: bytes[index + 1], third: bytes[index + 2])
-            if PlainHanLine.isFullwidthKanaMark(scalar) {
-                // 已知字形只能有一个该基字允许的附标，不能把重复附标借用为同一排版模式。
-                guard first == nil || PlainHanLine.permitsFullwidthKanaMark(scalar, after: previous) else {
-                    return nil
-                }
-                hasMarks = true
-            }
-            else if !PlainHanLine.usesFullwidthKana(scalar) {
-                return nil
-            }
-            first = first ?? scalar
-            previous = scalar
-        }
-        guard let first else {
-            return nil
-        }
-        return FullwidthKanaContent(
-            first: first,
-            last: previous,
-            hasMarks: hasMarks
-        )
+        return evidence.scripts == .kana && !evidence.hasMarks
     }
 
     /// 业务作用：直接从不可变正文的三个实际字节取得假名原标量，避免文本重编码改变字形索引。
@@ -299,28 +265,46 @@ final class PieceNode: Sendable {
         UInt16(0x3000) | (UInt16(second & 63) << 6) | UInt16(third & 63)
     }
 
-    /// 业务作用：缓存纯基本汉字、预组韩文及独立全角假名的字节资格，切片沿用不可变证据。
+    /// 业务作用：缓存基本汉字、预组韩文及全角假名的实际原字节资格和附标接缝。
     /// 参数说明:
     /// - bytes: 合法 UTF-8 中完整的叶片标量。
-    /// 返回：原文实际出现的文字类别。其它字形与组合字形要求独立排版证据。
-    private static func inspectEastAsianLine(_ bytes: ArraySlice<UInt8>) -> EastAsianLineContent? {
+    /// 返回：原文出现的文字类别及附标证据，分块开端的附标仍需要左侧子树复验。
+    private static func inspectEastAsianLine(_ bytes: ArraySlice<UInt8>) -> EastAsianLineEvidence? {
         guard !bytes.isEmpty, bytes.count.isMultiple(of: 3) else {
             return nil
         }
         var content: EastAsianLineContent = []
+        var firstKana: UInt16?
+        var previousKana: UInt16?
+        var hasMarks = false
         for index in stride(from: bytes.startIndex, to: bytes.endIndex, by: 3) {
             let first = bytes[index]
             let second = bytes[index + 1]
             let third = bytes[index + 2]
             if ideographContent(first: first, second: second) == false {
                 content.insert(.han)
+                previousKana = nil
             }
-            else if first == 227,
-                PlainHanLine.usesFullwidthKana(
-                    fullwidthKanaScalar(second: second, third: third)
-                )
-            {
+            else if first == 227 {
+                let scalar = fullwidthKanaScalar(second: second, third: third)
+                if PlainHanLine.isFullwidthKanaMark(scalar) {
+                    // 分块内部必须有实际相邻的适配基字，孤立附标与连续附标均不交付。
+                    guard
+                        index == bytes.startIndex
+                            || PlainHanLine.permitsFullwidthKanaMark(scalar, after: previousKana ?? 0)
+                    else {
+                        return nil
+                    }
+                    hasMarks = true
+                }
+                else if !PlainHanLine.usesFullwidthKana(scalar) {
+                    return nil
+                }
                 content.insert(.kana)
+                if index == bytes.startIndex {
+                    firstKana = scalar
+                }
+                previousKana = scalar
             }
             else if (234...237).contains(first),
                 PlainHanLine.isHangulSyllable(
@@ -328,12 +312,18 @@ final class PieceNode: Sendable {
                 )
             {
                 content.insert(.hangul)
+                previousKana = nil
             }
             else {
                 return nil
             }
         }
-        return content
+        return EastAsianLineEvidence(
+            scripts: content,
+            firstKana: firstKana,
+            lastKana: previousKana,
+            hasMarks: hasMarks
+        )
     }
 
     /// 业务作用：在不可变叶片缓存全汉字行的字体资格，跨节点共享时仍能确认扩展字形要求。

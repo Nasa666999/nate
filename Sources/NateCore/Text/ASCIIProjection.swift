@@ -91,10 +91,10 @@ extension PieceTree {
     /// - range: 排除物理行尾的完整原字节范围。
     /// 返回：整个范围满足全角假名布局且含有效单附标时为真。
     public func containsFullwidthKanaMarks(in range: ByteRange) -> Bool {
-        guard let slice = try? slicing(range), let evidence = slice.root.fullwidthKanaContent else {
+        guard let slice = try? slicing(range), let evidence = slice.root.eastAsianLine else {
             return false
         }
-        return evidence.hasMarks && !PlainHanLine.isFullwidthKanaMark(evidence.first)
+        return evidence.scripts == .kana && evidence.hasMarks && evidence.leadingMark == nil
     }
 
     /// 业务作用：在选择混排字体前读取共享正文的实际汉字和假名资格。
@@ -108,17 +108,17 @@ extension PieceTree {
     /// 业务作用：从共享正文验证全角假名混排的文字组合，无需读取完整超长行。
     /// 参数说明:
     /// - range: 排除原物理结束符的完整正文范围。
-    /// 返回：与全角假名共同出现的唯一文字；范围不完整或包含其它字形时为空。
+    /// 返回：与独立全角假名共同出现的唯一文字；范围不完整或需要组合字形度量时为空。
     public func kanaCompanion(in range: ByteRange) -> PlainHanLine.KanaCompanion? {
         guard range.lower >= 0, range.lower < range.upper, range.upper <= byteCount,
-            let slice = try? slicing(range)
+            let slice = try? slicing(range), let evidence = slice.root.eastAsianLine, !evidence.hasMarks
         else {
             return nil
         }
-        if slice.root.eastAsianLineContent == [.han, .kana] {
+        if evidence.scripts == [.han, .kana] {
             return .han
         }
-        if slice.root.eastAsianLineContent == [.hangul, .kana] {
+        if evidence.scripts == [.hangul, .kana] {
             return .hangul
         }
         return nil
