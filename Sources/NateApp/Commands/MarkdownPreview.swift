@@ -112,6 +112,12 @@ private final class MarkdownPreviewWindow: NSWindowController, NSWindowDelegate 
 }
 
 private enum MarkdownPreviewPage {
+    private struct CodeFence {
+        let delimiter: UInt8
+        let length: Int
+        let indentation: Int
+    }
+
     static let maximumSourceBytes = 4_194_304
     static let maximumLines = 50_000
     static let capacityMessage = "Markdown 预览最多读取 4 MiB 正文及五万个物理行。"
@@ -131,20 +137,32 @@ private enum MarkdownPreviewPage {
         let maximumBodyBytes = 16_777_216
         var body = ""
         var bodyBytes = 0
-        var code = false
+        var openFence: CodeFence?
         for line in lines {
             try Task.checkCancellation()
             guard .now < deadline else {
                 throw NateError.message("Markdown 预览超过五秒，未显示部分正文。")
             }
             let value = line.body
+            let prefix = fencePrefix(value)
             let block: String
-            if value.hasPrefix("```") {
-                code.toggle()
-                block = code ? "<pre><code>" : "</code></pre>\n"
+            if let fence = openFence {
+                // 示例中的短围栏、另一种围栏和带说明文字的行仍属于代码正文。
+                if let (candidate, suffix) = prefix, candidate.delimiter == fence.delimiter,
+                    candidate.length >= fence.length, suffix.allSatisfy({ $0 == 32 || $0 == 9 })
+                {
+                    openFence = nil
+                    block = "</code></pre>\n"
+                }
+                else {
+                    let bytes = value.utf8
+                    let indentation = bytes.prefix(fence.indentation).prefix(while: { $0 == 32 }).count
+                    block = escape(String(decoding: bytes.dropFirst(indentation), as: UTF8.self)) + "\n"
+                }
             }
-            else if code {
-                block = escape(value) + "\n"
+            else if let (candidate, suffix) = prefix, candidate.delimiter == 126 || !suffix.contains(96) {
+                openFence = candidate
+                block = "<pre><code>"
             }
             else {
                 block = try textBlock(value, deadline: deadline) + "\n"
@@ -160,10 +178,35 @@ private enum MarkdownPreviewPage {
         guard .now < deadline else {
             throw NateError.message("Markdown 预览超过五秒，未显示部分正文。")
         }
-        guard !code || bodyBytes + "</code></pre>".utf8.count <= maximumBodyBytes else {
+        let endOfBody = openFence == nil ? "" : "</code></pre>"
+        guard bodyBytes + endOfBody.utf8.count <= maximumBodyBytes else {
             throw NateError.message("Markdown 预览的页面正文超过 16 MiB，未显示部分正文。")
         }
-        return document(body: body + (code ? "</code></pre>" : ""))
+        return document(body: body + endOfBody)
+    }
+
+    /// 业务作用：识别代码围栏的原始 ASCII 字节，保留标记种类、长度与外层缩进供闭合时核对。
+    /// 参数说明:
+    /// - value: 还未解释 Markdown 的完整物理行。
+    /// 返回：由至少三个同类型标记组成的合法前缀及其余原字节，否则返回空。
+    private static func fencePrefix(_ value: String) -> (CodeFence, String.UTF8View.SubSequence)? {
+        let bytes = value.utf8
+        let indentation = bytes.prefix(4).prefix(while: { $0 == 32 }).count
+        guard indentation < 4 else {
+            return nil
+        }
+        let candidate = bytes.dropFirst(indentation)
+        guard let marker = candidate.first, marker == 96 || marker == 126 else {
+            return nil
+        }
+        let length = candidate.prefix(while: { $0 == marker }).count
+        guard length >= 3 else {
+            return nil
+        }
+        return (
+            CodeFence(delimiter: marker, length: length, indentation: indentation),
+            candidate.dropFirst(length)
+        )
     }
 
     /// 业务作用：按行首标记确定块结构，标题、条目和引用的内容沿用正文的行内语义。
