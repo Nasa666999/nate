@@ -269,6 +269,11 @@ extension ApplicationController {
                                 return
                             }
                         }
+                        else if command.lineEndingTarget != nil {
+                            guard await playLineEndingConversion(command) else {
+                                return
+                            }
+                        }
                         else {
                             guard edit(command) else {
                                 return
@@ -530,6 +535,22 @@ extension ApplicationController {
             }
             return publication.proof.matches(self)
         }
+    }
+
+    /// 业务作用：宏在行尾正文和格式完整发布后才授权下一步，原格式已经一致也算达到目标。
+    /// 参数说明:
+    /// - command: 已验证的显式行尾转换。
+    /// 返回：同一次转换达到目标时为真；不能启动、取消、过期或失败时为假。
+    private func playLineEndingConversion(_ command: TextCommand) async -> Bool {
+        guard let request = performLineEndingConversion(command), let task = textTools.task else {
+            return false
+        }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        return !Task.isCancelled && textTools.succeeded == request
     }
 
     /// 业务作用：宏等待同一排序身份的实际成功，失败或取消不能先执行下一项语义输入。

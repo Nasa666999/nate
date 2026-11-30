@@ -6,11 +6,14 @@ extension ApplicationController {
     /// 业务作用：统一文本菜单的事务入口和修改通知。
     /// 参数说明:
     /// - command: 完整转换命令。
-    /// 返回：同步命令完整成功时为真；排序说明是否接受后台请求，失败保留正文并显示原因。
+    /// 返回：同步命令完整成功或后台准备已受理时为真，失败保留正文并显示原因。
     @discardableResult
     func edit(_ command: TextCommand) -> Bool {
         if let options = command.lineSortOptions {
             return performLineSort(options) != nil
+        }
+        if command.lineEndingTarget != nil {
+            return performLineEndingConversion(command) != nil
         }
         // 候选尚未安全进入正文时，后续动作会丢失输入或沿旧坐标操作，确认失败必须原地停止。
         guard mainWindow?.editor.finishComposition() != false else {

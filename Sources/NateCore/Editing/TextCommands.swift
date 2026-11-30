@@ -12,7 +12,7 @@ public enum TextCommand: String, Sendable, CaseIterable {
     /// 业务作用：菜单、宏与纯文本转换共享显式行尾目标。
     /// 参数说明: 无。
     /// 返回：指定的物理行尾，其他文本命令为空。
-    var lineEndingTarget: LineEnding? {
+    public var lineEndingTarget: LineEnding? {
         switch self {
         case .eolLF: return .lf
         case .eolCRLF: return .crlf
@@ -102,11 +102,9 @@ extension DocumentBuffer {
     /// 返回：实际变更形成一个事务，显式换行转换覆盖全文并保留原行内容的锚点。
     public func perform(_ command: TextCommand, tabWidth: Int = 4, indentWithTabs: Bool = false) throws {
         if let target = command.lineEndingTarget {
-            var targetFormat = format
-            targetFormat.lineEnding = target
             let transaction = try PreparedTransaction(
                 convertingLineEndingsIn: snapshot,
-                formatAfter: targetFormat,
+                to: target,
                 name: command.rawValue
             )
             try commit(transaction)

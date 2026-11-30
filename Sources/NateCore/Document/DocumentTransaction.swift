@@ -173,13 +173,15 @@ public struct PreparedTransaction: Sendable {
     /// 业务作用：物理行尾与新输入采用的格式一起提交，选择和元数据沿行内原位置双向移动。
     /// 参数说明:
     /// - snapshot: 转换前的完整正文与选择。
-    /// - formatAfter: 保留原编码和 BOM 的目标格式。
+    /// - target: 本次统一的物理行尾；代码页及 BOM 仍由原快照提供。
     /// - name: 可撤销转换的动作名称。
     /// 返回：完整单次事务；取消或选择证据无效时不产生部分结果。
-    init(convertingLineEndingsIn snapshot: DocumentSnapshot, formatAfter: DocumentFormat, name: String)
+    public init(convertingLineEndingsIn snapshot: DocumentSnapshot, to target: LineEnding, name: String)
         throws
     {
-        let conversion = try LineEndingConversion(original: snapshot.text, target: formatAfter.lineEnding)
+        let conversion = try LineEndingConversion(original: snapshot.text, target: target)
+        var formatAfter = snapshot.format
+        formatAfter.lineEnding = target
         documentID = snapshot.id
         revision = snapshot.revision
         before = snapshot.text

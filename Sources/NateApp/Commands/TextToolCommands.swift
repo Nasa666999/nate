@@ -44,6 +44,87 @@ extension ApplicationController {
         textTools.succeeded = nil
     }
 
+    /// 业务作用：后台准备全文行尾和位置映射，主执行域在复验原编辑权后提交一次。
+    /// 参数说明:
+    /// - command: 菜单或宏明确指定的 LF、CRLF 或 CR 转换。
+    /// 返回：已受理的转换身份；繁忙、候选提交失败或原文档不可编辑时为空。
+    @discardableResult
+    func performLineEndingConversion(_ command: TextCommand) -> UUID? {
+        guard let target = command.lineEndingTarget, textTools.task == nil,
+            mainWindow?.editor.finishComposition() != false,
+            let (document, window, editor) = quickFindContext(), !document.buffer.isReadOnly
+        else {
+            return nil
+        }
+        // 更早的正文准备不能从同一快照抢先发布并改变本次明确选择的整篇转换。
+        cancelLineSort()
+        cancelColumnInsertion()
+        cancelHistoryAction()
+        cancelMultipleSelection()
+        cancelQuickFind()
+        cancelTextTool()
+        let runtime = textTools
+        let request = runtime.generation
+        let snapshot = document.buffer.snapshot
+        let proof = MacroPlaybackProof(
+            document: document,
+            window: window,
+            editor: editor,
+            trackingMarks: true
+        )
+        let recording = macroRecordingGeneration
+        let current: @MainActor () -> Bool = { [weak self] in
+            guard let self, runtime.generation == request else {
+                return false
+            }
+            return proof.matches(self)
+        }
+        runtime.task = Task { [weak self] in
+            defer {
+                runtime.task = nil
+            }
+            guard let self, current() else {
+                return
+            }
+            do {
+                let worker = Task.detached(priority: .userInitiated) {
+                    try PreparedTransaction(
+                        convertingLineEndingsIn: snapshot,
+                        to: target,
+                        name: command.rawValue
+                    )
+                }
+                let transaction = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                // 焦点、编辑权、正文或原位置已变时，迟到全文不能覆盖新输入或推进宏。
+                guard current() else {
+                    return
+                }
+                let changed = try document.buffer.commit(transaction)
+                editor.refresh(reveal: true)
+                if changed {
+                    self.didEdit()
+                }
+                if self.macroRecording, !self.macroPlaying, self.macroRecordingGeneration == recording {
+                    self.appendRecordedMacroAction(.command(command.rawValue))
+                }
+                runtime.succeeded = request
+                window.status.stringValue =
+                    changed ? "已转换为 \(target.rawValue) 行尾，可撤销。" : "文档已采用 \(target.rawValue) 行尾。"
+            }
+            catch {
+                if current() {
+                    window.status.stringValue = "行尾转换未提交：" + error.localizedDescription
+                }
+            }
+        }
+        window.status.stringValue = "正在准备行尾转换，可从工具菜单取消…"
+        return request
+    }
+
     /// 业务作用：工具只接收一个真实连续选择，后台完成编解码与事务后再复验原控制权。
     /// 参数说明:
     /// - name: 菜单明确选择的稳定工具标识。

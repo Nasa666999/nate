@@ -352,6 +352,9 @@ extension ApplicationController {
             return (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager?.canRedo
                 ?? (historyAction.task == nil && quickFindContext() != nil && active?.buffer.canRedo == true)
         }
+        if id.hasPrefix("edit:"), TextCommand(rawValue: String(id.dropFirst(5)))?.lineEndingTarget != nil {
+            return textTools.task == nil && active?.buffer.isReadOnly == false
+        }
         if id.hasPrefix("edit:") || id == "columnEditor" {
             return active?.buffer.isReadOnly == false
         }
