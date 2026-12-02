@@ -45,6 +45,7 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
             }
         }
     }
+    public let documentFormatStatus = NSTextField(labelWithString: "")
     public let status = SaveStatusField(labelWithString: "")
     let results = ResultTextView()
     public var onOpenURLs: (([URL]) -> Void)?
@@ -224,6 +225,11 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         )
         root.addSubview(split)
         status.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        documentFormatStatus.font = status.font
+        documentFormatStatus.lineBreakMode = .byTruncatingMiddle
+        documentFormatStatus.setAccessibilityLabel("当前文档格式与编辑权限")
+        documentFormatStatus.setContentHuggingPriority(.required, for: .horizontal)
+        root.addSubview(documentFormatStatus)
         status.toolTip = "单击处理保存状态、重试或外部冲突。"
         status.onActivate = {
             [weak self] in self?.onCommand?("resolveSaveState")
@@ -231,7 +237,9 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         status.lineBreakMode = .byTruncatingMiddle
         root.addSubview(status)
         status.heightAnchor.constraint(equalToConstant: 25).isActive = true
-        for view in [toolbarContainer, toolbarStack, tabs, incrementalSearch, split, status] {
+        for view in [
+            toolbarContainer, toolbarStack, tabs, incrementalSearch, split, documentFormatStatus, status,
+        ] {
             view.translatesAutoresizingMaskIntoConstraints = false
         }
         incrementalHeight = incrementalSearch.heightAnchor.constraint(equalToConstant: 0)
@@ -250,7 +258,13 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
             split.topAnchor.constraint(equalTo: incrementalSearch.bottomAnchor),
             split.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             split.bottomAnchor.constraint(equalTo: status.topAnchor),
-            status.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            documentFormatStatus.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            documentFormatStatus.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            documentFormatStatus.widthAnchor.constraint(
+                lessThanOrEqualTo: root.widthAnchor,
+                multiplier: 0.45
+            ),
+            status.leadingAnchor.constraint(equalTo: documentFormatStatus.trailingAnchor, constant: 10),
             status.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
             status.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])

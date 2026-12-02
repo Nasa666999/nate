@@ -110,11 +110,17 @@ extension ApplicationController {
         }
         let folded = window.editor.foldedRegionCount
         let foldState = folded > 0 ? " · 已收起 \(folded) 处" : ""
+        let lineEnding = active.buffer.format.lineEnding.rawValue.uppercased()
+        let readOnly = active.buffer.isReadOnly ? "只读" : "可编辑"
+        let inputMode = window.editor.overwrite ? "OVR" : "INS"
+        window.documentFormatStatus.stringValue = "\(active.encoding.name) · 新行 \(lineEnding) · \(readOnly)"
+        window.documentFormatStatus.toolTip = window.documentFormatStatus.stringValue
         window.status.stringValue =
-            "  \(suspension)\(registry?.language(active.language)?.name ?? active.language)  │  Ln \(line + 1), Col \(column)  ·  选区 \(selectionCount) B / \(active.buffer.selections.count)  │  \(active.encoding.name)  │  \(active.buffer.text.lineCount) 行 · \(active.buffer.text.byteCount) B  │  \(window.editor.overwrite ? "OVR" : "INS")  │  \(protection)\(state)\(recoveryState)\(structureState)\(foldState)"
+            "  \(suspension)\(registry?.language(active.language)?.name ?? active.language)  │  Ln \(line + 1), Col \(column)  ·  选区 \(selectionCount) B / \(active.buffer.selections.count)  │  \(active.buffer.text.lineCount) 行 · \(active.buffer.text.byteCount) B  │  \(inputMode)  │  \(protection)\(state)\(recoveryState)\(structureState)\(foldState)"
             + (macroRecorder.notice.map {
                 " │ " + $0
             } ?? "")
+        window.status.toolTip = window.status.stringValue + "\n单击处理保存状态、重试或外部冲突。"
         if window.isStructureVisible {
             requestStructure()
         }
