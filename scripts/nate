@@ -1,0 +1,67 @@
+#!/bin/bash
+set -euo pipefail
+
+# 业务作用：跟随启动器的符号链接，应用移位或通过 PATH 入口调用时仍能定位实际安装包。
+# 参数说明:
+# - path: 当前启动器的原路径。
+# 返回：输出实际脚本所在目录；路径不存在或链接链超过四十次时失败。
+launcher_directory() {
+    local path="$1"
+    local directory destination hops=0
+    if [[ "$path" != /* ]]; then
+        path="$PWD/$path"
+    fi
+    while [[ -L "$path" ]]; do
+        # 限制解析次数，异常的链接链不能阻塞启动或误用其它目录。
+        if (( hops >= 40 )); then
+            return 1
+        fi
+        directory="$(/usr/bin/dirname "$path")"
+        destination="$(/usr/bin/readlink "$path")" || return 1
+        if [[ "$destination" == /* ]]; then
+            path="$destination"
+        else
+            path="$directory/$destination"
+        fi
+        hops=$((hops + 1))
+    done
+    directory="$(/usr/bin/dirname "$path")"
+    cd -P -- "$directory" && pwd -P
+}
+
+# 业务作用：确认候选应用的固定身份后交给原有启动参数入口，调用者的工作目录保持有效。
+# 参数说明:
+# - candidate: 已安装应用包的候选路径。
+# - arguments: 调用者传给 Nate 的完整参数，包含选项边界及原始文件名。
+# 返回：匹配时替换启动器进程；路径或应用身份不符时返回失败。
+launch_nate() {
+    local candidate="$1"
+    shift
+    local executable="$candidate/Contents/MacOS/nate"
+    local info="$candidate/Contents/Info.plist"
+    local identity
+    # 不能仅凭同名可执行文件认定它拥有 Nate 的命令行语义。
+    [[ -f "$info" && -x "$executable" ]] || return 1
+    identity="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$info" 2>/dev/null)" || return 1
+    [[ "$identity" == "io.github.Nasa666999.nate" ]] || return 1
+    exec "$executable" "$@"
+}
+
+if [[ -n "${NATE_APP_PATH:-}" ]]; then
+    launch_nate "$NATE_APP_PATH" "$@" || {
+        printf '%s\n' 'NATE_APP_PATH 未指向可运行的 Nate.app。' >&2
+        exit 127
+    }
+fi
+
+if directory="$(launcher_directory "${BASH_SOURCE[0]}")"; then
+    launch_nate "$directory/../.." "$@" || true
+    launch_nate "$directory/Nate.app" "$@" || true
+fi
+if [[ -n "${HOME:-}" ]]; then
+    launch_nate "$HOME/Applications/Nate.app" "$@" || true
+fi
+launch_nate "/Applications/Nate.app" "$@" || true
+
+printf '%s\n' '找不到 Nate.app。请安装到“应用程序”，或用 NATE_APP_PATH 指定应用位置。' >&2
+exit 127

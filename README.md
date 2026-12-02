@@ -120,6 +120,8 @@ BOM 只在完整文件的编码探测入口识别并移除一次。正文、恢�
 
 双击 `Nate.app`，可以拖入“应用程序”文件夹。日常运行不需要终端或 Swift 工具链。最低部署目标为 macOS 13；本机构建匹配当前 CPU 架构，采用本地 ad-hoc 签名。跨设备下载分发需要相应的 Developer ID 签名与公证。
 
+应用包附带 `Contents/Resources/nate` 命令行启动器，可直接运行或链接到 PATH，例如 `ln -s /Applications/Nate.app/Contents/Resources/nate ~/.local/bin/nate`。另存启动器时可把它与应用放在同一目录。安装在其它位置时可用 `NATE_APP_PATH` 明确指定 `Nate.app`。启动器保留当前工作目录和全部参数，`nate --help` 查看可用选项。
+
 常用操作：
 
 | 操作 | 快捷键 |

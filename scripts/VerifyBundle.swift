@@ -53,7 +53,8 @@ guard let info = NSDictionary(contentsOf: bundle.appendingPathComponent("Content
     FileManager.default.isExecutableFile(
         atPath: bundle.appendingPathComponent("Contents/MacOS/" + executable).path
     ),
-    FileManager.default.fileExists(atPath: resources.appendingPathComponent("Nate.icns").path)
+    FileManager.default.fileExists(atPath: resources.appendingPathComponent("Nate.icns").path),
+    FileManager.default.isExecutableFile(atPath: resources.appendingPathComponent("nate").path)
 else {
     throw NSError(domain: "Nate.Bundle", code: 5)
 }

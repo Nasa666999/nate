@@ -13,7 +13,9 @@ jobs:
       - name: Build application
         run: bash scripts/package-macos.sh
       - name: Verify packaged resources
-        run: swift scripts/VerifyBundle.swift dist/Nate.app
+        run: |
+          swift scripts/VerifyBundle.swift dist/Nate.app
+          dist/Nate.app/Contents/Resources/nate --help
       - name: Archive application
         run: ditto -c -k --sequesterRsrc --keepParent dist/Nate.app dist/Nate-macOS.zip
       - uses: actions/upload-artifact@v4
