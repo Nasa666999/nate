@@ -93,6 +93,7 @@ extension ApplicationController: NSMenuItemValidation {
         add(edit, "粘贴为纯文本", "pasteAsPlainText", key: "V")
         let specialPaste = NSMenu(title: "特殊粘贴与二进制")
         for (title, id) in [
+            ("复制语法样式为 HTML", "copyStyledHTML"), ("复制语法样式为 RTF", "copyStyledRTF"),
             ("粘贴 HTML 源码", "pasteHTMLSource"), ("粘贴 RTF 源码", "pasteRTFSource"),
             ("复制二进制内容", "copyBinary"), ("剪切二进制内容", "cutBinary"),
             ("粘贴二进制内容", "pasteBinary"),

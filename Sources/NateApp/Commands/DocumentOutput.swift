@@ -59,20 +59,23 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：为打印和富文本导出独立建立固定样式，不保存为原文件。
+    /// 业务作用：为打印、富文本导出和复制建立独立的固定样式，不修改原文件。
     /// 参数说明:
     /// - document: 要读取的文档。
     /// - snapshot: 本次输出已固定的正文；为空时读取该文档当前快照。
+    /// - range: 实际原字节选区；为空时输出全文。
     /// 返回：按来源外观固定语法前景、背景和字体的只读快照；词法预算失效时拒绝部分输出。
-    func styledSnapshot(_ document: WorkspaceDocument, snapshot: DocumentSnapshot? = nil) throws
-        -> NSAttributedString
-    {
+    func styledSnapshot(
+        _ document: WorkspaceDocument,
+        snapshot: DocumentSnapshot? = nil,
+        range: ByteRange? = nil
+    ) throws -> NSAttributedString {
         let font = mainWindow?.editor.font ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         let appearance = mainWindow?.editor.effectiveAppearance ?? NSApp.effectiveAppearance
         let source = snapshot ?? document.buffer.snapshot
         return try styledPrintSnapshot(
             snapshot: source,
-            range: ByteRange(0, source.text.byteCount),
+            range: range ?? ByteRange(0, source.text.byteCount),
             language: document.language,
             udl: outputUserLanguage(document, appearance: appearance),
             font: font,

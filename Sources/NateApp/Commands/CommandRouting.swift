@@ -521,6 +521,7 @@ extension ApplicationController {
         case "clipboardHistory": showClipboardHistory()
         case "clearClipboardHistory": clearClipboardHistory()
         case "clipboardCopyLine", "clipboardAdaptEndings": toggleClipboardOption(id)
+        case "copyStyledHTML", "copyStyledRTF": copyStyledDocument(html: id == "copyStyledHTML")
         case "pasteAsPlainText": quickFindContext()?.2.pasteAsPlainText(nil)
         case "pasteHTMLSource": quickFindContext()?.2.pasteSpecial(.htmlSource)
         case "pasteRTFSource": quickFindContext()?.2.pasteSpecial(.rtfSource)

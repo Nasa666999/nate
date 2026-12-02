@@ -40,13 +40,7 @@ extension ApplicationController {
         let snapshot = document.buffer.snapshot
         let name = document.name + (html ? ".html" : ".rtf")
         let styled = try styledSnapshot(document, snapshot: snapshot)
-        let data = try styled.data(
-            from: NSRange(location: 0, length: styled.length),
-            documentAttributes: [
-                .documentType: html ? NSAttributedString.DocumentType.html : .rtf,
-                .characterEncoding: String.Encoding.utf8.rawValue,
-            ]
-        )
+        let data = try serializeStyledText(styled, html: html)
         try Task.checkCancellation()
         // 系统富文本编码可能处理嵌套事件；弹出目标面板前仍须保有原来源，不能借准备过程确认后来候选。
         guard !closing, active === document, mainWindow === window,
@@ -64,6 +58,21 @@ extension ApplicationController {
             revision: snapshot.revision,
             name: name,
             data: data
+        )
+    }
+
+    /// 业务作用：保存及复制使用同一富文本编码，使目标应用接收来源语法颜色和字体。
+    /// 参数说明:
+    /// - text: 从固定原文和视图样式准备的独立文字。
+    /// - html: 为真时生成 HTML，为假时生成 RTF。
+    /// 返回：系统编码器生成的完整表示；转换失败时不发布部分内容。
+    func serializeStyledText(_ text: NSAttributedString, html: Bool) throws -> Data {
+        try text.data(
+            from: NSRange(location: 0, length: text.length),
+            documentAttributes: [
+                .documentType: html ? NSAttributedString.DocumentType.html : .rtf,
+                .characterEncoding: String.Encoding.utf8.rawValue,
+            ]
         )
     }
 

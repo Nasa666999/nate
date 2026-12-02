@@ -181,6 +181,9 @@ extension ApplicationController {
         if id == "delimitedPreview" || id == "statistics" {
             return quickFindContext(allowingStaleRectangle: true) != nil
         }
+        if id == "copyStyledHTML" || id == "copyStyledRTF" {
+            return canCopyStyledDocument
+        }
         if id == "characterConverter" || id == "hexConversionSettings" {
             return !closing && mainWindow?.hasMarkedEditorInput != true
         }
