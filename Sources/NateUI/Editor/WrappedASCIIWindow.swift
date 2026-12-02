@@ -24,7 +24,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
     private let wordIndex: ASCIIWordWrapIndex?
     private let hanFont: NativeHanLineFont?
     private let markedKana: PlainHanLine?
-    private let emoticons: Bool
+    private let emoticonUnits: Int?
     private let fixedByteWidth: Int
     let rowCount: Int
     private var rows: Range<Int>
@@ -240,15 +240,24 @@ final class WrappedASCIIWindow: VisualLineProjection {
         else {
             return nil
         }
-        let emoticons =
-            wordIndex == nil && ideographs == nil && snapshot.text.containsOnlyEmoticons(in: range)
-        let emoticonAdvance =
-            emoticons ? NativeEmoticonGeometry.advance(font: actual, appearance: appearance) : nil
-        // 原生彩色字形的步距按完整标量验证，网格坐标仍以两个 UTF-16 单元换算。
-        guard !emoticons || emoticonAdvance != nil,
-            let advance = emoticonAdvance.map({ $0 / 2 }) ?? hebrew.map({ CGFloat($0.letterAdvance) })
+        let needsEmoticonProof = wordIndex == nil && ideographs == nil
+        let independent = needsEmoticonProof && snapshot.text.containsOnlyEmoticons(in: range)
+        let includesSkinTone =
+            needsEmoticonProof && !independent && snapshot.text.containsOnlyEmoticonSkinTones(in: range)
+        let emoticonUnits = independent ? 2 : includesSkinTone ? 4 : nil
+        let emoticonAdvance = emoticonUnits.flatMap { units in
+            NativeEmoticonGeometry.advance(
+                font: actual,
+                appearance: appearance,
+                includesSkinTone: includesSkinTone
+            )
+            .map { $0 / CGFloat(units) }
+        }
+        // 原生彩色字形按完整簇验证，只有确认整簇步距后才能按 UTF-16 单元换算实际列数。
+        guard emoticonUnits == nil || emoticonAdvance != nil,
+            let advance = emoticonAdvance ?? hebrew.map({ CGFloat($0.letterAdvance) })
                 ?? (mixed == nil ? han?.advance : nil)
-                ?? NativeMonospaceGeometry.uniformAdvance(actual, appearance: appearance),
+                    ?? NativeMonospaceGeometry.uniformAdvance(actual, appearance: appearance),
             hebrew != nil || containerWidth / advance <= 8192,
             let lineOrigin = snapshot.text.utf16Offset(byte: range.lower)
         else {
@@ -284,7 +293,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
                 return nil
             }
         }
-        let byteWidth = emoticons ? 2 : (han == nil ? 1 : 3)
+        let byteWidth = emoticonUnits != nil ? 2 : (han == nil ? 1 : 3)
         let total = wordIndex?.characterCount ?? range.count / byteWidth
         let sample: ByteRange
         let expected: WrappedASCIIGeometry?
@@ -378,10 +387,10 @@ final class WrappedASCIIWindow: VisualLineProjection {
             expected = grid
         }
         else {
-            guard emoticons || han != nil || snapshot.text.isAlphanumericASCII(in: range) else {
+            guard emoticonUnits != nil || han != nil || snapshot.text.isAlphanumericASCII(in: range) else {
                 return nil
             }
-            let clusterUnits = emoticons ? 2 : 1
+            let clusterUnits = emoticonUnits ?? 1
             let guess = max(1, Int(containerWidth / (advance * CGFloat(clusterUnits)))) * clusterUnits
             sample = ByteRange(range.lower, range.lower + min(total, guess * 4) * byteWidth)
             indexedRows = nil
@@ -452,14 +461,15 @@ final class WrappedASCIIWindow: VisualLineProjection {
                 indexedRows: sampleRows,
                 confirmedRows: coverage?.rows,
                 halfwidthKanaMarks: markedKana?.containsHalfwidthKanaMarks == true,
+                emoticonUnits: emoticonUnits,
                 expected: expected
             ) {
                 verified = (candidate, geometry)
                 break
             }
         }
-        // 候选断点必须完整覆盖标量。字形比容器宽时，TextKit 仍须确认其两侧的插入点。
-        guard let (native, metrics) = verified, !emoticons || metrics.columns.isMultiple(of: 2) else {
+        // 字形比容器宽时，候选仍须确认同一完整字形两侧的原生插入点。
+        guard let (native, metrics) = verified else {
             return nil
         }
         self.snapshot = snapshot
@@ -476,7 +486,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
         self.wordIndex = wordIndex
         hanFont = renderingHan
         self.markedKana = markedKana
-        self.emoticons = emoticons
+        self.emoticonUnits = emoticonUnits
         fixedByteWidth = byteWidth
         rowCount = wordIndex?.rowCount ?? (total - 1) / metrics.columns + 1
         // 只有末行也属于固定列边界时可复用试样窗口，避免将试样截断处冒用为完整长行的真实行末。
@@ -654,8 +664,8 @@ final class WrappedASCIIWindow: VisualLineProjection {
             return characterCount
         }
         let base = native.originUTF16 - lineOriginUTF16
-        if emoticons {
-            return base + emoticonHit(in: line - rows.lowerBound, x: point.x)
+        if let emoticonUnits {
+            return base + emoticonHit(in: line - rows.lowerBound, x: point.x, units: emoticonUnits)
         }
         let hit = native.character(at: NSPoint(x: point.x, y: point.y - offsetY))
         return base + kanaHit(hit, in: line - rows.lowerBound, x: point.x)
@@ -668,7 +678,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
     /// 返回：经原生确认的光标坐标；窗口无法验证时返回空矩形。
     func caret(at local: Int, downstream: Bool) -> NSRect {
         let bounded = min(characterCount, max(0, local))
-        let position = emoticons ? bounded / 2 * 2 : bounded
+        let position = bounded - bounded % (emoticonUnits ?? 1)
         guard let byte = byte(at: position) else {
             return .zero
         }
@@ -712,7 +722,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
             }
             return wordIndex.row(at: byte, downstream: downstream)
         }
-        let boundary = emoticons ? offset / 2 * 2 : offset
+        let boundary = offset - offset % (emoticonUnits ?? 1)
         let position = downstream ? boundary : max(0, boundary - 1)
         return min(rowCount - 1, position / metrics.columns)
     }
@@ -725,11 +735,12 @@ final class WrappedASCIIWindow: VisualLineProjection {
     func visualCaret(in row: Int, x: CGFloat) -> LineVisualCaret? {
         project(covering: row...row)
         let nativeRow = row - rows.lowerBound
-        guard unavailableReason == nil, let local = native.visualCaret(in: nativeRow, x: x) else {
+        guard unavailableReason == nil, x.isFinite, let local = native.visualCaret(in: nativeRow, x: x) else {
             return nil
         }
         let offset =
-            emoticons ? emoticonHit(in: nativeRow, x: x) : kanaHit(local.offset, in: nativeRow, x: x)
+            emoticonUnits.map { emoticonHit(in: nativeRow, x: x, units: $0) }
+            ?? kanaHit(local.offset, in: nativeRow, x: x)
         return LineVisualCaret(
             offset: native.originUTF16 - lineOriginUTF16 + offset,
             atLeadingEdge: offset == local.offset
@@ -737,17 +748,18 @@ final class WrappedASCIIWindow: VisualLineProjection {
         )
     }
 
-    /// 业务作用：指针和纵向导航使用一个完整表情两侧的实际插入点，代理项之间不形成正文位置。
+    /// 业务作用：指针和纵向导航使用一个完整表情两侧的实际插入点，字形内部不形成正文位置。
     /// 参数说明:
     /// - rowIndex: 当前已核对原生窗口中的视觉行号。
     /// - x: 相对本逻辑行起点的横向像素。
+    /// - units: 当前每个完整表情占用的 UTF-16 单元数。
     /// 返回：同一原生视觉行内距离最近的合法 UTF-16 端点。
-    private func emoticonHit(in rowIndex: Int, x: CGFloat) -> Int {
+    private func emoticonHit(in rowIndex: Int, x: CGFloat, units: Int) -> Int {
         let row = native.nativeLines[rowIndex]
-        let cells = (row.upper - row.lower) / 2
-        let column = Int(min(CGFloat(cells), max(0, floor(x / (advance * 2)))))
-        let first = row.lower + column * 2
-        let last = min(row.upper, first + 2)
+        let cells = (row.upper - row.lower) / units
+        let column = Int(min(CGFloat(cells), max(0, floor(x / (advance * CGFloat(units))))))
+        let first = row.lower + column * units
+        let last = min(row.upper, first + units)
         return abs(x - row.caret(at: first).minX) <= abs(x - row.caret(at: last).minX) ? first : last
     }
 
@@ -1029,12 +1041,12 @@ final class WrappedASCIIWindow: VisualLineProjection {
         return Int(min(CGFloat(rowCount - 1), max(0, number)))
     }
 
-    /// 业务作用：用原正文换算长视觉行的实际插入字节，不把一个窄字母拆成两个光标位置。
+    /// 业务作用：用原正文换算长视觉行的实际插入字节，固定步距的表情只接受完整字形端点。
     /// 参数说明:
     /// - character: 当前逻辑行内的 UTF-16 相对位置。
     /// 返回：同一完整逻辑行的绝对原字节端点，无效位置为空。
     private func byte(at character: Int) -> Int? {
-        guard (0...characterCount).contains(character), !emoticons || character.isMultiple(of: 2) else {
+        guard (0...characterCount).contains(character), character.isMultiple(of: emoticonUnits ?? 1) else {
             return nil
         }
         if wordIndex?.narrowScalars.isEmpty == false || wordIndex?.mixedHanMetrics != nil
@@ -1168,6 +1180,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
                     ($0.rows.lowerBound - first)..<($0.rows.upperBound - first)
                 },
                 halfwidthKanaMarks: markedKana?.containsHalfwidthKanaMarks == true,
+                emoticonUnits: emoticonUnits,
                 expected: metrics
             ) != nil {
                 verified = candidate
@@ -1284,6 +1297,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
     /// - indexedRows: 本片段必须复现的完整原始视觉行。
     /// - confirmedRows: 本片段中待确认的局部视觉行号，附加原文只参与排版。
     /// - halfwidthKanaMarks: 当前原始正文含已确认的半角假名单附标。
+    /// - emoticonUnits: 需要按完整表情复验时提供已确认的 UTF-16 单元数。
     /// - expected: 首个已接受窗口的既有几何，为空时从当前真实布局取得。
     /// 返回：候选完全匹配时提供可发布的真实原生几何。
     private static func measured(
@@ -1293,6 +1307,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
         indexedRows: [ByteRange]?,
         confirmedRows: Range<Int>? = nil,
         halfwidthKanaMarks: Bool = false,
+        emoticonUnits: Int? = nil,
         expected: WrappedASCIIGeometry?
     ) -> WrappedASCIIGeometry? {
         if let wordIndex, wordIndex.usesAdjacentHanAndHangul {
@@ -1331,7 +1346,8 @@ final class WrappedASCIIWindow: VisualLineProjection {
                 ? kana?.glyphs : wordIndex?.mixedKanaWrapMetrics?.markedKana,
             mixedHan: wordIndex?.mixedHanMetrics,
             kanaGlyphs: wordIndex?.indexedKanaGlyphs,
-            kanaContext: wordIndex?.kanaContext(before: candidate.range.lower) ?? .ordinary
+            kanaContext: wordIndex?.kanaContext(before: candidate.range.lower) ?? .ordinary,
+            emoticonUnits: emoticonUnits
         )
     }
 

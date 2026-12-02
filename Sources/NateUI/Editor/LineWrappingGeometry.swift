@@ -172,6 +172,7 @@ extension LineLayout {
     /// - mixedHan: 同一容器中原生验证的两类字形步距与视觉行高度。
     /// - kanaGlyphs: 物理段首选定的假名与混排实际步距，用于逐个视觉行核对字形插入点。
     /// - kanaContext: 片段开始前的真实连续假名级联。
+    /// - emoticonUnits: 需要复验固定步距表情时提供完整字形的 UTF-16 单元数。
     /// 返回：真实等宽软换行证据；存在未解释换行或坐标差异时为空。
     func uniformWrapping(
         advance: CGFloat,
@@ -184,7 +185,8 @@ extension LineLayout {
         fullwidthKanaMarks: FullwidthKanaMetrics? = nil,
         mixedHan: MixedHanWrapMetrics? = nil,
         kanaGlyphs: EastAsianGlyphMetrics? = nil,
-        kanaContext: EastAsianGlyphMetrics.KanaContext = .ordinary
+        kanaContext: EastAsianGlyphMetrics.KanaContext = .ordinary,
+        emoticonUnits: Int? = nil
     ) -> WrappedASCIIGeometry? {
         guard unavailableReason == nil, orderedPositions, orderedHeights, let first = nativeLines.first,
             (mixedHan == nil && kanaGlyphs == nil && fullwidthKanaMarks == nil) || indexedRows != nil
@@ -351,6 +353,16 @@ extension LineLayout {
                 !row.provesHalfwidthKanaCarets(in: kanaUnits[row.lower..<row.upper], advance: advance)
             {
                 return nil
+            }
+            if let emoticonUnits {
+                // 仅行宽一致仍可能隐藏字体拆开的肤色组合，当前窗口须复验同一行内完整字形的每个合法端点。
+                guard lower.isMultiple(of: emoticonUnits), count.isMultiple(of: emoticonUnits),
+                    stride(from: 0, to: count, by: emoticonUnits).allSatisfy({ offset in
+                        abs(row.caret(at: lower + offset).minX - CGFloat(offset) * advance) < 0.04
+                    })
+                else {
+                    return nil
+                }
             }
         }
         return WrappedASCIIGeometry(columns: columns, pitch: pitch, firstTop: top, firstBottom: bottom)
