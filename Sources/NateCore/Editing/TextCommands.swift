@@ -9,6 +9,26 @@ public enum TextCommand: String, Sendable, CaseIterable {
     case duplicate, deleteLines, moveUp, moveDown, insertAbove, insertBelow, indent, outdent
     case eolLF, eolCRLF, eolCR, maskBlocks, maskDots
 
+    /// 业务作用：掩盖命令的编辑权限只来自真实正文选区，普通转换的全文规则不能用于掩盖。
+    /// 参数说明: 无。
+    /// 返回：命令需要实际非空选区时为真。
+    public var isSelectionMask: Bool {
+        self == .maskBlocks || self == .maskDots
+    }
+
+    /// 业务作用：选择可按当前文件格式保存的掩盖符，正文格式与 BOM 随文档保留。
+    /// 参数说明:
+    /// - codePage: 当前文档的持久化代码页。
+    /// 返回：Unicode 文件采用块或圆点，传统代码页采用可保存的 ASCII 字符。
+    func maskSymbol(codePage: UInt32) -> String {
+        switch codePage {
+        case 65001, 1200, 1201:
+            self == .maskBlocks ? "█" : "●"
+        default:
+            self == .maskBlocks ? "#" : "."
+        }
+    }
+
     /// 业务作用：菜单、宏与纯文本转换共享显式行尾目标。
     /// 参数说明: 无。
     /// 返回：指定的物理行尾，其他文本命令为空。
@@ -94,13 +114,17 @@ extension TextCommand {
 }
 
 extension DocumentBuffer {
-    /// 业务作用：以当前选区或明确的全文范围执行可撤销文本转换。
+    /// 业务作用：以命令授权的范围执行可撤销文本转换，正文掩盖只接受实际非空选区。
     /// 参数说明:
     /// - command: 用户选择的具体转换。
     /// - tabWidth: 当前语言的视觉 Tab 停靠间距。
     /// - indentWithTabs: 增加缩进是否使用真实 Tab，空格方式使用完整停靠间距。
     /// 返回：实际变更形成一个事务，显式换行转换覆盖全文并保留原行内容的锚点。
     public func perform(_ command: TextCommand, tabWidth: Int = 4, indentWithTabs: Bool = false) throws {
+        if command.isSelectionMask {
+            try maskSelection(command)
+            return
+        }
         if let target = command.lineEndingTarget {
             let transaction = try PreparedTransaction(
                 convertingLineEndingsIn: snapshot,
@@ -253,8 +277,9 @@ public enum TextTransforms {
                 Bool.random() ? String($0).uppercased() : String($0).lowercased()
             }.joined()
         case .maskBlocks, .maskDots:
-            return text.map {
-                $0.isNewline ? String($0) : (command == .maskBlocks ? "█" : "●")
+            let mask = command.maskSymbol(codePage: DocumentFormat.utf8.codePage)
+            return text.unicodeScalars.map {
+                $0.value == 13 || $0.value == 10 ? String($0) : mask
             }.joined()
         default: break
         }

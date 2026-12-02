@@ -355,6 +355,12 @@ extension ApplicationController {
         if id.hasPrefix("edit:"), TextCommand(rawValue: String(id.dropFirst(5)))?.lineEndingTarget != nil {
             return textTools.task == nil && active?.buffer.isReadOnly == false
         }
+        if id.hasPrefix("edit:"), TextCommand(rawValue: String(id.dropFirst(5)))?.isSelectionMask == true {
+            guard let (document, _, _) = quickFindContext(), !document.buffer.isReadOnly else {
+                return false
+            }
+            return document.buffer.selections.contains { !$0.range.isEmpty }
+        }
         if id.hasPrefix("edit:") || id == "columnEditor" {
             return active?.buffer.isReadOnly == false
         }

@@ -15,8 +15,8 @@ extension ApplicationController {
         if command.lineEndingTarget != nil {
             return performLineEndingConversion(command) != nil
         }
-        // 候选尚未安全进入正文时，后续动作会丢失输入或沿旧坐标操作，确认失败必须原地停止。
-        guard mainWindow?.editor.finishComposition() != false else {
+        // 掩盖只接受已经可见的正文选区，由焦点门禁拒绝尚未确认的候选。其它转换沿用正文确认入口。
+        guard command.isSelectionMask || mainWindow?.editor.finishComposition() != false else {
             return false
         }
         guard let (active, _, editor) = quickFindContext() else {
@@ -31,6 +31,15 @@ extension ApplicationController {
                     settings: tabs
                 )
                 try active.buffer.commit(plan.transaction)
+            }
+            else if command.isSelectionMask {
+                // 掩盖只记录实际写入当前选区的动作。空选区、相同内容或无权限时宏停止。
+                guard try active.buffer.maskSelection(command) else {
+                    if macroPlaying {
+                        mainWindow?.status.stringValue = "宏已停止：当前选区没有可掩盖的正文。"
+                    }
+                    return false
+                }
             }
             else {
                 try active.buffer.perform(command, tabWidth: tabs.width, indentWithTabs: !tabs.useSpaces)
