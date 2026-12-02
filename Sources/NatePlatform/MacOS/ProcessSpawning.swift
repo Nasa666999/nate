@@ -12,8 +12,14 @@ extension ProcessExecution {
     /// - executable: 已确认的绝对程序路径。
     /// - arguments: 原始参数值。
     /// - directory: 仅对子程序生效的工作目录。
+    /// - pluginChannel: 插件输入的父子描述符；有值时不继承环境且错误流独立。
     /// 返回：本次进程组领导者与非阻塞输出描述符，失败时释放全部临时描述符。
-    static func spawn(executable: String, arguments: [String], directory: URL?) throws -> SpawnedCommand {
+    static func spawn(
+        executable: String,
+        arguments: [String],
+        directory: URL?,
+        pluginChannel: PluginInputChannel?
+    ) throws -> SpawnedCommand {
         guard executable.hasPrefix("/"), !executable.utf8.contains(0),
             arguments.count <= 4096,
             arguments.allSatisfy({
@@ -61,12 +67,26 @@ extension ProcessExecution {
         defer {
             posix_spawnattr_destroy(&attributes)
         }
-        try check(
-            posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0),
-            "无法设置命令输入"
-        )
+        if let pluginChannel {
+            try check(
+                posix_spawn_file_actions_adddup2(&actions, pluginChannel.reader, STDIN_FILENO),
+                "无法设置插件输入"
+            )
+            try check(posix_spawn_file_actions_addclose(&actions, pluginChannel.reader), "无法关闭子进程重复输入端")
+            try check(posix_spawn_file_actions_addclose(&actions, pluginChannel.writer), "无法关闭子进程的写入端")
+            try check(
+                posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0),
+                "无法隔离插件标准错误"
+            )
+        }
+        else {
+            try check(
+                posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0),
+                "无法设置命令输入"
+            )
+            try check(posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDERR_FILENO), "无法设置标准错误")
+        }
         try check(posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDOUT_FILENO), "无法设置标准输出")
-        try check(posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDERR_FILENO), "无法设置标准错误")
         try check(posix_spawn_file_actions_addclose(&actions, descriptors[0]), "无法关闭子进程读取端")
         try check(posix_spawn_file_actions_addclose(&actions, descriptors[1]), "无法关闭子进程重复输出端")
         if let directory {
@@ -89,10 +109,17 @@ extension ProcessExecution {
         )
         try check(posix_spawnattr_setflags(&attributes, flags), "无法建立命令启动边界")
         var pid: pid_t = 0
-        let environment = ProcessInfo.processInfo.environment.sorted {
-            $0.key < $1.key
-        }.map {
-            $0.key + "=" + $0.value
+        // 插件协议的输入只有已授权文本，不继承编辑器的令牌、配置路径或动态加载环境。
+        let environment: [String]
+        if pluginChannel != nil {
+            environment = ["PATH=/usr/bin:/bin", "LANG=C.UTF-8"]
+        }
+        else {
+            environment = ProcessInfo.processInfo.environment.sorted {
+                $0.key < $1.key
+            }.map {
+                $0.key + "=" + $0.value
+            }
         }
         let result = try withStrings([executable] + arguments) {
             argv in
@@ -130,7 +157,10 @@ extension ProcessExecution {
         pointers.append(nil)
         return try pointers.withUnsafeBufferPointer {
             buffer in
-            try body(buffer.baseAddress!)
+            guard let start = buffer.baseAddress else {
+                throw failure("无法建立命令参数数组", ENOMEM)
+            }
+            return try body(start)
         }
     }
 
