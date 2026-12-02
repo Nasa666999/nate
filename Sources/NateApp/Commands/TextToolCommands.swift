@@ -46,13 +46,14 @@ extension ApplicationController {
 
     /// 业务作用：后台准备实际正文转换和位置映射，主执行域在复验原编辑权和制表来源后提交一次。
     /// 参数说明:
-    /// - command: 菜单或宏明确指定的行尾、制表、空白或词句大小写转换。
+    /// - command: 菜单或宏明确指定的行尾、制表、空白、词句大小写转换或正文复制。
     /// 返回：已受理的转换身份；繁忙、候选提交失败或原文档不可编辑时为空。
     @discardableResult
     func performTextConversion(_ command: TextCommand) -> UUID? {
         let target = command.lineEndingTarget
         let convertingTabs = command.isTabConversion
         let convertingCase = command.isWordSentenceCase
+        let duplicating = command == .duplicate
         // 按选区工作的转换只读取已提交正文，候选不能隐式授权任何原字节范围。
         guard command.requiresTextPreparation, textTools.task == nil,
             target == nil || mainWindow?.editor.finishComposition() != false,
@@ -65,8 +66,15 @@ extension ApplicationController {
             window.status.stringValue = "请先选中需要转换大小写的正文。"
             return nil
         }
+        // 复制行或选区只接收真实线性范围，不能把列选区或虚拟空白当成实际正文。
+        if duplicating, document.buffer.selectionState?.supportsLinearDuplication != true {
+            window.status.stringValue = "复制行或选区需要真实的普通正文选择。"
+            return nil
+        }
         // 依赖单一物理范围的空白操作不能用多个选区、矩形或虚拟光标扩大权限。
-        guard target != nil || convertingCase || document.buffer.selectionState?.singleStreamRange != nil
+        guard
+            target != nil || convertingCase || duplicating
+                || document.buffer.selectionState?.singleStreamRange != nil
         else {
             window.status.stringValue = "空白转换需要单个普通光标或连续选区。"
             return nil
@@ -100,6 +108,9 @@ extension ApplicationController {
             }
             else if convertingCase {
                 "大小写转换"
+            }
+            else if duplicating {
+                "复制行或选区"
             }
             else {
                 "空白转换"
@@ -169,6 +180,9 @@ extension ApplicationController {
                 }
                 else if convertingCase {
                     window.status.stringValue = "已转换选定正文的大小写，可撤销。"
+                }
+                else if duplicating {
+                    window.status.stringValue = "已插入正文副本，可撤销。"
                 }
                 else {
                     window.status.stringValue = "已转换选定范围的空白，可撤销。"

@@ -21,7 +21,7 @@ extension PreparedTransaction {
     /// 业务作用：按命令选择实际正文转换计划，统一菜单、宏和内核的原文范围及撤销语义。
     /// 参数说明:
     /// - snapshot: 转换获准时固定的原正文、选择和文档格式。
-    /// - command: 后台支持的行尾、制表、空白或词句大小写转换。
+    /// - command: 后台支持的行尾、制表、空白、词句大小写或正文复制。
     /// - tabWidth: 制表转换采用的当前语言列宽，其它命令不读取。
     /// 返回：全部准备成功时提供同一个可撤销事务；不支持的命令、无效范围及取消不返回部分结果。
     public init(convertingTextIn snapshot: DocumentSnapshot, command: TextCommand, tabWidth: Int) throws {
@@ -33,6 +33,9 @@ extension PreparedTransaction {
         }
         else if let casing = WordSentenceCase(command) {
             try self.init(convertingWordCaseIn: snapshot, casing: casing, name: command.rawValue)
+        }
+        else if command == .duplicate {
+            try self.init(duplicatingTextIn: snapshot)
         }
         else {
             try self.init(convertingLineWhitespaceIn: snapshot, command: command)

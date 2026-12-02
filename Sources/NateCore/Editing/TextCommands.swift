@@ -46,9 +46,10 @@ public enum TextCommand: String, Sendable, CaseIterable {
 
     /// 业务作用：后台准备可能跨多物理行的实际转换，只有完整事务可进入主执行域。
     /// 参数说明: 无。
-    /// 返回：行尾格式、制表、行空白或词句大小写命令需要后台准备时为真。
+    /// 返回：行尾格式、制表、行空白、词句大小写或正文复制需要后台准备时为真。
     public var requiresTextPreparation: Bool {
         lineEndingTarget != nil || isTabConversion || isLineWhitespaceConversion || isWordSentenceCase
+            || self == .duplicate
     }
 
     /// 业务作用：选择可按当前文件格式保存的掩盖符，正文格式与 BOM 随文档保留。
@@ -199,7 +200,7 @@ extension DocumentBuffer {
             .reverseLines, .shuffleLines, .uniqueLines, .uniqueAdjacent, .deleteLines, .indent, .outdent,
         ]
         var ranges = selections.map(\.range)
-        if [.duplicate, .deleteLines, .indent, .outdent].contains(command) && ranges.allSatisfy(\.isEmpty) {
+        if [.deleteLines, .indent, .outdent].contains(command) && ranges.allSatisfy(\.isEmpty) {
             ranges = ranges.map {
                 text.lineRange(text.lineNumber(at: $0.lower))
             }
@@ -290,6 +291,9 @@ public enum TextTransforms {
         if let casing = WordSentenceCase(command) {
             return casing.apply(to: text)
         }
+        if command == .duplicate {
+            return text + text
+        }
         if command.requiresTextPreparation {
             let source = PieceTree(text)
             let selection = try SelectionState(
@@ -332,10 +336,6 @@ public enum TextTransforms {
         default: break
         }
         var rows = lines(text)
-        let defaultEnding =
-            rows.first(where: {
-                !$0.ending.isEmpty
-            })?.ending ?? "\n"
         switch command {
         case .uniqueLines, .uniqueAdjacent:
             var seen = Set<[UInt8]>()
@@ -357,8 +357,6 @@ public enum TextTransforms {
                     $0 == " " || $0 == "\t"
                 }
             }
-        case .duplicate:
-            return text + (text.hasSuffix("\n") || text.hasSuffix("\r") ? "" : defaultEnding) + text
         case .deleteLines: return ""
         default:
             rows = rows.map {

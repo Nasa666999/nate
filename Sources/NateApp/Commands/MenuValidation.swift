@@ -378,6 +378,9 @@ extension ApplicationController {
                 if command.isWordSentenceCase {
                     return document.buffer.selections.contains { !$0.range.isEmpty }
                 }
+                if command == .duplicate {
+                    return document.buffer.selectionState?.supportsLinearDuplication == true
+                }
                 if command == .joinLines {
                     return document.buffer.selectionState?.selectedLineJoinRange(in: document.buffer.text)
                         != nil
