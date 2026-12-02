@@ -20,6 +20,7 @@ final class WorkspacePanelDock: NSObject, NSWindowDelegate, NSTabViewDelegate {
     private var extents: [WorkspacePanelPlacement: CGFloat] = [:]
     private var pendingRestoredExtents: Set<WorkspacePanelPlacement> = []
     private var applyingRestoredExtents = false
+    private var focusSuppressed = false
     private weak var owner: EditorWindow?
 
     /// 业务作用：原面板内容由同一工作区控制层在分隔区域和浮动容器间移动。
@@ -65,6 +66,30 @@ final class WorkspacePanelDock: NSObject, NSWindowDelegate, NSTabViewDelegate {
     /// 返回：当前登记的停靠方向或浮动方式。
     func placement(of panel: WorkspacePanel) -> WorkspacePanelPlacement {
         placements[panel] ?? panel.defaultPlacement
+    }
+
+    /// 业务作用：专注显示暂时收起各工具容器，保留同组标签、面板对象与会话状态。
+    /// 参数说明:
+    /// - suppressed: 当前所属编辑窗口是否处于专注显示。
+    /// 返回：四边与浮动面板同步显示，恢复时使用原有停靠尺寸和选择项。
+    func setFocusSuppressed(_ suppressed: Bool) {
+        guard focusSuppressed != suppressed else {
+            return
+        }
+        let positions: [WorkspacePanelPlacement] = [.top, .bottom, .left, .right]
+        if suppressed {
+            for position in positions {
+                if let extent = measuredExtent(at: position) {
+                    extents[position] = extent
+                }
+            }
+        }
+        // 保存显示尺寸后再收起，隐藏状态不能以零尺寸覆盖布局会话。
+        focusSuppressed = suppressed
+        for position in positions {
+            updateGroup(at: position)
+        }
+        synchronizeFloatingVisibility()
     }
 
     /// 业务作用：显示时进入同一停靠组的此面板，隐藏只解除容器可见关系而保留内容。
@@ -192,7 +217,7 @@ final class WorkspacePanelDock: NSObject, NSWindowDelegate, NSTabViewDelegate {
             return
         }
         let wasHidden = group.isHidden
-        group.isHidden = group.numberOfTabViewItems == 0
+        group.isHidden = focusSuppressed || group.numberOfTabViewItems == 0
         group.tabViewType = group.numberOfTabViewItems > 1 ? .topTabsBezelBorder : .noTabsNoBorder
         owner?.window?.contentView?.layoutSubtreeIfNeeded()
         container.adjustSubviews()
@@ -254,7 +279,7 @@ final class WorkspacePanelDock: NSObject, NSWindowDelegate, NSTabViewDelegate {
         }
         applyInitialDockSizes()
         for panel in floatingWindows.values {
-            if parent.isVisible && !parent.isMiniaturized {
+            if !focusSuppressed && parent.isVisible && !parent.isMiniaturized {
                 if panel.parent !== parent || !panel.isVisible {
                     if panel.parent !== parent {
                         parent.addChildWindow(panel, ordered: .above)

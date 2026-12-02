@@ -18,7 +18,7 @@ extension EditorWindow {
         tabHeight = tabs.heightAnchor.constraint(equalToConstant: 33)
         tabs.onRequiredHeight = {
             [weak self] height in
-            guard let self, self.tabs.layoutMode != .vertical,
+            guard let self, !self.isWorkspaceFocusMode, self.tabs.layoutMode != .vertical,
                 self.tabHeight?.constant != height
             else {
                 return
@@ -40,16 +40,19 @@ extension EditorWindow {
         NSLayoutConstraint.deactivate(tabLayoutConstraints)
         tabs.setLayout(mode)
         if mode == .vertical {
+            let width = tabs.widthAnchor.constraint(equalToConstant: isWorkspaceFocusMode ? 0 : 240)
+            tabWidth = width
             tabLayoutConstraints = [
                 tabs.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-                tabs.widthAnchor.constraint(equalToConstant: 240),
+                width,
                 tabs.bottomAnchor.constraint(equalTo: status.topAnchor),
-                incrementalSearch.topAnchor.constraint(equalTo: toolbarStack.bottomAnchor),
+                incrementalSearch.topAnchor.constraint(equalTo: toolbarContainer.bottomAnchor),
                 incrementalSearch.leadingAnchor.constraint(equalTo: tabs.trailingAnchor),
                 split.leadingAnchor.constraint(equalTo: tabs.trailingAnchor),
             ]
         }
         else {
+            tabWidth = nil
             tabLayoutConstraints = [
                 tabs.leadingAnchor.constraint(equalTo: root.leadingAnchor),
                 tabs.trailingAnchor.constraint(equalTo: root.trailingAnchor),

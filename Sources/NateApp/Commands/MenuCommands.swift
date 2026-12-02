@@ -291,6 +291,7 @@ extension ApplicationController: NSMenuItemValidation {
             ("重置缩放", "zoomReset"), ("浅色主题", "themeLight"), ("深色主题", "themeDark"), ("系统主题", "themeSystem"),
             ("左右分屏 / 克隆", "splitVertical"), ("上下分屏 / 克隆", "splitHorizontal"), ("关闭分屏", "unsplit"),
             ("显示工具栏", "workspaceToolbar"),
+            ("专注显示", "workspaceFocusMode"),
             ("垂直同步滚动", "syncVerticalScroll"), ("水平同步滚动", "syncHorizontalScroll"),
             ("从右到左", "rtl"), ("固定标签", "pin"), ("编辑器只读", "readOnly"), ("监视文件", "monitor"),
             ("打开目录工作区…", "folder"), ("刷新目录工作区", "refreshFolder"), ("关闭目录工作区", "closeFolder"),

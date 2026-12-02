@@ -56,6 +56,7 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     public var documentListOrder = DocumentListOrder.tabOrder
     weak var tabLayoutRoot: NSView?
     var tabHeight: NSLayoutConstraint?
+    var tabWidth: NSLayoutConstraint?
     var tabLayoutConstraints: [NSLayoutConstraint] = []
     let scroll = NSScrollView()
     let scrollSynchronization = WindowScrollSynchronization()
@@ -75,6 +76,8 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     let resultsScroll = NSScrollView()
     let toolbarStack = NSStackView()
     let toolbarContainer = NSView()
+    public internal(set) var isWorkspaceFocusMode = false
+    var toolbarVisibleBeforeFocus = true
     static let toolbarVisibleHeight: CGFloat = 38
     lazy var toolbarHeight = toolbarContainer.heightAnchor.constraint(
         equalToConstant: Self.toolbarVisibleHeight

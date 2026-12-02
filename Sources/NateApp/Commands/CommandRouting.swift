@@ -606,6 +606,10 @@ extension ApplicationController {
             if let window = mainWindow {
                 window.setWorkspaceToolbarVisible(!window.isWorkspaceToolbarVisible)
             }
+        case "workspaceFocusMode":
+            if let window = mainWindow {
+                window.setWorkspaceFocusMode(!window.isWorkspaceFocusMode)
+            }
         case "workspaceWindowOnTop":
             if let window = mainWindow {
                 window.setWorkspaceWindowOnTop(!window.isWorkspaceWindowOnTop)

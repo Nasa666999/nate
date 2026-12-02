@@ -93,6 +93,13 @@ extension ApplicationController {
         if id == "documentList" {
             return !closing && mainWindow != nil && !documents.isEmpty
         }
+        if id == "workspaceFocusMode" {
+            guard !closing, let window = mainWindow else {
+                return false
+            }
+            menuItem.state = window.isWorkspaceFocusMode ? .on : .off
+            return window.canChangeWorkspaceFocusMode
+        }
         if id == "workspaceToolbar" || id == "workspaceWindowOnTop" {
             guard !closing, let window = mainWindow else {
                 return false
@@ -100,7 +107,7 @@ extension ApplicationController {
             let enabled =
                 id == "workspaceToolbar" ? window.isWorkspaceToolbarVisible : window.isWorkspaceWindowOnTop
             menuItem.state = enabled ? .on : .off
-            return true
+            return id != "workspaceToolbar" || !window.isWorkspaceFocusMode
         }
         if id == "focusOtherEditorPane" {
             return !closing && mainWindow?.window?.attachedSheet == nil
