@@ -419,6 +419,7 @@ extension ApplicationController {
                 mainWindow?.status.stringValue = "已取消待提交的文本转换。"
             }
         case "cancelExternalCommand": externalCommandTask?.cancel()
+        case "nativePlugins": showNativePluginManager()
         case "fileTasks": showFileTasks()
         case "lastExternalOutput":
             if let output = lastExternalOutput {

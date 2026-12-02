@@ -95,6 +95,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
     let commandIO = IOExecutor(name: "nate.commands", concurrency: 1, maximumStalled: 0)
     var externalCommandTask: Task<Void, Never>?
     var lastExternalOutput: String?
+    let nativePlugins = NatePluginRuntime()
     var recovery: RecoveryStore?
     let recoveryStorage = RecoveryStorageRuntime()
     let windowRecovery = WorkspaceWindowRecovery()

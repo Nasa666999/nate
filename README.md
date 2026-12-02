@@ -1034,7 +1034,52 @@ Python 按缩进和三引号字面区域折叠，Tab 按 8 列计算；空行和
 
 Nate 是独立 macOS 产品，不加载 Windows DLL 插件，也不属于官方 Notepad++ macOS 发行版。文本格式支持不包含 Word、Excel、PDF 等容器格式的排版编辑。
 
-现有扩展入口为 UDL、语言、函数列表、补全配置以及结构化外部命令。比较、编解码、格式化、摘要和导出由内置工具提供。通用二进制扩展 ABI 与插件管理器的实现状态为待提供。
+现有扩展入口包括 UDL、语言、函数列表、补全配置、结构化外部命令与原生文本插件。比较、编解码、格式化、摘要和导出由内置工具提供。
+
+## 原生文本插件
+
+在「工具 → 插件管理」从本机选择 `.nateplugin` 文件。Nate 检查程序类型和系统签名，并显示插件标识、版本及整包 SHA-256。相同标识可确认更新。管理窗口可查看已安装的插件、选择命令、刷新和卸载。更新和卸载应用于确认时的原安装，记录变化时需要重新确认。每次运行再次核对实际安装与程序签名。插件由用户逐次确认运行，进程以当前 macOS 账户权限执行。选择信任来源的程序。签名校验确认程序字节的完整性，对本机开发可使用 ad hoc 签名。
+
+命令可读取单个连续选区、当前全文或空输入。确认窗口显示实际范围与字节数。输出可只读预览，或在确认后替换原范围。替换沿用文档撤销、自动保存与恢复。编辑、切换来源、安装变化、取消或失去原编辑权会使旧结果失效。插件安装存放在 `~/Library/Application Support/Nate/Plugins`，独立于正文、会话和用户偏好归档。
+
+### 制作插件包
+
+插件程序使用本机或包含本机架构的通用 64 位 Mach-O 可执行文件，最低部署目标应与使用者的 macOS 匹配。把程序及其必要依赖编译为一个可执行文件，调用 `codesign --force --sign - ./my-text-tool` 可为本机开发签名。插件程序在私有临时工作目录启动。标准参数为 `--nate-plugin-v1 <command-id>`。标准输入为原 UTF-8 字节直至 EOF，允许 NUL、U+FEFF 与原换行。标准输出应为完整 UTF-8，退出码 0 表示成功。标准错误独立丢弃。程序环境仅提供 `PATH=/usr/bin:/bin` 和 `LANG=C.UTF-8`，Nate 不额外传入正文路径。
+
+运行和传输共用 10 秒，输入及输出各限 4 MiB。无效 UTF-8、非零退出、超限、取消及失去原来源的输出均不能写入正文。输出为空且选择了替换时，确认应用会删除对应原范围。命令协议只开放文本输入与输出。
+
+包文件以 8 字节 ASCII `NATEPLG1` 起始，随后为 4 字节小端无符号清单长度、该长度的 UTF-8 JSON，以及剩余的完整签名程序。清单最多 16 KiB，程序最多 16 MiB。清单仅支持下列字段，须包含 1 至 32 个命令。全局 `id` 使用至少两个以点分隔的段，合计最多 128 字节。命令 `id` 和全局标识的各段均以 ASCII 小写字母开头，可含数字、连字符和下划线，各最多 48 字节，命令标识在包内唯一。显示名称和命令标题最多 160 UTF-8 字节，版本最多 64 字节，均为可见单行。输入枚举为 `none`、`selection`、`document`，输出为 `preview`、`replace`。替换要求选择选区或全文作为输入。
+
+```json
+{
+  "id": "org.example.text-tool",
+  "name": "文本工具",
+  "version": "1.0",
+  "commands": [
+    {
+      "id": "transform",
+      "title": "转换选区",
+      "input": "selection",
+      "output": "replace"
+    }
+  ]
+}
+```
+
+保存清单为 `manifest.json`，将已签名程序和清单封装成可安装的文件。
+
+```sh
+python3 - <<'PYTHON'
+from pathlib import Path
+import struct
+
+manifest = Path("manifest.json").read_bytes()
+program = Path("my-text-tool").read_bytes()
+Path("text-tool.nateplugin").write_bytes(
+    b"NATEPLG1" + struct.pack("<I", len(manifest)) + manifest + program
+)
+PYTHON
+```
 
 ## 数据位置
 

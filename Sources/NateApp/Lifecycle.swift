@@ -80,6 +80,7 @@ extension ApplicationController {
         cancelCompletion()
         cancelStructure()
         externalCommandTask?.cancel()
+        cancelNativePluginWork()
         cancelMacro()
         macroLibrary.importTask?.cancel()
         cancelKeyboardMapImport()

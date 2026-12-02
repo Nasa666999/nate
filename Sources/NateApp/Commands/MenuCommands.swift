@@ -403,6 +403,7 @@ extension ApplicationController: NSMenuItemValidation {
         add(tools, "取消文件读取", "cancelReads")
         add(tools, "取消外部命令", "cancelExternalCommand")
         add(tools, "上次外部命令结果", "lastExternalOutput")
+        add(tools, "插件管理…", "nativePlugins")
         add(tools, "取消文本工具转换", "cancelTextTool")
         add(tools, "取消文件比较", "cancelDocumentComparison")
         for (title, id) in [

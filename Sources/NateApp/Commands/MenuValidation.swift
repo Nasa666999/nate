@@ -378,6 +378,9 @@ extension ApplicationController {
         if id == "cancelExternalCommand" {
             return externalCommandTask != nil
         }
+        if id == "nativePlugins" {
+            return !closing
+        }
         if id == "lastExternalOutput" {
             return lastExternalOutput != nil
         }
