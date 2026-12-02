@@ -52,19 +52,23 @@ extension ApplicationController {
     func performTextConversion(_ command: TextCommand) -> UUID? {
         let target = command.lineEndingTarget
         let convertingTabs = command.isTabConversion
-        let convertingCase = command.isWordSentenceCase
+        let basicCase = command.isBasicCaseConversion
+        let convertingCase = basicCase || command.isWordSentenceCase
         let duplicating = command == .duplicate
         let deleting = command == .deleteLines
         let deduplicating = command.isLineDeduplication
-        // 按选区工作的转换只读取已提交正文，候选不能隐式授权任何原字节范围。
+        // 普通大小写与行尾格式先确认当前候选，其它转换只读已经获准的原正文。
         guard command.requiresTextPreparation, textTools.task == nil,
-            target == nil || mainWindow?.editor.finishComposition() != false,
+            (target == nil && !basicCase) || mainWindow?.editor.finishComposition() != false,
             let (document, window, editor) = quickFindContext(), !document.buffer.isReadOnly
         else {
             return nil
         }
-        // 词句大小写只接受真实选择，空光标不能借用其它转换的全文权限。
-        if convertingCase && !document.buffer.selections.contains(where: { !$0.range.isEmpty }) {
+        // 词句大小写只接受真实选择，普通大小写仅允许单个普通空光标处理全文。
+        if convertingCase,
+            !(basicCase && document.buffer.selectionState?.singleStreamRange != nil),
+            !document.buffer.selections.contains(where: { !$0.range.isEmpty })
+        {
             window.status.stringValue = "请先选中需要转换大小写的正文。"
             return nil
         }

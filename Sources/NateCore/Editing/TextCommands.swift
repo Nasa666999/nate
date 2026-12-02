@@ -32,6 +32,13 @@ public enum TextCommand: String, Sendable, CaseIterable {
         WordSentenceCase(self) != nil
     }
 
+    /// 业务作用：识别保留原字节选择的普通大小写转换，单个普通空光标依旧可以处理全文。
+    /// 参数说明: 无。
+    /// 返回：大写、小写、反转或随机大小写时为真。
+    public var isBasicCaseConversion: Bool {
+        BasicTextCase(rawValue: rawValue) != nil
+    }
+
     /// 业务作用：识别只在明确物理行或完整行尾范围工作的裁剪和空白转换。
     /// 参数说明: 无。
     /// 返回：实际空白转换命令使用单个普通选择入口时为真。
@@ -63,6 +70,7 @@ public enum TextCommand: String, Sendable, CaseIterable {
     /// 返回：行尾格式、制表、行空白、词句大小写或正文行操作需要后台准备时为真。
     public var requiresTextPreparation: Bool {
         lineEndingTarget != nil || isTabConversion || isLineWhitespaceConversion || isWordSentenceCase
+            || isBasicCaseConversion
             || self == .duplicate || removesPhysicalRows
     }
 
@@ -297,6 +305,9 @@ public enum TextTransforms {
         if let casing = WordSentenceCase(command) {
             return casing.apply(to: text)
         }
+        if let casing = BasicTextCase(rawValue: command.rawValue) {
+            return casing.apply(to: text)
+        }
         if command == .duplicate {
             return text + text
         }
@@ -334,16 +345,6 @@ public enum TextTransforms {
             ).transaction.resultingText.text()
         }
         switch command {
-        case .uppercase: return text.uppercased()
-        case .lowercase: return text.lowercased()
-        case .invertCase:
-            return text.map {
-                String($0) == String($0).uppercased() ? String($0).lowercased() : String($0).uppercased()
-            }.joined()
-        case .randomCase:
-            return text.map {
-                Bool.random() ? String($0).uppercased() : String($0).lowercased()
-            }.joined()
         case .maskBlocks, .maskDots:
             let mask = command.maskSymbol(codePage: DocumentFormat.utf8.codePage)
             return text.unicodeScalars.map {

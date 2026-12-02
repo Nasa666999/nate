@@ -38,7 +38,20 @@ extension PreparedTransaction {
             try self.init(convertingTabsIn: snapshot, command: command, tabWidth: tabWidth)
         }
         else if let casing = WordSentenceCase(command) {
-            try self.init(convertingWordCaseIn: snapshot, casing: casing, name: command.rawValue)
+            try self.init(
+                convertingCaseIn: snapshot,
+                usesSingleCaretWholeDocument: false,
+                name: command.rawValue,
+                visit: casing.visit
+            )
+        }
+        else if let casing = BasicTextCase(rawValue: command.rawValue) {
+            try self.init(
+                convertingCaseIn: snapshot,
+                usesSingleCaretWholeDocument: true,
+                name: command.rawValue,
+                visit: casing.visit
+            )
         }
         else if command == .duplicate {
             try self.init(duplicatingTextIn: snapshot)

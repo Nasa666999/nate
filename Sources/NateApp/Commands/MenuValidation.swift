@@ -369,13 +369,24 @@ extension ApplicationController {
             if command.lineEndingTarget != nil {
                 return textTools.task == nil && active?.buffer.isReadOnly == false
             }
+            // 当前正文自己的输入法候选可以先确认，再按新产生的实际选择执行普通大小写。
+            if command.isBasicCaseConversion, textTools.task == nil, let editor = mainWindow?.editor,
+                editor.hasMarkedText(), NSApp.keyWindow?.firstResponder === editor,
+                active?.buffer.isReadOnly == false
+            {
+                return true
+            }
             if command.requiresTextPreparation {
                 guard textTools.task == nil, let (document, _, _) = quickFindContext(),
                     !document.buffer.isReadOnly
                 else {
                     return false
                 }
-                if command.isWordSentenceCase {
+                if command.isBasicCaseConversion || command.isWordSentenceCase {
+                    if command.isBasicCaseConversion, document.buffer.selectionState?.singleStreamRange != nil
+                    {
+                        return true
+                    }
                     return document.buffer.selections.contains { !$0.range.isEmpty }
                 }
                 if command == .duplicate || command == .deleteLines {
