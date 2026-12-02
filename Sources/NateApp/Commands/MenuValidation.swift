@@ -11,6 +11,9 @@ extension ApplicationController {
         guard let id = menuItem.representedObject as? String else {
             return true
         }
+        if id == "openInDefaultApplication" || id == "openParentInTerminal" {
+            return activeSystemFile() != nil
+        }
         if id.hasPrefix("paragraph:") || id.hasPrefix("subword:") || id.hasPrefix("pageEdge:")
             || EditorCommand(rawValue: id)?.wrappedLineEdge != nil
         {

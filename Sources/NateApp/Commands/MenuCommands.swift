@@ -54,6 +54,7 @@ extension ApplicationController: NSMenuItemValidation {
             ("打开…", "open", "o"), ("立即保存", "save", "s"),
             ("另存为…", "saveAs", "S"), ("保存副本…", "saveCopy", ""), ("全部保存", "saveAll", ""),
             ("重新载入", "reload", ""), ("重命名…", "rename", ""), ("移到废纸篓…", "trash", ""),
+            ("用默认应用打开", "openInDefaultApplication", ""), ("在终端打开所在目录", "openParentInTerminal", ""),
             ("关闭", "close", "w"), ("关闭全部", "closeAll", ""), ("关闭其他", "closeOthers", ""),
             ("关闭未修改文档", "closeClean", ""), ("关闭非固定文档", "closeUnpinned", ""),
             ("恢复最近关闭", "reopenClosed", "T"), ("保存会话…", "saveSession", ""), ("打开会话…", "openSession", ""),

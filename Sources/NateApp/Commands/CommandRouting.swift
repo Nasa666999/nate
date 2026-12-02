@@ -286,6 +286,8 @@ extension ApplicationController {
                 }
             }
         case "closeAll", "closeOthers", "closeClean", "closeUnpinned": closeGroup(id)
+        case "openInDefaultApplication", "openParentInTerminal":
+            openDocumentWithSystem(id)
         case "reopenClosed":
             Task {
                 await reopenClosed()
