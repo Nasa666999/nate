@@ -137,6 +137,26 @@ public struct DirectoryComparisonFile: Sendable {
         return loaded
     }
 
+    /// 业务作用：无法可靠解码时，用同一份原目录证据读取完整文件原字节供比较。
+    /// 参数说明:
+    /// - maximumBytes: 本次原始字节对照允许读取的最大单侧容量。
+    /// - permit: 原目录结果仍持有的读取资格。
+    /// 返回：受父目录锚定的真实稳定内容。路径变化、取消或超限时抛错。
+    public func readBytes(maximumBytes: Int, permit: @Sendable () -> Bool) throws -> Data {
+        try verifyRoot(permit: permit)
+        let data = try withVerifiedParent(permit: permit) { parent in
+            try FileStorage.readEvidence(
+                url,
+                collectBytes: true,
+                maximumBytes: maximumBytes,
+                directory: parent,
+                permit: permit
+            ).data
+        }
+        try verifyRoot(permit: permit)
+        return data
+    }
+
     /// 业务作用：比较已配对的常规文件内容，块读取与实际文件描述符绑定并防止链接或管道代入。
     /// 参数说明:
     /// - other: 对面的普通文件。

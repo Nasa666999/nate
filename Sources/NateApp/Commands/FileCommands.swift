@@ -14,6 +14,7 @@ extension ApplicationController {
     /// - placement: Finder 或命令行整组请求的窗口意图，优先采用组内窗口。
     /// - activateOnOpen: 是否在读取完成后立即激活；异步结果导航可先建立后台标签再复验自己的焦点权限。
     /// - comparisonFile: 文件夹比较捕获的已锚定普通文件，提供时沿原证据读取。
+    /// - reportError: 比较入口可接收仍有发布权的实际读取错误，用于区分解码失败和路径不可用。
     /// - permit: 主执行域中的发布权限，失效时不添加标签、改变焦点或发布迟到错误。
     /// 返回：实际打开的文档；无效 URL 在类型探测前拒绝，失败返回空，不误用先前活动标签。
     @discardableResult
@@ -25,6 +26,7 @@ extension ApplicationController {
         placement: FileOpenPlacement? = nil,
         activateOnOpen: Bool = true,
         comparisonFile: DirectoryComparisonFile? = nil,
+        reportError: ((any Error) -> Void)? = nil,
         permit: @MainActor () -> Bool = {
             true
         }
@@ -177,6 +179,7 @@ extension ApplicationController {
                 return nil
             }
             if !activateOnOpen {
+                reportError?(error)
                 window?.status.stringValue = "无法打开结果文件：" + error.localizedDescription
                 return nil
             }

@@ -197,6 +197,9 @@ extension ApplicationController {
                     session.controller.setMessage("比较中的文件已变化。保存后可重新比较目录。")
                 }
             }
+            else {
+                session.controller.setMessage("已打开原始字节比较 · " + row.relativePath)
+            }
         }
     }
 }

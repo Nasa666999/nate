@@ -19,7 +19,7 @@ final class DocumentComparisonRuntime {
     init() {}
 }
 
-private enum ComparisonSource {
+enum ComparisonSource {
     case document(WorkspaceDocument)
     case file(URL)
     case directoryFile(DirectoryComparisonFile)
@@ -155,20 +155,53 @@ extension ApplicationController {
                     && self.mainWindow === origin && self.isWorkspaceWindowAvailable(origin)
                     && !origin.hasMarkedEditorInput && permit()
             }
-            // 左右来源各有正常打开证据，任一返回仍须复验原窗口和新请求代次。
-            guard let original = await self.resolveComparisonSource(left, in: origin, permit: permitted),
-                permitted(),
-                let revised = await self.resolveComparisonSource(right, in: origin, permit: permitted),
-                permitted()
-            else {
+            do {
+                // 左右来源各有正常打开证据，任一返回仍须复验原窗口和新请求代次。
+                guard
+                    let original = try await self.resolveComparisonSource(
+                        left,
+                        in: origin,
+                        permit: permitted
+                    ),
+                    permitted(),
+                    let revised = try await self.resolveComparisonSource(
+                        right,
+                        in: origin,
+                        permit: permitted
+                    ),
+                    permitted()
+                else {
+                    if permitted() {
+                        failure = "未能取得两侧可编辑文本。 " + origin.status.stringValue
+                        runtime.failure = failure
+                    }
+                    return
+                }
+                opened = self.openLiveComparison(original: original, revised: revised)
+                failure = opened == nil ? "未能建立比较编辑窗口。" : nil
+            }
+            catch is FileDecodingFailure {
+                // 只有确知为解码失败时才尝试原字节范围，读取或路径权威失效不能用另一入口绕过。
+                guard permitted() else {
+                    return
+                }
+                do {
+                    try await self.openRawFileComparison(left, right, in: origin, permit: permitted)
+                    failure = nil
+                }
+                catch {
+                    if permitted() {
+                        failure = "原始字节比较未完成：" + error.localizedDescription
+                        runtime.failure = failure
+                    }
+                }
+            }
+            catch {
                 if permitted() {
-                    failure = "未能取得两侧可编辑文本。 " + origin.status.stringValue
+                    failure = "比较未完成：" + error.localizedDescription
                     runtime.failure = failure
                 }
-                return
             }
-            opened = self.openLiveComparison(original: original, revised: revised)
-            failure = opened == nil ? "未能建立比较编辑窗口。" : nil
         }
         origin.status.stringValue = "正在读取两侧文件，可在工具菜单取消。"
     }
@@ -178,27 +211,40 @@ extension ApplicationController {
     /// - source: 比较要使用的一个来源。
     /// - window: 原窗口，后台打开不能抢占焦点。
     /// - permit: 仍可读取和登记本次所选文件的权限。
-    /// 返回：唯一可编辑来源，缺失、关闭或过期时为空。
+    /// 返回：唯一可编辑来源，缺失、关闭或过期时为空。确知解码失败时交给原字节比较。
     private func resolveComparisonSource(
         _ source: ComparisonSource,
         in window: EditorWindow,
         permit: @MainActor () -> Bool
-    ) async -> WorkspaceDocument? {
+    ) async throws -> WorkspaceDocument? {
+        var decodingFailure: FileDecodingFailure?
+        let file: WorkspaceDocument?
         switch source {
         case .document(let document):
             return permit() && !document.closing && documents.contains(where: { $0 === document })
                 ? document : nil
         case .file(let url):
-            return await openFile(url, in: window, activateOnOpen: false, permit: permit)
+            file = await openFile(
+                url,
+                in: window,
+                activateOnOpen: false,
+                reportError: { decodingFailure = $0 as? FileDecodingFailure },
+                permit: permit
+            )
         case .directoryFile(let source):
-            return await openFile(
+            file = await openFile(
                 source.url,
                 in: window,
                 activateOnOpen: false,
                 comparisonFile: source,
+                reportError: { decodingFailure = $0 as? FileDecodingFailure },
                 permit: permit
             )
         }
+        if let decodingFailure {
+            throw decodingFailure
+        }
+        return file
     }
 
     /// 业务作用：取消先收回比较结果的呈现资格，系统读取即使晚到也无法更新窗格。

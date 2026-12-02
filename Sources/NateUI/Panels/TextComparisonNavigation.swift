@@ -124,6 +124,12 @@ extension TextComparisonWindow {
     /// 参数说明: 无。
     /// 返回：完整比较统计及当前导航位置进入可访问标签。
     func updateSummary() {
+        if showsBytePreview {
+            summary.stringValue =
+                comparison.hunks.isEmpty
+                ? "当前字节预览相同" : "当前预览包含 \(comparison.hunks.count) 处十六进制差异"
+            return
+        }
         if comparison.hunks.isEmpty {
             summary.stringValue = "两侧正文相同，包含全部实际换行；文件编码与 BOM 见下方说明。"
         }

@@ -8,6 +8,7 @@ public final class TextComparisonWindow: NSWindowController, NSWindowDelegate, N
     public let comparison: TextComparison
     public let originalEditor: EditorView
     public let revisedEditor: EditorView
+    let showsBytePreview: Bool
     public let originalScroll = NSScrollView()
     public let revisedScroll = NSScrollView()
     let split = NSSplitView()
@@ -47,8 +48,9 @@ public final class TextComparisonWindow: NSWindowController, NSWindowDelegate, N
     /// - revisedMarks: 绑定右侧独立正文的完整变更颜色计划。
     /// - originalTitle: 左侧完整来源说明。
     /// - revisedTitle: 右侧完整来源说明。
-    /// - formatDetail: 两侧编码、BOM 和换行规则的独立说明。
+    /// - formatDetail: 两侧格式或实际原字节预览范围的独立说明。
     /// - font: 两侧共同采用的正文等宽字体。
+    /// - showsBytePreview: 是否展示固定原字节对齐生成的十六进制上下文。
     /// 返回：全部证据可发布时建立独立窗口，失效计划或非只读来源拒绝呈现。
     public init(
         original: DocumentBuffer,
@@ -59,7 +61,8 @@ public final class TextComparisonWindow: NSWindowController, NSWindowDelegate, N
         originalTitle: String,
         revisedTitle: String,
         formatDetail: String,
-        font: NSFont
+        font: NSFont,
+        showsBytePreview: Bool = false
     ) throws {
         // 比较窗口不借用工作区编辑器或可写缓冲区，输入、复制和导航保持独立控制身份。
         guard original !== revised, original.isReadOnly, revised.isReadOnly else {
@@ -68,6 +71,7 @@ public final class TextComparisonWindow: NSWindowController, NSWindowDelegate, N
         try original.commitMarks(originalMarks)
         try revised.commitMarks(revisedMarks)
         self.comparison = comparison
+        self.showsBytePreview = showsBytePreview
         originalEditor = EditorView(document: original)
         revisedEditor = EditorView(document: revised)
         let native = NSWindow(
@@ -94,7 +98,7 @@ public final class TextComparisonWindow: NSWindowController, NSWindowDelegate, N
         ] {
             editor.font = font
             editor.wrapLines = false
-            editor.showSymbols = true
+            editor.showSymbols = !showsBytePreview
             editor.usesDefaultKeyboardRoutes = false
             editor.setAccessibilityLabel(label)
             scroll.hasVerticalScroller = true
@@ -168,7 +172,10 @@ public final class TextComparisonWindow: NSWindowController, NSWindowDelegate, N
         let titles = NSStackView(views: [listTitle, captions])
         titles.spacing = 8
         captions.widthAnchor.constraint(equalTo: titles.widthAnchor, constant: -204).isActive = true
-        let detail = Self.caption(formatDetail + " · 真实换行参与比较；窗口内容不会写回源文件。")
+        let detail = Self.caption(
+            formatDetail
+                + (showsBytePreview ? " · -- 表示此侧缺少对应字节。" : " · 真实换行参与比较。窗口内容不会写回源文件。")
+        )
         summary.setAccessibilityLabel("比较结果和当前变更")
         let root = NSStackView(views: [controls, titles, area, summary, detail])
         root.orientation = .vertical
