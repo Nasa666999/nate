@@ -159,6 +159,62 @@ extension LineLayout {
         return expected
     }
 
+    /// 业务作用：以完整表情的实际原生列数复验混排软换行，字形宽度相同时仍保留两个原文跨度。
+    /// 参数说明:
+    /// - advance: 两类表情均已复验的完整字形步距。
+    /// - expected: 先前已确认的每行字形数及真实行距，初次测量为空。
+    /// 返回：每条原生视觉行及整簇插入点均符合时提供网格，任何拆簇或行高差异均为空。
+    func emoticonClusterWrapping(advance: CGFloat, expected: WrappedASCIIGeometry?) -> WrappedASCIIGeometry? {
+        guard unavailableReason == nil, orderedPositions, orderedHeights, let first = nativeLines.first,
+            advance.isFinite, advance > 0
+        else {
+            return nil
+        }
+        let top = expected?.firstTop ?? first.bounds.minY
+        let bottom = expected?.firstBottom ?? first.bounds.maxY
+        let pitch = expected?.pitch ?? ((nativeLines.dropFirst().first?.bounds.minY ?? 0) - top)
+        guard pitch.isFinite, pitch > 0, bottom > top else {
+            return nil
+        }
+        var clusters = content.rendered.string.makeIterator()
+        var offset = 0
+        var columns = expected?.columns
+        for (index, row) in nativeLines.enumerated() {
+            let y = CGFloat(index) * pitch
+            guard row.lower == offset, row.upper > offset,
+                abs(row.bounds.minY - top - y) < 0.04, abs(row.bounds.maxY - bottom - y) < 0.04
+            else {
+                return nil
+            }
+            var cells = 0
+            while offset < row.upper {
+                // 原生行的 UTF-16 边界可能落在肤色内部，只有逐个完整簇到达真实行尾才接受该视觉断点。
+                guard let cluster = clusters.next() else {
+                    return nil
+                }
+                let units = cluster.utf16.count
+                guard units == 2 || units == 4, offset + units <= row.upper,
+                    abs(row.caret(at: offset).minX - CGFloat(cells) * advance) < 0.04
+                else {
+                    return nil
+                }
+                cells += 1
+                offset += units
+            }
+            let rowColumns = columns ?? cells
+            guard abs(row.caret(at: offset).minX - CGFloat(cells) * advance) < 0.04,
+                cells == rowColumns || (index == nativeLines.count - 1 && cells < rowColumns)
+            else {
+                return nil
+            }
+            columns = rowColumns
+        }
+        guard let columns, columns > 0, offset == characterCount, clusters.next() == nil else {
+            return nil
+        }
+        return WrappedASCIIGeometry(columns: columns, pitch: pitch, firstTop: top, firstBottom: bottom)
+    }
+
     /// 业务作用：每个原生视口都确认同一软换行步距和完整顺序，只有证明一致才可沿纵向平移。
     /// 参数说明:
     /// - advance: 当前字体已确认的单字形横向间距。

@@ -25,6 +25,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
     private let hanFont: NativeHanLineFont?
     private let markedKana: PlainHanLine?
     private let emoticonUnits: Int?
+    private let skinToneClusters: EmoticonClusterLine?
     private let fixedByteWidth: Int
     let rowCount: Int
     private var rows: Range<Int>
@@ -47,7 +48,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
         publishedCoverage?.bytes ?? native.range
     }
     var characterCount: Int {
-        wordIndex?.characterCount ?? range.count / fixedByteWidth
+        wordIndex?.characterCount ?? skinToneClusters?.characterCount ?? range.count / fixedByteWidth
     }
     var width: CGFloat {
         if wordIndex?.hebrewMetrics != nil {
@@ -245,6 +246,9 @@ final class WrappedASCIIWindow: VisualLineProjection {
         let includesSkinTone =
             needsEmoticonProof && !independent && snapshot.text.containsOnlyEmoticonSkinTones(in: range)
         let emoticonUnits = independent ? 2 : includesSkinTone ? 4 : nil
+        let skinToneClusters =
+            needsEmoticonProof && emoticonUnits == nil
+            ? EmoticonClusterLine(text: snapshot.text, range: range) : nil
         let emoticonAdvance = emoticonUnits.flatMap { units in
             NativeEmoticonGeometry.advance(
                 font: actual,
@@ -253,9 +257,14 @@ final class WrappedASCIIWindow: VisualLineProjection {
             )
             .map { $0 / CGFloat(units) }
         }
+        let mixedEmoticonAdvance =
+            skinToneClusters == nil
+            ? nil
+            : NativeEmoticonGeometry.advance(font: actual, appearance: appearance, source: .mixedSkinTones)
         // 原生彩色字形按完整簇验证，只有确认整簇步距后才能按 UTF-16 单元换算实际列数。
         guard emoticonUnits == nil || emoticonAdvance != nil,
-            let advance = emoticonAdvance ?? hebrew.map({ CGFloat($0.letterAdvance) })
+            skinToneClusters == nil || mixedEmoticonAdvance != nil,
+            let advance = emoticonAdvance ?? mixedEmoticonAdvance ?? hebrew.map({ CGFloat($0.letterAdvance) })
                 ?? (mixed == nil ? han?.advance : nil)
                     ?? NativeMonospaceGeometry.uniformAdvance(actual, appearance: appearance),
             hebrew != nil || containerWidth / advance <= 8192,
@@ -295,6 +304,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
         }
         let byteWidth = emoticonUnits != nil ? 2 : (han == nil ? 1 : 3)
         let total = wordIndex?.characterCount ?? range.count / byteWidth
+        let totalColumns = skinToneClusters?.glyphCount ?? total
         let sample: ByteRange
         let expected: WrappedASCIIGeometry?
         let indexedRows: [ByteRange]?
@@ -386,6 +396,17 @@ final class WrappedASCIIWindow: VisualLineProjection {
             indexedRows = [first]
             expected = grid
         }
+        else if let skinToneClusters {
+            let glyphs = min(skinToneClusters.glyphCount, max(1, Int(containerWidth / advance)) * 4)
+            guard let end = skinToneClusters.character(atGlyph: glyphs),
+                let byte = skinToneClusters.byte(at: end)
+            else {
+                return nil
+            }
+            sample = ByteRange(range.lower, byte)
+            indexedRows = nil
+            expected = nil
+        }
         else {
             guard emoticonUnits != nil || han != nil || snapshot.text.isAlphanumericASCII(in: range) else {
                 return nil
@@ -462,6 +483,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
                 confirmedRows: coverage?.rows,
                 halfwidthKanaMarks: markedKana?.containsHalfwidthKanaMarks == true,
                 emoticonUnits: emoticonUnits,
+                variableEmoticonUnits: skinToneClusters != nil,
                 expected: expected
             ) {
                 verified = (candidate, geometry)
@@ -487,12 +509,22 @@ final class WrappedASCIIWindow: VisualLineProjection {
         hanFont = renderingHan
         self.markedKana = markedKana
         self.emoticonUnits = emoticonUnits
+        self.skinToneClusters = skinToneClusters
         fixedByteWidth = byteWidth
-        rowCount = wordIndex?.rowCount ?? (total - 1) / metrics.columns + 1
+        rowCount = wordIndex?.rowCount ?? (totalColumns - 1) / metrics.columns + 1
         // 只有末行也属于固定列边界时可复用试样窗口，避免将试样截断处冒用为完整长行的真实行末。
-        let sampleCharacters = sampleRange.count / byteWidth
-        let completeSample = sampleRows != nil || sampleCharacters.isMultiple(of: metrics.columns)
-        rows = completeSample ? 0..<(sampleRows?.count ?? sampleCharacters / metrics.columns) : 0..<0
+        let sampleColumns: Int
+        if let skinToneClusters {
+            guard let count = skinToneClusters.glyphColumn(at: sampleRange.count / 2) else {
+                return nil
+            }
+            sampleColumns = count
+        }
+        else {
+            sampleColumns = sampleRange.count / byteWidth
+        }
+        let completeSample = sampleRows != nil || sampleColumns.isMultiple(of: metrics.columns)
+        rows = completeSample ? 0..<(sampleRows?.count ?? sampleColumns / metrics.columns) : 0..<0
         self.native = native
         publishedCoverage = coverage
         if !completeSample {
@@ -664,8 +696,8 @@ final class WrappedASCIIWindow: VisualLineProjection {
             return characterCount
         }
         let base = native.originUTF16 - lineOriginUTF16
-        if let emoticonUnits {
-            return base + emoticonHit(in: line - rows.lowerBound, x: point.x, units: emoticonUnits)
+        if emoticonUnits != nil || skinToneClusters != nil {
+            return emoticonHit(in: line - rows.lowerBound, x: point.x).map { base + $0 } ?? 0
         }
         let hit = native.character(at: NSPoint(x: point.x, y: point.y - offsetY))
         return base + kanaHit(hit, in: line - rows.lowerBound, x: point.x)
@@ -678,26 +710,19 @@ final class WrappedASCIIWindow: VisualLineProjection {
     /// 返回：经原生确认的光标坐标；窗口无法验证时返回空矩形。
     func caret(at local: Int, downstream: Bool) -> NSRect {
         let bounded = min(characterCount, max(0, local))
-        let position = bounded - bounded % (emoticonUnits ?? 1)
+        let position =
+            skinToneClusters?.boundary(at: bounded, forward: false)
+            ?? bounded - bounded % (emoticonUnits ?? 1)
         guard let byte = byte(at: position) else {
             return .zero
         }
         if byte <= renderedRange.lower || byte >= renderedRange.upper || unavailableReason != nil {
-            let row: Int
-            let prev: Int
-            if let wordIndex {
-                guard let first = wordIndex.row(at: byte, downstream: false),
-                    let last = wordIndex.row(at: byte, downstream: true)
-                else {
-                    unavailableReason = "超长软换行缺少当前光标的真实原字节断点。"
-                    return .zero
-                }
-                prev = first
-                row = last
-            }
+            // 上游及下游必须从同一原字形端点定位，缺少实际断点时不能保持旧窗口的光标。
+            guard let prev = visualRow(containing: position, downstream: false),
+                let row = visualRow(containing: position, downstream: true)
             else {
-                row = min(rowCount - 1, position / metrics.columns)
-                prev = position > 0 && position.isMultiple(of: metrics.columns) ? max(0, row - 1) : row
+                unavailableReason = "超长软换行缺少当前光标的真实原字节断点。"
+                return .zero
             }
             project(covering: prev...row)
         }
@@ -722,6 +747,14 @@ final class WrappedASCIIWindow: VisualLineProjection {
             }
             return wordIndex.row(at: byte, downstream: downstream)
         }
+        if let skinToneClusters {
+            let boundary = skinToneClusters.boundary(at: offset, forward: false)
+            guard let column = skinToneClusters.glyphColumn(at: boundary) else {
+                return nil
+            }
+            let position = downstream ? column : max(0, column - 1)
+            return min(rowCount - 1, position / metrics.columns)
+        }
         let boundary = offset - offset % (emoticonUnits ?? 1)
         let position = downstream ? boundary : max(0, boundary - 1)
         return min(rowCount - 1, position / metrics.columns)
@@ -738,9 +771,16 @@ final class WrappedASCIIWindow: VisualLineProjection {
         guard unavailableReason == nil, x.isFinite, let local = native.visualCaret(in: nativeRow, x: x) else {
             return nil
         }
-        let offset =
-            emoticonUnits.map { emoticonHit(in: nativeRow, x: x, units: $0) }
-            ?? kanaHit(local.offset, in: nativeRow, x: x)
+        let offset: Int
+        if emoticonUnits != nil || skinToneClusters != nil {
+            guard let cluster = emoticonHit(in: nativeRow, x: x) else {
+                return nil
+            }
+            offset = cluster
+        }
+        else {
+            offset = kanaHit(local.offset, in: nativeRow, x: x)
+        }
         return LineVisualCaret(
             offset: native.originUTF16 - lineOriginUTF16 + offset,
             atLeadingEdge: offset == local.offset
@@ -752,14 +792,39 @@ final class WrappedASCIIWindow: VisualLineProjection {
     /// 参数说明:
     /// - rowIndex: 当前已核对原生窗口中的视觉行号。
     /// - x: 相对本逻辑行起点的横向像素。
-    /// - units: 当前每个完整表情占用的 UTF-16 单元数。
-    /// 返回：同一原生视觉行内距离最近的合法 UTF-16 端点。
-    private func emoticonHit(in rowIndex: Int, x: CGFloat, units: Int) -> Int {
+    /// 返回：同一原生视觉行内距离最近的合法 UTF-16 端点，无法确认完整字形时为空。
+    private func emoticonHit(in rowIndex: Int, x: CGFloat) -> Int? {
+        guard native.nativeLines.indices.contains(rowIndex) else {
+            return nil
+        }
         let row = native.nativeLines[rowIndex]
-        let cells = (row.upper - row.lower) / units
-        let column = Int(min(CGFloat(cells), max(0, floor(x / (advance * CGFloat(units))))))
-        let first = row.lower + column * units
-        let last = min(row.upper, first + units)
+        let first: Int
+        let last: Int
+        if let skinToneClusters {
+            let base = native.originUTF16 - lineOriginUTF16
+            guard let start = skinToneClusters.glyphColumn(at: base + row.lower),
+                let end = skinToneClusters.glyphColumn(at: base + row.upper)
+            else {
+                return nil
+            }
+            let column = start + Int(min(CGFloat(end - start), max(0, floor(x / advance))))
+            guard let begin = skinToneClusters.character(atGlyph: column),
+                let upper = skinToneClusters.character(atGlyph: min(end, column + 1))
+            else {
+                return nil
+            }
+            first = begin - base
+            last = upper - base
+        }
+        else if let units = emoticonUnits {
+            let cells = (row.upper - row.lower) / units
+            let column = Int(min(CGFloat(cells), max(0, floor(x / (advance * CGFloat(units))))))
+            first = row.lower + column * units
+            last = min(row.upper, first + units)
+        }
+        else {
+            return nil
+        }
         return abs(x - row.caret(at: first).minX) <= abs(x - row.caret(at: last).minX) ? first : last
     }
 
@@ -1046,6 +1111,9 @@ final class WrappedASCIIWindow: VisualLineProjection {
     /// - character: 当前逻辑行内的 UTF-16 相对位置。
     /// 返回：同一完整逻辑行的绝对原字节端点，无效位置为空。
     private func byte(at character: Int) -> Int? {
+        if let skinToneClusters {
+            return skinToneClusters.byte(at: character)
+        }
         guard (0...characterCount).contains(character), character.isMultiple(of: emoticonUnits ?? 1) else {
             return nil
         }
@@ -1067,8 +1135,9 @@ final class WrappedASCIIWindow: VisualLineProjection {
             unavailableReason = nil
             return
         }
+        let maximumUnitsPerRow = metrics.columns * (skinToneClusters == nil ? 1 : 4)
         let maximum =
-            wordIndex == nil ? EditorNativeLayoutPolicy.maximumWindowCharacters / metrics.columns : 4096
+            wordIndex == nil ? EditorNativeLayoutPolicy.maximumWindowCharacters / maximumUnitsPerRow : 4096
         let needed = requested.count
         guard needed <= maximum else {
             unavailableReason = "超长软换行的视口超过 65536 个字形的容量，已暂停当前呈现。"
@@ -1098,6 +1167,20 @@ final class WrappedASCIIWindow: VisualLineProjection {
             }
             indexedRows = planned
             segment = ByteRange(start.lower, end.upper)
+        }
+        else if let skinToneClusters {
+            // 混排视觉行按字形数断开，须回到原文索引取得完整簇之间的字节界线。
+            guard let start = skinToneClusters.character(atGlyph: first * metrics.columns),
+                let end = skinToneClusters.character(
+                    atGlyph: min(skinToneClusters.glyphCount, last * metrics.columns)
+                ),
+                let lower = skinToneClusters.byte(at: start), let upper = skinToneClusters.byte(at: end)
+            else {
+                unavailableReason = "超长软换行缺少完整表情的原字节断点。"
+                return
+            }
+            indexedRows = nil
+            segment = ByteRange(lower, upper)
         }
         else {
             indexedRows = nil
@@ -1181,6 +1264,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
                 },
                 halfwidthKanaMarks: markedKana?.containsHalfwidthKanaMarks == true,
                 emoticonUnits: emoticonUnits,
+                variableEmoticonUnits: skinToneClusters != nil,
                 expected: metrics
             ) != nil {
                 verified = candidate
@@ -1298,6 +1382,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
     /// - confirmedRows: 本片段中待确认的局部视觉行号，附加原文只参与排版。
     /// - halfwidthKanaMarks: 当前原始正文含已确认的半角假名单附标。
     /// - emoticonUnits: 需要按完整表情复验时提供已确认的 UTF-16 单元数。
+    /// - variableEmoticonUnits: 当独立表情和肤色组合均存在，按实际字形数核对行边界。
     /// - expected: 首个已接受窗口的既有几何，为空时从当前真实布局取得。
     /// 返回：候选完全匹配时提供可发布的真实原生几何。
     private static func measured(
@@ -1308,8 +1393,12 @@ final class WrappedASCIIWindow: VisualLineProjection {
         confirmedRows: Range<Int>? = nil,
         halfwidthKanaMarks: Bool = false,
         emoticonUnits: Int? = nil,
+        variableEmoticonUnits: Bool = false,
         expected: WrappedASCIIGeometry?
     ) -> WrappedASCIIGeometry? {
+        if variableEmoticonUnits {
+            return candidate.emoticonClusterWrapping(advance: advance, expected: expected)
+        }
         if let wordIndex, wordIndex.usesAdjacentHanAndHangul {
             guard let indexedRows, let confirmedRows, let expected else {
                 return nil
