@@ -362,6 +362,10 @@ extension ApplicationController {
                 else {
                     return false
                 }
+                if command == .joinLines {
+                    return document.buffer.selectionState?.selectedLineJoinRange(in: document.buffer.text)
+                        != nil
+                }
                 return document.buffer.selectionState?.singleStreamRange != nil
             }
             if command.isSelectionMask {

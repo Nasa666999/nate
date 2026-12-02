@@ -29,7 +29,7 @@ public enum TextCommand: String, Sendable, CaseIterable {
     /// 返回：实际空白转换命令使用单个普通选择入口时为真。
     public var isLineWhitespaceConversion: Bool {
         switch self {
-        case .trimLeading, .trimTrailing, .trimBoth, .eolToSpaces, .trimAndEOLToSpaces:
+        case .trimLeading, .trimTrailing, .trimBoth, .eolToSpaces, .trimAndEOLToSpaces, .joinLines:
             return true
         default:
             return false
@@ -146,7 +146,7 @@ extension DocumentBuffer {
     /// - command: 用户选择的具体转换。
     /// - tabWidth: 当前语言的视觉 Tab 停靠间距。
     /// - indentWithTabs: 增加缩进是否使用真实 Tab，空格方式使用完整停靠间距。
-    /// 返回：实际变更形成一个事务，显式换行转换覆盖全文并保留原行内容的锚点。
+    /// 返回：实际变更形成一个事务，显式行尾格式转换覆盖全文并保留原行内容的锚点。
     public func perform(_ command: TextCommand, tabWidth: Int = 4, indentWithTabs: Bool = false) throws {
         if command.isSelectionMask {
             try maskSelection(command)
@@ -185,7 +185,7 @@ extension DocumentBuffer {
         let width = max(1, tabWidth)
         let lineCommands: Set<TextCommand> = [
             .removeEmpty, .removeBlank,
-            .joinLines, .sortAscending, .sortDescending, .sortIgnoringCase, .sortNumeric, .sortLength,
+            .sortAscending, .sortDescending, .sortIgnoringCase, .sortNumeric, .sortLength,
             .reverseLines, .shuffleLines, .uniqueLines, .uniqueAdjacent, .deleteLines, .indent, .outdent,
         ]
         var ranges = selections.map(\.range)
@@ -265,7 +265,7 @@ public enum TextTransforms {
     /// - text: 固定输入片段。
     /// - tabWidth: Tab 视觉停靠间距。
     /// - indentWithTabs: 增加缩进使用真实 Tab，其它转换仍按实际停靠间距处理。
-    /// 返回：完整转换文本，不触碰磁盘或文档历史；行排序超量或换行边界无法完整保持时失败。
+    /// 返回：完整转换文本，不触碰磁盘或文档历史，范围、容量或行尾边界无效时失败。
     public static func apply(
         _ command: TextCommand,
         to text: String,
@@ -278,11 +278,14 @@ public enum TextTransforms {
             }.joined()
         }
         if command.requiresTextPreparation {
-            let selection = try SelectionState(selections: [TextSelection(anchor: 0, head: 0)])
+            let source = PieceTree(text)
+            let selection = try SelectionState(
+                selections: [TextSelection(anchor: 0, head: command == .joinLines ? source.byteCount : 0)]
+            )
             let snapshot = DocumentSnapshot(
                 id: UUID(),
                 revision: 0,
-                text: PieceTree(text),
+                text: source,
                 selectionState: selection,
                 selectionGeneration: UUID()
             )
@@ -356,7 +359,6 @@ public enum TextTransforms {
                     $0 == " " || $0 == "\t"
                 }
             }
-        case .joinLines: return rows.map(\.body).joined(separator: " ")
         case .duplicate:
             return text + (text.hasSuffix("\n") || text.hasSuffix("\r") ? "" : defaultEnding) + text
         case .deleteLines: return ""

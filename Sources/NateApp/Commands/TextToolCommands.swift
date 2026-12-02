@@ -64,6 +64,13 @@ extension ApplicationController {
             window.status.stringValue = "空白转换需要单个普通光标或连续选区。"
             return nil
         }
+        // 合并行的权限来自真实跨行选择，强制发送菜单和宏也不能借用全文转换规则。
+        if command == .joinLines,
+            document.buffer.selectionState?.selectedLineJoinRange(in: document.buffer.text) == nil
+        {
+            window.status.stringValue = "请先选中至少两条需要合并的物理行。"
+            return nil
+        }
         // 更早的正文准备不能从同一快照抢先发布并改变本次转换的原文或选区。
         cancelLineSort()
         cancelColumnInsertion()

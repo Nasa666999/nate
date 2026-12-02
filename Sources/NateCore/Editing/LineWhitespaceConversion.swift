@@ -1,5 +1,28 @@
 import Foundation
 
+extension SelectionState {
+    /// 业务作用：只授权跨越至少两条物理行的普通选区合并，保留末参与行自己的结束符。
+    /// 参数说明:
+    /// - text: 选择所属的不可变原正文。
+    /// 返回：首参与行行首至末参与行正文末的原字节范围，光标、单行和无法证明的来源为空。
+    public func selectedLineJoinRange(in text: PieceTree) -> ByteRange? {
+        // 无真实跨行选择或来源不是普通正文时，不能采用换行转空格的默认全文范围。
+        guard let selection = singleStreamRange, !selection.isEmpty,
+            text.isBoundary(selection.lower), text.isBoundary(selection.upper)
+        else {
+            return nil
+        }
+        let rows = LineIndentationEdits.rows(for: selection, in: text)
+        guard rows.lowerBound < rows.upperBound else {
+            return nil
+        }
+        return ByteRange(
+            text.lineStart(rows.lowerBound),
+            text.lineRange(rows.upperBound, includeEnding: false).upper
+        )
+    }
+}
+
 extension PreparedTransaction {
     /// 业务作用：按命令选择实际正文转换计划，统一菜单、宏和内核的原文范围及撤销语义。
     /// 参数说明:
@@ -22,7 +45,7 @@ extension PreparedTransaction {
     /// 业务作用：在明确的行范围裁剪 ASCII 空格和 Tab，或在明确的字节范围把物理行尾变成空格。
     /// 参数说明:
     /// - snapshot: 带一个普通选择及原文格式的固定快照。
-    /// - command: 当前裁剪、换行转空格或复合命令。
+    /// - command: 当前裁剪、合并行、换行转空格或复合命令。
     /// 返回：所有空白及物理行尾差异共用一个事务，失去选择或预算时保留原文。
     init(convertingLineWhitespaceIn snapshot: DocumentSnapshot, command: TextCommand) throws {
         let text = snapshot.text
@@ -32,8 +55,19 @@ extension PreparedTransaction {
         else {
             throw NateError.message("空白转换需要单个普通光标或连续选区。")
         }
-        let range = selected.isEmpty ? ByteRange(0, text.byteCount) : selected
-        let joinsEndings = command == .eolToSpaces || command == .trimAndEOLToSpaces
+        let range: ByteRange
+        if command == .joinLines {
+            // 合并行只改选定行之间的分隔，原选择未跨行时不授权任何替换。
+            guard let joined = snapshot.selectionState?.selectedLineJoinRange(in: text) else {
+                try self.init(snapshot: snapshot, edits: [], name: command.rawValue)
+                return
+            }
+            range = joined
+        }
+        else {
+            range = selected.isEmpty ? ByteRange(0, text.byteCount) : selected
+        }
+        let joinsEndings = command == .eolToSpaces || command == .trimAndEOLToSpaces || command == .joinLines
         if joinsEndings {
             for endpoint in [range.lower, range.upper] {
                 // CRLF 只允许作为完整物理结束符处理。半个结束符不能授权删除自己的相邻字节。
