@@ -76,7 +76,7 @@ extension EditorView {
             drawIndentationGuides(in: layout, line: line, y: y, frame: &guides, context: context)
             drawModificationIndicators(in: layout, y: y, frame: &modifications, context: context)
             if showSymbols {
-                drawSymbols(layout: layout, y: y)
+                drawSymbols(layout: layout, line: line, y: y)
             }
             if composition == nil && caretVisible && window?.firstResponder === self
                 && layout.unavailableReason == nil
