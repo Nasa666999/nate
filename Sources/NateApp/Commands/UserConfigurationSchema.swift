@@ -11,6 +11,7 @@ enum UserConfigurationSchema {
         "incrementalSearch.caseSensitive", "incrementalSearch.wholeWord", "incrementalSearch.highlightAll",
         "incrementalSearch.wrap", "structure.sortByName", "wrapLines", "showSymbols",
         AutomaticCompletionOptions.signaturePreferenceKey,
+        DirectoryMonitoringPreference.key,
     ]
     static let dataLimits: [String: Int] = [
         "editorDisplaySettings": 8192,
@@ -48,7 +49,10 @@ enum UserConfigurationSchema {
         if fields == keys {
             return configuration
         }
-        let beforeLargeDocument = keys.filter { $0 != LargeDocumentSettings.preferenceKey }
+        let beforeDirectoryMonitoring = keys.filter { $0 != DirectoryMonitoringPreference.key }
+        let beforeLargeDocument = beforeDirectoryMonitoring.filter {
+            $0 != LargeDocumentSettings.preferenceKey
+        }
         let beforeSignature = beforeLargeDocument.filter {
             $0 != AutomaticCompletionOptions.signaturePreferenceKey
         }
@@ -56,7 +60,8 @@ enum UserConfigurationSchema {
         let beforeRecoveryPolicy = beforeTabSwitching.filter { $0 != "recoveryStoragePolicy" }
         // 只迁移已发布的完整字段集合，未知字段或其它遗漏不能取得部分发布资格。
         guard source.entries.map(\.key) == keys,
-            fields == beforeLargeDocument || fields == beforeSignature || fields == beforeTabSwitching
+            fields == beforeDirectoryMonitoring || fields == beforeLargeDocument
+                || fields == beforeSignature || fields == beforeTabSwitching
                 || fields == beforeRecoveryPolicy
         else {
             throw NateError.message("用户配置字段集合不受支持，未采用部分设置。")

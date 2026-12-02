@@ -109,6 +109,10 @@ extension ApplicationController {
             menuItem.state = window.isWorkspaceFocusMode ? .on : .off
             return window.canChangeWorkspaceFocusMode
         }
+        if id == "directoryAutoMonitoring" {
+            menuItem.state = directoryMonitoringEnabled() ? .on : .off
+            return !closing
+        }
         if id == "workspaceToolbar" || id == "workspaceWindowOnTop" {
             guard !closing, let window = mainWindow else {
                 return false

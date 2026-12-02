@@ -9,6 +9,12 @@ private struct WorkspaceDirectoryRecord {
     var stamp: DirectoryStamp?
 }
 
+private struct WorkspaceDirectoryRead {
+    let id: UUID
+    let task: Task<Void, Never>
+    var automatic: Bool
+}
+
 @MainActor
 final class DirectoryWorkspaceController {
     weak var application: ApplicationController?
@@ -21,8 +27,9 @@ final class DirectoryWorkspaceController {
     private(set) var root: URL?
     private var generation = UUID()
     private var records: [Data: WorkspaceDirectoryRecord] = [:]
-    private var requests: [Data: (UUID, Task<Void, Never>)] = [:]
+    private var requests: [Data: WorkspaceDirectoryRead] = [:]
     private var monitor: Task<Void, Never>?
+    private var automaticMonitoring: Bool
     private(set) var openTask: Task<Void, Never>?
     private var openGeneration = UUID()
     private var restoredTree: SidebarDirectorySnapshot?
@@ -60,6 +67,7 @@ final class DirectoryWorkspaceController {
     init(application: ApplicationController, window: EditorWindow) {
         self.application = application
         self.window = window
+        automaticMonitoring = application.directoryMonitoringEnabled()
         window.directoryPanel.onLoad = {
             [weak self] path in self?.load(path)
         }
@@ -219,8 +227,9 @@ final class DirectoryWorkspaceController {
     /// 业务作用：同一目录只保留一个当前读取请求，后台完整清单在复验根、节点和请求后整体发布。
     /// 参数说明:
     /// - path: 当前树内用户展开或观察到变化的目录。
+    /// - automatic: 是否来自周期观察，停用观察时只收回这一类读取。
     /// 返回：合法当前节点进入有界队列，旧请求、被移除节点和退出状态不更新树。
-    func load(_ path: String) {
+    func load(_ path: String, automatic: Bool = false) {
         if awaitingConnection {
             connectRestoredSidebar()
             return
@@ -232,7 +241,14 @@ final class DirectoryWorkspaceController {
             return
         }
         let key = Data(path.utf8)
-        guard requests[key] == nil else {
+        guard !automatic || automaticMonitoring else {
+            return
+        }
+        if requests[key] != nil {
+            // 明确刷新可承接同一读取，后续停用观察时仍保留用户已经发出的手动意图。
+            if !automatic {
+                requests[key]?.automatic = false
+            }
             return
         }
         // 展开目录数同时限制观察与队列占用，不能让巨大目录树持续增加后台任务。
@@ -259,7 +275,7 @@ final class DirectoryWorkspaceController {
                 return
             }
             defer {
-                if self.requests[key]?.0 == request {
+                if self.requests[key]?.id == request {
                     self.requests.removeValue(forKey: key)
                 }
             }
@@ -285,7 +301,7 @@ final class DirectoryWorkspaceController {
                 }
                 // 相同路径也可能已属于另一根或另一轮读取；退出、关闭和节点移除都撤销原发布资格。
                 guard !Task.isCancelled, self.generation == generation,
-                    self.requests[key]?.0 == request, self.application?.closing == false,
+                    self.requests[key]?.id == request, self.application?.closing == false,
                     self.window === window, window.directoryPanel.containsDirectory(path)
                 else {
                     return
@@ -306,7 +322,7 @@ final class DirectoryWorkspaceController {
             catch {
                 // 失败反馈也属于原请求，迟到错误不能清空新根或新一轮的节点。
                 guard !Task.isCancelled, self.generation == generation,
-                    self.requests[key]?.0 == request, self.application?.closing == false
+                    self.requests[key]?.id == request, self.application?.closing == false
                 else {
                     return
                 }
@@ -315,7 +331,7 @@ final class DirectoryWorkspaceController {
                 self.pruneRemovedDirectories()
             }
         }
-        requests[key] = (request, task)
+        requests[key] = WorkspaceDirectoryRead(id: request, task: task, automatic: automatic)
     }
 
     /// 业务作用：父目录更新后释放已经移出树的后代观察和请求，旧路径不能继续后台访问。
@@ -326,7 +342,7 @@ final class DirectoryWorkspaceController {
             return
         }
         for (key, record) in records where !window.directoryPanel.containsDirectory(record.url.path) {
-            requests.removeValue(forKey: key)?.1.cancel()
+            requests.removeValue(forKey: key)?.task.cancel()
             records.removeValue(forKey: key)
         }
     }
@@ -362,6 +378,10 @@ final class DirectoryWorkspaceController {
     /// 返回：每两秒检查已读取目录，退出或失权后停止。
     private func beginMonitoring() {
         monitor?.cancel()
+        guard automaticMonitoring, root != nil, !awaitingConnection, application?.closing == false else {
+            monitor = nil
+            return
+        }
         let generation = generation
         monitor = Task {
             [weak self] in
@@ -372,12 +392,33 @@ final class DirectoryWorkspaceController {
                 catch {
                     return
                 }
-                guard let self, self.generation == generation, self.application?.closing == false else {
+                guard let self, self.generation == generation, self.automaticMonitoring,
+                    self.application?.closing == false, !Task.isCancelled
+                else {
                     return
                 }
                 await self.observe(generation: generation)
             }
         }
+    }
+
+    /// 业务作用：在保留树、手动请求和原恢复连接状态的同时切换周期观察。
+    /// 参数说明:
+    /// - enabled: 当前偏好明确启用或关闭观察。
+    /// 返回：只有已连接且运行中的原目录才取得新的定时观察。
+    func setAutomaticMonitoring(_ enabled: Bool) {
+        guard automaticMonitoring != enabled else {
+            return
+        }
+        // 先撤销观察授权再取消任务。原手动读取仍归调用者持有，不与观察共用取消动作。
+        automaticMonitoring = enabled
+        if !enabled {
+            for (key, request) in requests where request.automatic {
+                requests.removeValue(forKey: key)
+                request.task.cancel()
+            }
+        }
+        beginMonitoring()
     }
 
     /// 业务作用：先比较轻量目录状态，只有变化或上次读取失败时才重新枚举首层。
@@ -390,14 +431,16 @@ final class DirectoryWorkspaceController {
         }
         for (key, record) in Array(records) {
             // 观察跨越了等待边界，退出、换根或取消后不能继续为旧树发起读取。
-            guard !Task.isCancelled, self.generation == generation, application?.closing == false else {
+            guard !Task.isCancelled, automaticMonitoring, self.generation == generation,
+                application?.closing == false
+            else {
                 return
             }
             if requests[key] != nil {
                 continue
             }
             guard let previous = record.stamp else {
-                load(record.url.path)
+                load(record.url.path, automatic: true)
                 continue
             }
             do {
@@ -411,16 +454,20 @@ final class DirectoryWorkspaceController {
                         }
                     )
                 }
-                guard self.generation == generation, application?.closing == false else {
+                guard !Task.isCancelled, automaticMonitoring, self.generation == generation,
+                    application?.closing == false
+                else {
                     return
                 }
                 if stamp != previous {
-                    load(record.url.path)
+                    load(record.url.path, automatic: true)
                 }
             }
             catch {
                 // 旧观察的失败不属于当前树，不能用它撤下已经重新读取的目录。
-                guard self.generation == generation, application?.closing == false, !Task.isCancelled else {
+                guard self.generation == generation, automaticMonitoring, application?.closing == false,
+                    !Task.isCancelled
+                else {
                     return
                 }
                 records[key]?.stamp = nil
@@ -440,7 +487,7 @@ final class DirectoryWorkspaceController {
         monitor?.cancel()
         monitor = nil
         for request in requests.values {
-            request.1.cancel()
+            request.task.cancel()
         }
         requests.removeAll()
         io.cancelReads()
@@ -448,10 +495,10 @@ final class DirectoryWorkspaceController {
 
     /// 业务作用：取消退出后重新取得独立目录观察资格，不恢复旧任务的发布权。
     /// 参数说明: 无。
-    /// 返回：已有目录重新读取并启动新观察，没有根时不启动任务。
+    /// 返回：已开启自动监视且明确连接的目录重新读取并启动观察。
     func resume() {
         // 只有仍存在且已解除退出状态的根能重新取得读取入口，空根不自动选择任何磁盘路径。
-        guard root != nil, !awaitingConnection, application?.closing == false else {
+        guard automaticMonitoring, root != nil, !awaitingConnection, application?.closing == false else {
             return
         }
         refresh()

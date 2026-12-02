@@ -10,6 +10,7 @@ extension ApplicationController {
     /// 返回：不更改焦点、选区或视口。
     func refreshUI() {
         refreshLiveComparisons()
+        directoryWorkspace?.setAutomaticMonitoring(directoryMonitoringEnabled())
         guard let active, let window = mainWindow else {
             return
         }

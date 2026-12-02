@@ -298,6 +298,7 @@ extension ApplicationController: NSMenuItemValidation {
             ("垂直同步滚动", "syncVerticalScroll"), ("水平同步滚动", "syncHorizontalScroll"),
             ("从右到左", "rtl"), ("固定标签", "pin"), ("编辑器只读", "readOnly"), ("监视文件", "monitor"),
             ("打开目录工作区…", "folder"), ("刷新目录工作区", "refreshFolder"), ("关闭目录工作区", "closeFolder"),
+            ("自动监视目录变更", "directoryAutoMonitoring"),
             ("项目面板 1", "projectPanel:0"), ("项目面板 2", "projectPanel:1"), ("项目面板 3", "projectPanel:2"),
             ("搜索结果", "showSearchResults"), ("工具输出", "showToolOutput"), ("隐藏结果区域", "hideResults"),
             ("函数列表", "symbolsList"), ("文档地图", "documentMap"), ("文档统计", "statistics"), ("全屏", "fullscreen"),

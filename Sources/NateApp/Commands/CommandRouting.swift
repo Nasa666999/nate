@@ -586,6 +586,7 @@ extension ApplicationController {
             buildMenus()
         case "folder": chooseFolder()
         case "refreshFolder": directoryWorkspace?.refresh()
+        case "directoryAutoMonitoring": toggleDirectoryMonitoring()
         case "closeFolder": directoryWorkspace?.stop()
         case "monitor":
             Task {
