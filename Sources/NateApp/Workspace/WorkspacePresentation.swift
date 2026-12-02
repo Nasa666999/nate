@@ -9,6 +9,7 @@ extension ApplicationController {
     /// 参数说明: 无。
     /// 返回：不更改焦点、选区或视口。
     func refreshUI() {
+        refreshLiveComparisons()
         guard let active, let window = mainWindow else {
             return
         }

@@ -4,13 +4,15 @@ import NateCore
 public enum TextHighlightLayer: Sendable, CaseIterable, Hashable {
     case incremental
     case selectedText
+    case comparisonRemoved
+    case comparisonAdded
 }
 
 extension EditorView {
     /// 业务作用：视图临时高亮只接受当前正文的完整索引，不占用文档的查找颜色或五组样式。
     /// 参数说明:
     /// - highlights: 后台完成的高亮索引，空值表示清除该临时图层。
-    /// - layer: 增量查找或选中文本的独立图层。
+    /// - layer: 增量查找、选中文本或比较差异的独立图层。
     /// 返回：修订与文档身份一致时替换图层并重绘，过期索引不改变当前图层。
     @discardableResult
     public func setTextHighlights(_ highlights: PreparedTextHighlights?, for layer: TextHighlightLayer)
@@ -60,7 +62,12 @@ extension EditorView {
                 else {
                     continue
                 }
-                let color: NSColor = layer == .incremental ? .systemTeal : .systemGreen
+                let color: NSColor =
+                    switch layer {
+                    case .incremental: .systemTeal
+                    case .selectedText, .comparisonAdded: .systemGreen
+                    case .comparisonRemoved: .systemRed
+                    }
                 for range in try value.displayRanges(intersecting: row, limit: budget) {
                     if range.isEmpty && document.text.lineNumber(at: range.lower) != line {
                         continue

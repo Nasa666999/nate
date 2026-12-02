@@ -60,6 +60,8 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     var tabWidth: NSLayoutConstraint?
     var tabLayoutConstraints: [NSLayoutConstraint] = []
     var scroll = NSScrollView()
+    let comparisonDock = NSSplitView()
+    var comparisonSidebar: NSView?
     let scrollSynchronization = WindowScrollSynchronization()
     let panelDock = WorkspacePanelDock()
     /// 业务作用：工具栏、标签和状态栏共同约束工作区原生容器。
@@ -215,9 +217,12 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         searchResults.onClose = {
             [weak self] in self?.setResultsVisible(false)
         }
+        comparisonDock.isVertical = true
+        comparisonDock.dividerStyle = .thin
+        comparisonDock.addArrangedSubview(editorSplit)
         panelDock.connect(
             owner: self,
-            editor: editorSplit,
+            editor: comparisonDock,
             views: [
                 .directory: directoryPanel, .projects: projectPanels, .structure: structurePanel,
                 .results: resultHost, .documentMap: documentMap,

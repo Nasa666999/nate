@@ -663,6 +663,7 @@ extension ApplicationController {
         case "markdownPreview": previewMarkdown()
         case "delimitedPreview": previewDelimitedText()
         case "compare": compareDocuments()
+        case "compareFiles": compareFiles()
         case "cancelDocumentComparison": cancelDocumentComparison()
         case "characterConverter": characterConverter()
         case "hexConversionSettings": showHexConversionSettings()

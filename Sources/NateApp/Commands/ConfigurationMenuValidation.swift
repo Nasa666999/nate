@@ -20,11 +20,12 @@ extension ApplicationController {
             return !closing && userConfiguration.task == nil && userConfiguration.preview == nil
         case "cancelUserConfiguration":
             return userConfiguration.task != nil || userConfiguration.preview != nil
-        case "compare":
-            return !closing && active != nil && documentComparison.task == nil
+        case "compare", "compareFiles":
+            return !closing && (id == "compareFiles" || active != nil) && documentComparison.task == nil
                 && mainWindow?.hasMarkedEditorInput == false
         case "cancelDocumentComparison":
             return documentComparison.task != nil || documentComparison.conflictTask != nil
+                || documentComparison.live.values.contains(where: { $0.task != nil })
         default:
             return nil
         }
