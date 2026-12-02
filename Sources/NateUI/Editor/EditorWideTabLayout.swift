@@ -23,7 +23,7 @@ final class EditorWideTabLayout {
         var mixedHebrew: MixedHebrewLine? = nil
         var hebrewTabs: HanTabColumns? = nil
         var arabic: ArabicLineIndex? = nil
-        var arabicWrap: ArabicSoftWrapIndex? = nil
+        var nativeWrap: NativeSoftWrapIndex? = nil
         var singleVisualLine = false
 
         /// 业务作用：编辑与当前实际显示共用已经确认的长行原始字节证据。
@@ -112,6 +112,14 @@ extension EditorView {
                     width: tabSettings.width,
                     rightToLeft: true,
                     rightToLeftWrapWidth: nativeBodyLayoutWidth
+                )
+            }
+            else if wrapLines, !printable, snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range) {
+                prepareWideLine(
+                    snapshot: snapshot,
+                    key: key,
+                    width: tabSettings.width,
+                    emoticonWrapWidth: nativeBodyLayoutWidth
                 )
             }
             else if wrapLines {
@@ -225,6 +233,7 @@ extension EditorView {
     /// - rightToLeft: 是否为独立的右到左长行准备原文资格。
     /// - rightToLeftWrapWidth: 右到左软换行使用的实际容器，为空时采用单行视觉布局。
     /// - emoticonTabs: 同一视图实际测得的表情、ASCII 和真实 Tab 网格度量。
+    /// - emoticonWrapWidth: 无制表 ASCII 和独立表情软换行的实际容器宽度。
     /// - wrappingColumns: 自动换行时实测的列数、制表与混排字体度量。
     /// 返回：同一来源内替换暂未排版窗口，迟到、取消或超量时保留原文和选择。
     private func prepareWideLine(
@@ -234,6 +243,7 @@ extension EditorView {
         rightToLeft: Bool = false,
         rightToLeftWrapWidth: CGFloat? = nil,
         emoticonTabs: HanTabColumns.Metrics? = nil,
+        emoticonWrapWidth: CGFloat? = nil,
         wrappingColumns: (
             narrow: Int, fullWidth: Int?, tabMetrics: HanTabColumns.Metrics?, mixedHan: MixedHanWrapMetrics?,
             mixedHangul: MixedHanWrapMetrics?, variableKana: FullwidthKanaWrapMetrics?,
@@ -256,6 +266,9 @@ extension EditorView {
         wideTabLayout.task = Task { [weak self] in
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))
             let worker = Task.detached(priority: .userInitiated) {
+                if emoticonWrapWidth != nil {
+                    return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
+                }
                 if let emoticonTabs {
                     let columns = try HanTabColumns.emoticons(
                         text: snapshot.text,
@@ -706,10 +719,18 @@ extension EditorView {
                     onCancel: { worker.cancel() }
                 )
                 try Task.checkCancellation()
+                if let emoticonWrapWidth, let self, self.wideTabKey(key.range) == key {
+                    measured.nativeWrap = try await self.measureEmoticonWrapping(
+                        snapshot: snapshot,
+                        key: key,
+                        width: emoticonWrapWidth,
+                        deadline: deadline
+                    )
+                }
                 if rightToLeft, let rightToLeftWrapWidth, measured.hebrew == nil, measured.mixedHebrew == nil,
                     let self, self.wideTabKey(key.range) == key
                 {
-                    measured.arabicWrap = try await self.measureArabicWrapping(
+                    measured.nativeWrap = try await self.measureArabicWrapping(
                         snapshot: snapshot,
                         key: key,
                         width: rightToLeftWrapWidth,
@@ -717,7 +738,7 @@ extension EditorView {
                     )
                 }
                 if rightToLeft,
-                    measured.arabicWrap == nil,
+                    measured.nativeWrap == nil,
                     rightToLeftWrapWidth != nil || measured.mixedHebrew?.containsTab == true
                         || measured.hebrew == nil && measured.mixedHebrew == nil && measured.arabic == nil,
                     let self, self.wideTabKey(key.range) == key
@@ -864,7 +885,7 @@ extension EditorView {
                     }
                 }
                 if !rightToLeft, wrappingColumns == nil, measured.columns == nil, measured.han == nil,
-                    emoticonTabs == nil,
+                    emoticonTabs == nil, emoticonWrapWidth == nil,
                     measured.narrow == nil, measured.combining == nil,
                     let self, self.wideTabKey(key.range) == key
                 {
@@ -903,8 +924,9 @@ extension EditorView {
             // 等待中的其它长行也要取得下一次测量机会，已经排好的短行和长行继续复用。
             self.layouts = self.layouts.filter { $0.value.unavailableReason == nil }
             self.needsDisplay = true
+            let wraps = wrappingColumns != nil || rightToLeftWrapWidth != nil || emoticonWrapWidth != nil
             guard let entry, self.wideTabKey(key.range) == key,
-                self.wrapLines == (wrappingColumns != nil || rightToLeftWrapWidth != nil),
+                self.wrapLines == wraps,
                 self.rtl == rightToLeft, self.composition == nil
             else {
                 return
@@ -918,13 +940,88 @@ extension EditorView {
             if entry.columns != nil || entry.han != nil || entry.hanTabs != nil || entry.wordWrap != nil
                 || entry.narrow != nil || entry.combining != nil || entry.hebrew != nil
                 || entry.hebrewTabs != nil || entry.mixedHebrew != nil || entry.arabic != nil
-                || entry.arabicWrap != nil || entry.singleVisualLine,
+                || entry.nativeWrap != nil || entry.singleVisualLine,
                 self.selectionGeneration == request.selection, self.focusGeneration == request.focus,
                 self.visibleRect.origin == request.viewport,
                 self.layoutLine(snapshot.text.lineNumber(at: key.range.lower)).unavailableReason == nil
             {
                 self.revealSelection()
             }
+        }
+    }
+
+    /// 业务作用：让超长左到右混排行沿默认原生字距和词断点进行可取消的有界测量。
+    /// 参数说明:
+    /// - snapshot: 开始软换行请求时的不可变正文。
+    /// - key: 当前文档、逻辑行和布局请求的身份。
+    /// - width: 当前来源的真实 TextKit 容器宽度。
+    /// - deadline: 原文资格和全部原生分段共用的截止。
+    /// 返回：真实断点及行高的完整索引，来源变化或排版证据不足时为空。
+    private func measureEmoticonWrapping(
+        snapshot: DocumentSnapshot,
+        key: EditorWideTabLayout.Key,
+        width: CGFloat,
+        deadline: ContinuousClock.Instant
+    ) async throws -> NativeSoftWrapIndex? {
+        let eligibility = Task.detached(priority: .userInitiated) {
+            try NativeSoftWrapIndex.emoticonBoundaries(
+                in: snapshot.text,
+                range: key.range,
+                deadline: deadline
+            )
+        }
+        let boundaries = try await withTaskCancellationHandler(
+            operation: { try await eligibility.value },
+            onCancel: { eligibility.cancel() }
+        )
+        try Task.checkCancellation()
+        // 布局选项或来源更换后不可继续用旧参数获得坐标，测量期间也须固定同一字体和外观。
+        guard let boundaries, self.wideTabKey(key.range) == key, wrapLines, !rtl else {
+            return nil
+        }
+        let originalFont = font
+        let zoom = fontZoomAdjustment
+        let appearance = effectiveAppearance
+        let theme = editorTheme?.definition
+        let language = self.language?.id
+        let actual = EditorThemePresentation.baseFont(
+            originalFont,
+            theme: theme,
+            language: language,
+            adjustment: zoom
+        )
+        guard let ascii = NativeMonospaceGeometry.uniformAdvance(actual, appearance: appearance),
+            let face = NativeEmoticonGeometry.advance(font: actual, appearance: appearance),
+            NativeEmoticonGeometry.provesPrintableASCIIMixture(
+                font: actual,
+                appearance: appearance,
+                asciiAdvance: ascii,
+                emoticonAdvance: face
+            )
+        else {
+            return nil
+        }
+        return try await NativeSoftWrapIndex.measure(
+            snapshot: snapshot,
+            range: key.range,
+            boundaries: boundaries,
+            containerWidth: width,
+            rightToLeft: false,
+            deadline: deadline
+        ) { range in
+            LineLayout(
+                snapshot: snapshot,
+                range: range,
+                font: originalFont,
+                fontZoomAdjustment: zoom,
+                width: width,
+                tokens: [],
+                rtl: false,
+                appearance: appearance,
+                softWrapping: true,
+                theme: theme,
+                language: language
+            )
         }
     }
 
@@ -940,7 +1037,7 @@ extension EditorView {
         key: EditorWideTabLayout.Key,
         width: CGFloat,
         deadline: ContinuousClock.Instant
-    ) async throws -> ArabicSoftWrapIndex? {
+    ) async throws -> NativeSoftWrapIndex? {
         let eligibility = Task.detached(priority: .userInitiated) {
             try ArabicLineIndex.sourceSections(
                 in: snapshot.text,
@@ -970,10 +1067,11 @@ extension EditorView {
         let theme = editorTheme?.definition
         let language = self.language?.id
         let tabWidth = tabSettings.width
-        return try await ArabicSoftWrapIndex.measure(
+        return try await NativeSoftWrapIndex.measure(
             snapshot: snapshot,
             range: key.range,
-            boundaries: evidence.boundaries,
+            boundaries: evidence.boundaries.map { ($0.character, $0.byte) },
+            containerWidth: width,
             hasMixedDirection: evidence.mixed,
             protectsPairedPunctuation: evidence.pairedPunctuation,
             protectsDirectionalIsolates: evidence.isolates,

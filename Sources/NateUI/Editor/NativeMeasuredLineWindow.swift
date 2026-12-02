@@ -2,10 +2,20 @@ import AppKit
 import NateCore
 
 @MainActor
-final class ArabicLineWindow: VisualLineProjection {
+final class NativeMeasuredLineWindow: VisualLineProjection {
     enum Source {
         case unwrapped(ArabicLineIndex)
-        case wrapped(ArabicSoftWrapIndex)
+        case wrapped(NativeSoftWrapIndex)
+
+        /// 业务作用：测量与视口排版始终采用同一原生段落方向。
+        /// 参数说明: 无。
+        /// 返回：从右向左的阿拉伯文单行或软换行时为真。
+        var rightToLeft: Bool {
+            switch self {
+            case .unwrapped: true
+            case .wrapped(let index): index.rightToLeft
+            }
+        }
     }
 
     @MainActor
@@ -60,7 +70,7 @@ final class ArabicLineWindow: VisualLineProjection {
         }
     }
 
-    /// 业务作用：以完整阿拉伯文物理行的距离或断点建立按需视口，保留默认连写和附标。
+    /// 业务作用：以完整原文的距离或断点建立视口，保留来源对应的实际字形和软换行。
     /// 参数说明:
     /// - snapshot: 当前编辑器中的完整不可变正文。
     /// - range: 不含原行结束符的完整范围。
@@ -100,7 +110,8 @@ final class ArabicLineWindow: VisualLineProjection {
             characterCount = index.characterCount
             sectionCount = index.anchors.count - 1
         case .wrapped(let index):
-            guard range == index.range, index.matches(snapshot.text) else {
+            guard range == index.range, containerWidth == index.containerWidth, index.matches(snapshot.text)
+            else {
                 return nil
             }
             width = index.width
@@ -126,7 +137,7 @@ final class ArabicLineWindow: VisualLineProjection {
             fontZoomAdjustment: fontZoomAdjustment,
             width: 1,
             tokens: [],
-            rtl: true,
+            rtl: source.rightToLeft,
             appearance: appearance,
             theme: theme,
             language: language
@@ -191,6 +202,11 @@ final class ArabicLineWindow: VisualLineProjection {
         let local = window.native.character(
             at: NSPoint(x: point.x - window.offset.x, y: point.y - window.offset.y)
         )
+        if !source.rightToLeft {
+            let row = window.native.nativeLines[section - window.sections.lowerBound]
+            let position = scalarHit(local, in: row, origin: window.native.originUTF16, x: point.x)
+            return window.native.originUTF16 - originUTF16 + position
+        }
         return window.native.originUTF16 - originUTF16 + local
     }
 
@@ -201,6 +217,9 @@ final class ArabicLineWindow: VisualLineProjection {
     /// 返回：原生光标矩形；未能复验当前窗口时为空矩形。
     func caret(at local: Int, downstream: Bool) -> NSRect {
         let position = min(characterCount, max(0, local))
+        guard source.rightToLeft || snapshot.text.byteOffset(utf16: originUTF16 + position) != nil else {
+            return .zero
+        }
         let section: Int
         switch source {
         case .unwrapped(let index):
@@ -238,7 +257,9 @@ final class ArabicLineWindow: VisualLineProjection {
     /// - downstream: 共享原文端点采用后继视觉行时为真。
     /// 返回：当前可用的原生视觉行，范围外为空。
     func visualRow(containing offset: Int, downstream: Bool) -> Int? {
-        guard (0...characterCount).contains(offset) else {
+        guard (0...characterCount).contains(offset),
+            source.rightToLeft || snapshot.text.byteOffset(utf16: originUTF16 + offset) != nil
+        else {
             return nil
         }
         switch source {
@@ -269,7 +290,7 @@ final class ArabicLineWindow: VisualLineProjection {
         }
     }
 
-    /// 业务作用：上下方向键沿目标实际视觉行定位，并保留阿拉伯文的原始逻辑插入点。
+    /// 业务作用：上下方向键沿目标实际视觉行定位，并保留原始逻辑插入点。
     /// 参数说明:
     /// - row: 目标视觉行的位置。
     /// - x: 编辑器实际横向停靠位置。
@@ -289,10 +310,29 @@ final class ArabicLineWindow: VisualLineProjection {
             }
             let local = window.native.nativeLines[row - window.sections.lowerBound]
             let hit = local.character(at: NSPoint(x: x, y: local.bounds.midY))
-            let limited = min(local.upper, max(local.lower, hit))
+            let limited = scalarHit(hit, in: local, origin: window.native.originUTF16, x: x)
             let unit = window.native.originUTF16 - originUTF16 + limited
             return LineVisualCaret(offset: unit, atLeadingEdge: limited == local.lower)
         }
+    }
+
+    /// 业务作用：将左到右表情的代理项内部命中收束到最近的完整原生插入点。
+    /// 参数说明:
+    /// - hit: TextKit 报告的局部 UTF-16 位置。
+    /// - row: 命中所在的实际原生视觉行。
+    /// - origin: 当前段落在原文中的 UTF-16 起点。
+    /// - x: 当前左到右原生视觉行内的实际横坐标。
+    /// 返回：夹在当前视觉行内的有效插入点；右到左布局保留原有命中职责。
+    private func scalarHit(_ hit: Int, in row: NativeLineGeometry, origin: Int, x: CGFloat) -> Int {
+        let limited = min(row.upper, max(row.lower, hit))
+        guard !source.rightToLeft, limited > row.lower, limited < row.upper,
+            snapshot.text.byteOffset(utf16: origin + limited) == nil
+        else {
+            return limited
+        }
+        let before = row.caret(at: limited - 1).minX
+        let after = row.caret(at: limited + 1).minX
+        return abs(x - before) <= abs(after - x) ? limited - 1 : limited + 1
     }
 
     /// 业务作用：完整选择仅针对现有屏幕片段向 TextKit 请求形状。
@@ -550,7 +590,7 @@ final class ArabicLineWindow: VisualLineProjection {
             !singleLine || abs(candidate.native.height - height) < 0.03
         else {
             window = nil
-            unavailableReason = "当前阿拉伯文视口缺少有界原生整形证据，完整原文仍可保存。"
+            unavailableReason = "当前长行视口缺少有界原生排版证据，完整原文仍可保存。"
             return
         }
         window = candidate
@@ -559,7 +599,7 @@ final class ArabicLineWindow: VisualLineProjection {
 
     /// 业务作用：使用真实空格或已确认的视觉断点恢复当前 TextKit 原文。
     /// 参数说明:
-    /// - sections: 请求的连续阿拉伯文字形段。
+    /// - sections: 请求的连续原文字形段。
     /// 返回：原文的有界原生投影及其实际平移；违反预算或任何接缝不符时为空。
     private func makeWindow(for sections: ClosedRange<Int>) -> Window? {
         switch source {
@@ -657,14 +697,24 @@ final class ArabicLineWindow: VisualLineProjection {
     /// - requested: 当前视口和相邻上下文所需的原视觉行。
     /// - index: 同一容器下的完整原生断点索引。
     /// 返回：断点、行高和真实横向端点一致时交付局部 TextKit 正文。
-    private func makeWrappedWindow(for requested: ClosedRange<Int>, index: ArabicSoftWrapIndex) -> Window? {
+    private func makeWrappedWindow(for requested: ClosedRange<Int>, index: NativeSoftWrapIndex) -> Window? {
+        if !index.rightToLeft {
+            let lower = max(0, requested.lowerBound - 1)
+            let upper = min(index.rows.count - 1, requested.upperBound + 1)
+            // 默认断行仍需相邻真实原文，切片边缘变化时回到已由测量核对的完整片段。
+            if let window = verifyWrappedWindow(for: lower...upper, index: index) {
+                return window
+            }
+            let context = index.measuredContext(for: requested)
+            return verifyWrappedWindow(for: context.rows, index: index, original: context.bytes)
+        }
         var lowerRow = requested.lowerBound
         var upperRow = requested.upperBound
         let original = index.measuredContext(for: requested)
         // 视觉行可能落在连写词、括号或隔离范围内部。让实际连写与镜像继续使用完整原文的方向。
         while lowerRow > original.rows.lowerBound,
             index.rows[lowerRow - 1].openScopeAfter
-                || !ArabicSoftWrapIndex.hasStableStart(
+                || !NativeSoftWrapIndex.hasStableStart(
                     in: snapshot.text,
                     at: originUTF16 + index.rows[lowerRow - 1].upper,
                     mixed: index.hasMixedDirection
@@ -674,7 +724,7 @@ final class ArabicLineWindow: VisualLineProjection {
         }
         while upperRow < index.rows.count - 1,
             index.rows[upperRow].openScopeAfter
-                || !ArabicSoftWrapIndex.followsWordSeparator(
+                || !NativeSoftWrapIndex.followsWordSeparator(
                     in: snapshot.text,
                     at: originUTF16 + index.rows[upperRow].upper
                 )
@@ -697,7 +747,7 @@ final class ArabicLineWindow: VisualLineProjection {
     /// 返回：断点、高度与方向停靠均相符时交付实际窗口。
     private func verifyWrappedWindow(
         for rows: ClosedRange<Int>,
-        index: ArabicSoftWrapIndex,
+        index: NativeSoftWrapIndex,
         original: ByteRange? = nil
     ) -> Window? {
         let units = index.units(for: rows)
@@ -749,7 +799,7 @@ final class ArabicLineWindow: VisualLineProjection {
         )
     }
 
-    /// 业务作用：使用同一实际字体和默认整形参数创建有界阿拉伯文段落。
+    /// 业务作用：使用同一实际字体、方向和默认整形参数创建有界原生段落。
     /// 参数说明:
     /// - bytes: 已验证的原文窗口。
     /// - width: 当前段落采用的真实原生容器宽度。
@@ -769,7 +819,7 @@ final class ArabicLineWindow: VisualLineProjection {
             fontZoomAdjustment: fontZoomAdjustment,
             width: width,
             tokens: [],
-            rtl: true,
+            rtl: source.rightToLeft,
             appearance: appearance,
             softWrapping: wraps,
             tabWidth: tabWidth,

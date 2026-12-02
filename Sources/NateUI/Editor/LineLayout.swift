@@ -120,20 +120,22 @@ final class LineLayout {
         let origin = snapshot.text.utf16Offset(byte: range.lower) ?? 0
         originUTF16 = origin
         let mustWrap = softWrapping && wideTabs?.singleVisualLine != true
-        let arabicSource =
+        let measuredSource =
             mustWrap
-            ? wideTabs?.arabicWrap.map(ArabicLineWindow.Source.wrapped)
-            : wideTabs?.arabic.map(ArabicLineWindow.Source.unwrapped)
+            ? wideTabs?.nativeWrap.map(NativeMeasuredLineWindow.Source.wrapped)
+            : wideTabs?.arabic.map(NativeMeasuredLineWindow.Source.unwrapped)
         let hebrewSource =
             wideTabs?.mixedHebrew.map { HebrewLineWindow.Source.mixed($0, tabGrid: wideTabs?.hebrewTabs) }
             ?? wideTabs?.hebrewTabs.map(HebrewLineWindow.Source.tabbed)
             ?? wideTabs?.hebrew.map(HebrewLineWindow.Source.plain)
-        if !nativeASCII, rtl, tokens.isEmpty, viewport != nil, let arabicSource {
+        if !nativeASCII, tokens.isEmpty, viewport != nil, let measuredSource,
+            measuredSource.rightToLeft == rtl
+        {
             // 已确认的原文接缝和原生断点才用于长行投影，TextKit 保留默认连写与字距。
-            wideLine = ArabicLineWindow(
+            wideLine = NativeMeasuredLineWindow(
                 snapshot: snapshot,
                 range: range,
-                source: arabicSource,
+                source: measuredSource,
                 font: font,
                 appearance: appearance,
                 theme: theme,

@@ -20,6 +20,7 @@ enum EditorNativeLayoutPolicy {
         identity.append(contentsOf: ";wrappedEmoticons=nativeScalarRows".utf8)
         identity.append(contentsOf: ";unwrappedASCIIEmoticons=sourcePrefixAdvances".utf8)
         identity.append(contentsOf: ";unwrappedEmoticonTabs=originalGrid".utf8)
+        identity.append(contentsOf: ";wrappedASCIIEmoticons=nativeWordBreaks".utf8)
         return identity
     }
 }

@@ -1,7 +1,7 @@
 import AppKit
 import NateCore
 
-struct ArabicSoftWrapIndex: Sendable {
+struct NativeSoftWrapIndex: Sendable {
     struct Row: Sendable {
         let upper: Int
         let leading: CGFloat
@@ -16,6 +16,8 @@ struct ArabicSoftWrapIndex: Sendable {
 
     let range: ByteRange
     let characterCount: Int
+    let rightToLeft: Bool
+    let containerWidth: CGFloat
     let width: CGFloat
     let height: CGFloat
     let rowHeight: CGFloat
@@ -51,11 +53,13 @@ struct ArabicSoftWrapIndex: Sendable {
         }
     }
 
-    /// 业务作用：从实际 TextKit 布局发布超长阿拉伯文的完整软换行索引，照顾连写、附标和尾随空格。
+    /// 业务作用：从实际 TextKit 布局取得完整的超长行软换行索引，保留源字形与尾随空格。
     /// 参数说明:
     /// - snapshot: 当前不可变正文及修订。
     /// - range: 原始物理行正文范围。
-    /// - boundaries: 同一正文中经确认的原文空格边界。
+    /// - boundaries: 同一正文中经过来源确认的有界原文分段端点。
+    /// - containerWidth: 生成断点时使用的实际正文容器宽度。
+    /// - rightToLeft: 当前段落是否按从右到左的原生基方向排版。
     /// - hasMixedDirection: 原物理行包含经确认的拉丁字串和数字。
     /// - protectsPairedPunctuation: 原文含完整括号对，裁剪不能拆开原配对的作用域。
     /// - protectsDirectionalIsolates: 原文允许完整 Unicode 隔离范围，原生切片不能从内部接续。
@@ -67,7 +71,9 @@ struct ArabicSoftWrapIndex: Sendable {
     static func measure(
         snapshot: DocumentSnapshot,
         range: ByteRange,
-        boundaries: [ArabicLineIndex.Boundary],
+        boundaries: [(character: Int, byte: Int)],
+        containerWidth: CGFloat,
+        rightToLeft: Bool = true,
         hasMixedDirection: Bool = false,
         protectsPairedPunctuation: Bool = false,
         protectsDirectionalIsolates: Bool = false,
@@ -75,7 +81,8 @@ struct ArabicSoftWrapIndex: Sendable {
         deadline: ContinuousClock.Instant,
         layout: (ByteRange) -> LineLayout
     ) async throws -> Self? {
-        guard boundaries.first?.byte == range.lower, let end = boundaries.last, end.byte == range.upper,
+        guard containerWidth.isFinite, containerWidth > 0, boundaries.count >= 2,
+            boundaries.first?.byte == range.lower, let end = boundaries.last, end.byte == range.upper,
             let origin = snapshot.text.utf16Offset(byte: range.lower)
         else {
             return nil
@@ -95,7 +102,7 @@ struct ArabicSoftWrapIndex: Sendable {
         while before < end.character {
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else {
-                throw NateError.message("超长阿拉伯文原生软换行超过五秒预算。")
+                throw NateError.message("超长行原生软换行超过五秒预算。")
             }
             while next < boundaries.count - 1, boundaries[next].character - before < 2048 {
                 next += 1
@@ -161,15 +168,17 @@ struct ArabicSoftWrapIndex: Sendable {
             if !terminal {
                 nextStart = max(0, complete - 2)
                 // 连写词和显式方向范围可以跨多条视觉行。只从原文方向明确且全部作用域已闭合的断点续排。
-                while nextStart > 0,
-                    measurement.openScopes[nextStart - 1]
-                        || !Self.hasStableStart(
-                            in: snapshot.text,
-                            at: origin + before + native.nativeLines[nextStart].lower,
-                            mixed: hasMixedDirection
-                        )
-                {
-                    nextStart -= 1
+                if rightToLeft {
+                    while nextStart > 0,
+                        measurement.openScopes[nextStart - 1]
+                            || !Self.hasStableStart(
+                                in: snapshot.text,
+                                at: origin + before + native.nativeLines[nextStart].lower,
+                                mixed: hasMixedDirection
+                            )
+                    {
+                        nextStart -= 1
+                    }
                 }
                 if nextStart == 0, hasMixedDirection, complete > 2 {
                     if let confirmed = continuationStarts[key] {
@@ -224,12 +233,15 @@ struct ArabicSoftWrapIndex: Sendable {
                 return nil
             }
             let firstRow = records.count - overlap
+            let rendered = native.content.rendered.string as NSString
             var lower = 0
             for (index, row) in native.nativeLines.prefix(complete).enumerated() {
                 let leading = row.caret(at: row.lower).minX
                 let trailing = row.caret(at: row.upper).minX
                 guard row.lower == lower, row.upper > row.lower, leading.isFinite, trailing.isFinite,
-                    hasMixedDirection || leading >= trailing,
+                    hasMixedDirection || (rightToLeft ? leading >= trailing : trailing >= leading),
+                    rightToLeft || row.upper == rendered.length
+                        || !(0xDC00...0xDFFF).contains(rendered.character(at: row.upper)),
                     abs(row.bounds.minY - baseline.top - CGFloat(index) * baseline.pitch) < 0.03,
                     abs(row.bounds.height - baseline.height) < 0.03
                 else {
@@ -280,7 +292,7 @@ struct ArabicSoftWrapIndex: Sendable {
         }
         try Task.checkCancellation()
         guard ContinuousClock.now < deadline else {
-            throw NateError.message("超长阿拉伯文原生软换行超过五秒预算。")
+            throw NateError.message("超长行原生软换行超过五秒预算。")
         }
         guard let baseline, records.last?.upper == end.character else {
             return nil
@@ -288,6 +300,8 @@ struct ArabicSoftWrapIndex: Sendable {
         return Self(
             range: range,
             characterCount: end.character,
+            rightToLeft: rightToLeft,
+            containerWidth: containerWidth,
             width: width,
             height: max(
                 20,
@@ -301,6 +315,43 @@ struct ArabicSoftWrapIndex: Sendable {
             pitch: baseline.pitch,
             identity: snapshot.text.sourceIdentity
         )
+    }
+
+    /// 业务作用：为经原字节确认的左到右 ASCII 与独立表情准备有界 TextKit 分段端点。
+    /// 参数说明:
+    /// - text: 请求对应的完整不可变正文。
+    /// - range: 不含物理结束符的实际逻辑行范围。
+    /// - deadline: 分段与原生测量共用的截止。
+    /// 返回：覆盖整行的有效 UTF-8 与 UTF-16 端点；取消或字符不匹配时不交付索引。
+    static func emoticonBoundaries(
+        in text: PieceTree,
+        range: ByteRange,
+        deadline: ContinuousClock.Instant
+    ) throws -> [(character: Int, byte: Int)]? {
+        guard text.containsOnlyPrintableASCIIAndEmoticons(in: range),
+            !text.isPrintableASCII(in: range), !text.containsOnlyEmoticons(in: range),
+            let first = text.utf16Offset(byte: range.lower)
+        else {
+            return nil
+        }
+        var anchors = [(character: 0, byte: range.lower)]
+        var byte = range.lower
+        while byte < range.upper {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else {
+                throw NateError.message("超长行原生软换行超过五秒预算。")
+            }
+            byte = min(range.upper, byte + 3072)
+            // 原生测量可使用末行作上下文，分段端点绝不能停在多字节标量内部。
+            while !text.isBoundary(byte) {
+                byte += 1
+            }
+            guard let units = text.utf16Offset(byte: byte) else {
+                return nil
+            }
+            anchors.append((units - first, byte))
+        }
+        return anchors
     }
 
     /// 业务作用：保存每个真实软换行位置尚未退出的括号、方向隔离、嵌入或覆盖证据。
