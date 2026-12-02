@@ -1,7 +1,7 @@
 import Foundation
 
 extension DocumentBuffer {
-    /// 业务作用：按当前真实选区掩盖原标量，所有选择一次撤销，物理行结束符保留原字节和行锚点。
+    /// 业务作用：按真实选区掩盖原标量，完整范围继续选中，物理行结束符保留原字节和行锚点。
     /// 参数说明:
     /// - command: 用户或宏明确请求的块字符或圆点掩盖。
     /// 返回：有实际字节变化且提交成功时为真，空选区或无变化时为假，预算或权限失败时不改正文。
@@ -87,7 +87,12 @@ extension DocumentBuffer {
         }
         let name = command == .maskBlocks ? "掩盖为块字符" : "掩盖为圆点"
         let deadline = budget.deadline
-        let transaction = try PreparedTransaction(snapshot: source, edits: edits, name: name) {
+        let transaction = try PreparedTransaction(
+            snapshot: source,
+            edits: edits,
+            name: name,
+            retainingSelectedBoundaries: true
+        ) {
             ContinuousClock.now < deadline
         }
         // 相同字节不建立撤销项，真实变更经提交入口复验选择、权限及正文后一次发布。
