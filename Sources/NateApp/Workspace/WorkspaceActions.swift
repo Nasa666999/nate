@@ -9,35 +9,46 @@ extension ApplicationController {
     /// 参数说明:
     /// - command: 明确的关闭范围。
     /// - reference: 上下文被点击标签，为空时使用活动标签。
-    /// 返回：新建的替代空标签不会误加入原关闭集合。
-    func closeGroup(_ command: String, reference: UUID? = nil) {
-        guard let window = mainWindow else {
+    /// - sourceWindow: 产生上下文菜单的实际窗口，文件菜单使用当前窗口。
+    /// 返回：只逐项关闭原窗口中持续满足条件的标签，取消与保护失败停止后续关闭。
+    func closeGroup(_ command: String, reference: UUID? = nil, in sourceWindow: EditorWindow? = nil) {
+        guard !closing, let window = sourceWindow ?? mainWindow, isWorkspaceWindowAvailable(window) else {
             return
         }
         let tabs = workspaceTabDocuments(in: window)
-        let reference = reference ?? activeID
-        let index =
-            tabs.firstIndex(where: {
-                $0.buffer.id == reference
-            }) ?? 0
-        let targets = tabs.enumerated().filter {
-            offset,
-            document in
+        let reference = reference ?? window.editor.document.id
+        // 原标签离开后，仍展示的旧菜单不能把关闭范围重解释成另一标签的位置。
+        guard let index = tabs.firstIndex(where: { $0.buffer.id == reference }) else {
+            return
+        }
+        /// 业务作用：在原顺序上判定范围，并按每次即将关闭时的实际保存和固定状态复验候选。
+        /// 参数说明:
+        /// - offset: 标签在批量命令开始时的位置。
+        /// - document: 仍登记在原窗口的实际文档。
+        /// 返回：当前命令明确涵盖该文档时为真。
+        func matches(_ offset: Int, _ document: WorkspaceDocument) -> Bool {
             switch command {
+            case "closeAll": return true
             case "closeOthers": return document.buffer.id != reference
             case "closeLeft": return offset < index
             case "closeRight": return offset > index
             case "closeClean": return !document.isDirty
             case "closeUnpinned": return !document.pinned
-            default: return true
+            default: return false
             }
-        }.map {
-            $0.element.buffer.id
+        }
+        let targets = tabs.enumerated().filter {
+            matches($0.offset, $0.element)
         }
         Task {
-            for id in targets {
-                guard isWorkspaceWindowAvailable(window) else {
+            for (offset, document) in targets {
+                guard !closing, isWorkspaceWindowAvailable(window) else {
                     break
+                }
+                let id = document.buffer.id
+                // 上一项可能等待落盘或弹出确认，期间新编辑、固定或移走的标签必须保留。
+                guard workspaceTabIDs(in: window).contains(id), matches(offset, document) else {
+                    continue
                 }
                 await closeWorkspaceTab(id, in: window)
                 // 取消或保护失败仍保留原标签时停止整组动作，不能继续弹出其它关闭确认并遮住未确认候选。

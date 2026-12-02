@@ -25,10 +25,10 @@ extension ApplicationController {
         }
         window.onTabAction = {
             [weak self, weak window] id, action in
-            guard let self, self.mainWindow === window else {
+            guard let self, let window else {
                 return
             }
-            self.tabAction(id, action)
+            self.tabAction(id, action, in: window)
         }
         window.onTabReorder = {
             [weak self, weak window] move in
@@ -191,13 +191,28 @@ extension ApplicationController {
     /// 参数说明:
     /// - id: 被点击文档。
     /// - action: 上下文命令。
-    /// 返回：按该文档执行动作。
-    func tabAction(_ id: UUID, _ action: String) {
+    /// - window: 实际拥有右键菜单的原窗口。
+    /// 返回：按原标签和原窗口执行关闭；依赖活动编辑器的动作还需原窗口仍为当前窗口。
+    func tabAction(_ id: UUID, _ action: String, in window: EditorWindow) {
         // 退出期间允许任务观察，但标签动作不能另建关闭流程或修改已经固定的恢复元数据。
-        guard !closing, workspaceTabIDs(in: mainWindow).contains(id) else {
+        guard !closing, isWorkspaceWindowAvailable(window), workspaceTabIDs(in: window).contains(id)
+        else {
             return
         }
+        switch action {
+        case "close":
+            Task {
+                await closeWorkspaceTab(id, in: window)
+            }
+            return
+        case "closeOthers", "closeLeft", "closeRight", "closeClean", "closeUnpinned":
+            closeGroup(action, reference: id, in: window)
+            return
+        default:
+            break
+        }
         guard
+            mainWindow === window,
             let document = documents.first(where: {
                 $0.buffer.id == id
             })
@@ -209,12 +224,6 @@ extension ApplicationController {
             moveTab(id, action: action)
         case "moveTabToWindow":
             chooseWorkspaceTabDestination(id)
-        case "close":
-            if let window = mainWindow {
-                Task {
-                    await closeWorkspaceTab(id, in: window)
-                }
-            }
         case "pin":
             document.pinned.toggle()
             refreshUI()
@@ -227,7 +236,8 @@ extension ApplicationController {
         case "clone":
             activate(id)
             mainWindow?.splitEditor(vertical: true)
-        default: closeGroup(action, reference: id)
+        default:
+            break
         }
     }
 }

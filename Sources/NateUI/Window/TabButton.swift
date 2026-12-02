@@ -84,7 +84,8 @@ final class TabButton: NSButton {
         let menu = NSMenu()
         var actions = [
             ("关闭", "close"), ("关闭其他", "closeOthers"), ("关闭左侧", "closeLeft"),
-            ("关闭右侧", "closeRight"), ("固定 / 取消固定", "pin"),
+            ("关闭右侧", "closeRight"), ("关闭未修改文档", "closeClean"), ("关闭非固定文档", "closeUnpinned"),
+            ("固定 / 取消固定", "pin"),
             ("左移标签", "moveTabLeft"), ("右移标签", "moveTabRight"),
             ("移到首位", "moveTabFirst"), ("移到末位", "moveTabLast"),
             ("复制完整路径", "copyPath"), ("在 Finder 显示", "reveal"), ("克隆到分屏", "clone"),
