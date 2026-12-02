@@ -66,6 +66,21 @@ extension PieceTree {
             && containsOnly(in: range, cached: \.independentEmoticons, leafMatches: PieceNode.onlyEmoticons)
     }
 
+    /// 业务作用：由正文共享节点证明超长行只含具有完整基字和肤色配对的实际原始字形。
+    /// 参数说明:
+    /// - range: 当前正文排除物理行尾的完整原字节区间。
+    /// 返回：开始于已支持的基字、结束于它所属的修饰符且各对完整时为真。
+    public func containsOnlyEmoticonSkinTones(in range: ByteRange) -> Bool {
+        guard range.lower >= 0, range.upper > range.lower, range.upper <= byteCount,
+            range.count.isMultiple(of: 8), byte(at: range.lower) == 0xF0,
+            let slice = try? slicing(range),
+            let evidence = slice.root.emoticonSkinTone
+        else {
+            return false
+        }
+        return !evidence.startsWithModifier && !evidence.endsWithBase
+    }
+
     /// 业务作用：以共享正文节点证明混排长行只包含两种已知原始宽度的标量。
     /// 参数说明:
     /// - range: 当前正文的非空 UTF-8 范围，两端必须是完整标量边界。

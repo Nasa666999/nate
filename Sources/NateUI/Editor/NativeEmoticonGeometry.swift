@@ -7,6 +7,7 @@ enum NativeEmoticonGeometry {
     private struct Key: Hashable {
         let font: NSFont
         let appearance: NSAppearance.Name
+        var includesSkinTone = false
     }
 
     private struct Glyph: Equatable {
@@ -27,16 +28,17 @@ enum NativeEmoticonGeometry {
     /// 参数说明:
     /// - font: 来源视图的实际基础字体。
     /// - appearance: 来源视图用于布局的实际外观。
-    /// 返回：每个完整独立表情的真实横向推进；字体级联或实际坐标不一致时为空。
-    static func advance(font: NSFont, appearance: NSAppearance) -> CGFloat? {
-        let key = Key(font: font, appearance: appearance.name)
+    /// - includesSkinTone: 原文包含已通过完整基字与肤色配对确认的字形时为真。
+    /// 返回：每个完整表情的真实横向推进；字体级联或实际坐标不一致时为空。
+    static func advance(font: NSFont, appearance: NSAppearance, includesSkinTone: Bool = false) -> CGFloat? {
+        let key = Key(font: font, appearance: appearance.name, includesSkinTone: includesSkinTone)
         if let cached = cache[key] {
             if case .verified(let value) = cached {
                 return value
             }
             return nil
         }
-        let measured = measure(font: font, appearance: appearance)
+        let measured = measure(font: font, appearance: appearance, includesSkinTone: includesSkinTone)
         if cache.count >= 64 {
             cache.removeAll(keepingCapacity: true)
         }
@@ -115,16 +117,27 @@ enum NativeEmoticonGeometry {
     /// 参数说明:
     /// - font: 本次测量的真实基础字体。
     /// - appearance: 核对 TextKit 坐标时使用的外观。
+    /// - includesSkinTone: 使用实际肤色配对组作为测量语料时为真。
     /// 返回：通过全部相邻组合、整组字形和原生插入边界复验的统一步距。
-    private static func measure(font: NSFont, appearance: NSAppearance) -> CGFloat? {
-        let scalars = (0x1F600...0x1F64F).compactMap { UnicodeScalar($0) }
-        let ordered = String(String.UnicodeScalarView(scalars))
-        let reversed = String(String.UnicodeScalarView(scalars.reversed()))
-        let value = ordered + reversed
+    private static func measure(font: NSFont, appearance: NSAppearance, includesSkinTone: Bool) -> CGFloat? {
+        let units = includesSkinTone ? 4 : 2
+        let samples: [String]
+        if includesSkinTone {
+            let bases = EmoticonSkinTone.bases.compactMap { UnicodeScalar($0) }
+            let tones = EmoticonSkinTone.modifiers.compactMap { UnicodeScalar($0) }
+            samples = bases.flatMap { base in
+                tones.map { String(base) + String($0) }
+            }
+        }
+        else {
+            samples = (0x1F600...0x1F64F).compactMap { UnicodeScalar($0).map(String.init) }
+        }
+        let ordered = samples.joined()
+        let value = ordered + samples.reversed().joined()
         // 相同字号也可能得到不同原生级联，必须检查真实字形数量、身份和全部横向步距。
-        guard let original = glyphs(in: ordered, font: font), let first = original.first,
+        guard let original = glyphs(in: ordered, font: font, units: units), let first = original.first,
             original.allSatisfy({ $0.font == first.font && $0.advance == first.advance }),
-            provesAdjacentGlyphs(scalars, original: original, font: font)
+            provesAdjacentGlyphs(samples, original: original, font: font, units: units)
         else {
             return nil
         }
@@ -134,7 +147,7 @@ enum NativeEmoticonGeometry {
             range: ByteRange(0, tree.byteCount),
             font: font,
             appearance: appearance,
-            width: CGFloat(value.utf16.count / 2) * first.advance,
+            width: CGFloat(value.utf16.count / units) * first.advance,
             theme: nil,
             language: nil,
             fontZoomAdjustment: 0,
@@ -146,8 +159,8 @@ enum NativeEmoticonGeometry {
         else {
             return nil
         }
-        for index in 0...(value.utf16.count / 2) {
-            let caret = layout.caret(at: index * 2)
+        for index in 0...(value.utf16.count / units) {
+            let caret = layout.caret(at: index * units)
             guard abs(caret.minX - CGFloat(index) * first.advance) < 0.02,
                 abs(caret.minY - origin.minY) < 0.01
             else {
@@ -157,44 +170,47 @@ enum NativeEmoticonGeometry {
         return first.advance
     }
 
-    /// 业务作用：确认所有相邻组合使用同一实际字形，视口从任一允许标量开始也保留其上下文几何。
+    /// 业务作用：确认所有相邻组合使用同一实际字形，视口从任一完整字形开始也保留其上下文几何。
     /// 参数说明:
-    /// - scalars: 按原顺序排列的 Unicode Emoticons 区块标量。
+    /// - samples: 按原顺序排列的完整独立表情样本。
     /// - original: 同一顺序中已经测得的字形与步距。
     /// - font: 来源视图同一实际基础字体。
-    /// 返回：全部 6400 组的实际字形、原位置和推进均相符时为真。
+    /// - units: 当前每个完整原字形占用的 UTF-16 单元数。
+    /// 返回：所有相邻组合的实际字形、原位置和推进均相符时为真。
     private static func provesAdjacentGlyphs(
-        _ scalars: [UnicodeScalar],
+        _ samples: [String],
         original: [Glyph],
-        font: NSFont
+        font: NSFont,
+        units: Int
     ) -> Bool {
-        let count = scalars.count
-        var sample = String.UnicodeScalarView()
-        for first in scalars {
-            for second in scalars {
-                sample.append(first)
-                sample.append(second)
+        for (index, first) in samples.enumerated() {
+            // CoreText 在过长的测量行中可能拆开肤色组合。逐组确认相邻字形，避免跨越测量行预算。
+            var sample = ""
+            for second in samples {
+                sample += first
+                sample += second
             }
-        }
-        guard let contextual = glyphs(in: String(sample), font: font) else {
-            return false
-        }
-        for pair in 0..<(count * count) {
-            if contextual[pair * 2] != original[pair / count]
-                || contextual[pair * 2 + 1] != original[pair % count]
-            {
+            guard let contextual = glyphs(in: sample, font: font, units: units) else {
                 return false
+            }
+            for second in samples.indices {
+                if contextual[second * 2] != original[index]
+                    || contextual[second * 2 + 1] != original[second]
+                {
+                    return false
+                }
             }
         }
         return true
     }
 
-    /// 业务作用：系统级联必须为每个二单元标量生成一个独立的真实彩色字形。
+    /// 业务作用：系统级联必须为每个完整表情生成一个独立的真实彩色字形。
     /// 参数说明:
     /// - value: 已知完整独立表情的有界测量样本。
     /// - font: 当前视图同一实际基础字体。
+    /// - units: 完整表情的实际 UTF-16 单元数。
     /// 返回：按原 UTF-16 顺序排列的完整字形证据；空字形、内部断点或其它字体返回空。
-    private static func glyphs(in value: String, font: NSFont) -> [Glyph]? {
+    private static func glyphs(in value: String, font: NSFont, units: Int) -> [Glyph]? {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .ligature: 0, .kern: 0]
         let text = NSAttributedString(string: value, attributes: attributes)
         let line = CTLineCreateWithAttributedString(text)
@@ -223,7 +239,7 @@ enum NativeEmoticonGeometry {
             CTRunGetPositions(run, CFRange(), &positions)
             for index in 0..<count {
                 let advance = sizes[index].width
-                guard offsets[index] == output.count * 2, ids[index] != 0,
+                guard offsets[index] == output.count * units, ids[index] != 0,
                     advance.isFinite, advance > 0, sizes[index].height == 0,
                     abs(positions[index].x - expectedX) < 0.02, positions[index].y == 0
                 else {
@@ -233,6 +249,6 @@ enum NativeEmoticonGeometry {
                 expectedX += advance
             }
         }
-        return output.count * 2 == value.utf16.count ? output : nil
+        return output.count * units == value.utf16.count ? output : nil
     }
 }

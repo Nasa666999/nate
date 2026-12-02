@@ -16,7 +16,7 @@ final class LongLineWindow: LongLineProjection {
     private let han: NativeHanProjection?
     private let narrow: PlainNarrowUnicodeLine?
     private let combining: PlainCombiningLine?
-    private let emoticons: Bool
+    private let emoticonUnits: Int?
     private let mixedEmoticons: MixedEmoticonLine?
     private(set) var unavailableReason: String?
     private(set) var renderedRange: ByteRange
@@ -93,7 +93,12 @@ final class LongLineWindow: LongLineProjection {
         let needsSourceProof =
             tabs == nil && hanLine == nil && hanTabLine == nil && narrowLine == nil && combiningLine == nil
         let printable = needsSourceProof && snapshot.text.isPrintableASCII(in: range)
-        let emoticons = needsSourceProof && !printable && snapshot.text.containsOnlyEmoticons(in: range)
+        let independent = needsSourceProof && !printable && snapshot.text.containsOnlyEmoticons(in: range)
+        let includesSkinTone =
+            needsSourceProof && !printable && !independent
+            && snapshot.text.containsOnlyEmoticonSkinTones(in: range)
+        let emoticonUnits = independent ? 2 : includesSkinTone ? 4 : nil
+        let emoticons = emoticonUnits != nil
         let mixesEmoticons =
             needsSourceProof && !printable && !emoticons
             && snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range)
@@ -115,10 +120,17 @@ final class LongLineWindow: LongLineProjection {
         else {
             return nil
         }
-        let measuredAdvance =
-            emoticons
-            ? NativeEmoticonGeometry.advance(font: actualFont, appearance: appearance).map { $0 / 2 }
-            : NativeMonospaceGeometry.uniformAdvance(actualFont, appearance: appearance)
+        let measuredAdvance: CGFloat?
+        if let emoticonUnits {
+            measuredAdvance = NativeEmoticonGeometry.advance(
+                font: actualFont,
+                appearance: appearance,
+                includesSkinTone: includesSkinTone
+            ).map { $0 / CGFloat(emoticonUnits) }
+        }
+        else {
+            measuredAdvance = NativeMonospaceGeometry.uniformAdvance(actualFont, appearance: appearance)
+        }
         guard let advance = measuredAdvance
         else {
             return nil
@@ -221,7 +233,7 @@ final class LongLineWindow: LongLineProjection {
         narrow = narrowLine
         let completeClusters = combiningLine ?? hanTabLine?.combiningLine
         combining = completeClusters
-        self.emoticons = emoticons
+        self.emoticonUnits = emoticonUnits
         self.mixedEmoticons = mixedEmoticons
         let count =
             han?.characterCount ?? narrowLine?.characterCount ?? combiningLine?.characterCount
@@ -232,7 +244,8 @@ final class LongLineWindow: LongLineProjection {
         let candidateBoundary =
             completeClusters?.boundary(atOrBefore: candidateEnd)
             ?? han?.kanaBoundary(at: candidateEnd, forward: false) ?? candidateEnd
-        let splitsEmoticon = mixedEmoticons.map { $0.byte(at: candidateBoundary) == nil } == true
+        let splitsEmoticon =
+            mixedEmoticons.map { $0.byte(at: candidateBoundary) == nil } == true
             || han?.containsEmoticons == true && han?.byte(at: candidateBoundary) == nil
         let upper = splitsEmoticon ? candidateBoundary - 1 : candidateBoundary
         let initialByte: Int
@@ -297,6 +310,13 @@ final class LongLineWindow: LongLineProjection {
                 return nil
             }
         }
+    }
+
+    /// 业务作用：固定表情窗口使用已验证完整原文的步距和簇单位。
+    /// 参数说明: 无。
+    /// 返回：当前窗口按固定宽度的独立表情或肤色组合排版时为真。
+    private var emoticons: Bool {
+        emoticonUnits != nil
     }
 
     /// 业务作用：滚动只替换视口附近的原生片段，字节坐标与完整行宽保持原样。
@@ -473,10 +493,16 @@ final class LongLineWindow: LongLineProjection {
     /// - forward: 请求向字形后端收束时为真。
     /// 返回：当前文字已验证的完整字形端点。
     private func clusterBoundary(at character: Int, forward: Bool) -> Int {
-        let splitsEmoticon = emoticons && !character.isMultiple(of: 2)
+        if let emoticonUnits {
+            let remainder = character % emoticonUnits
+            if remainder != 0 {
+                return forward ? character + emoticonUnits - remainder : character - remainder
+            }
+            return character
+        }
         let splitsMixedEmoticon = mixedEmoticons.map { $0.byte(at: character) == nil } == true
         let splitsTabbedEmoticon = han?.containsEmoticons == true && han?.byte(at: character) == nil
-        if splitsEmoticon || splitsMixedEmoticon || splitsTabbedEmoticon {
+        if splitsMixedEmoticon || splitsTabbedEmoticon {
             return forward ? character + 1 : character - 1
         }
         if let combining {
@@ -631,8 +657,8 @@ final class LongLineWindow: LongLineProjection {
         if let mixedEmoticons {
             return mixedEmoticons.byte(at: character)
         }
-        if emoticons {
-            guard (0...characterCount).contains(character), character.isMultiple(of: 2) else {
+        if let emoticonUnits {
+            guard (0...characterCount).contains(character), character.isMultiple(of: emoticonUnits) else {
                 return nil
             }
             return range.lower + character * 2

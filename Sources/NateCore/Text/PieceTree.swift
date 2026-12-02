@@ -47,6 +47,7 @@ final class PieceNode: Sendable {
     let extendedIdeographs: Bool
     let hangulSyllables: Bool
     let independentEmoticons: Bool
+    let emoticonSkinTone: EmoticonSkinTone.Evidence?
     let printableASCIIAndEmoticons: Bool
     let printableASCIIEmoticonsAndTabs: Bool
     let independentHalfwidthKana: Bool
@@ -95,6 +96,8 @@ final class PieceNode: Sendable {
         hangulSyllables = mayHaveThreeByteStride && ideographs == nil && Self.onlyHangulSyllables(bytes[...])
         independentEmoticons =
             bytes.first == 0xF0 && utf16Count == count / 2 && Self.onlyEmoticons(bytes[...])
+        emoticonSkinTone =
+            bytes.first == 0xF0 && utf16Count == count / 2 ? EmoticonSkinTone.inspect(bytes) : nil
         printableASCIIAndEmoticons =
             printableASCII || independentEmoticons
             || (breaks == 0 && utf16Count < count && Self.onlyPrintableASCIIAndEmoticons(bytes[...]))
@@ -148,6 +151,18 @@ final class PieceNode: Sendable {
         extendedIdeographs = unifiedIdeographs && (left.extendedIdeographs || right.extendedIdeographs)
         hangulSyllables = left.hangulSyllables && right.hangulSyllables
         independentEmoticons = left.independentEmoticons && right.independentEmoticons
+        // 两侧只有紧邻基字和肤色相位相接时才能继续提供整簇证据。
+        if let before = left.emoticonSkinTone, let after = right.emoticonSkinTone,
+            before.endsWithBase == after.startsWithModifier
+        {
+            emoticonSkinTone = EmoticonSkinTone.Evidence(
+                startsWithModifier: before.startsWithModifier,
+                endsWithBase: after.endsWithBase
+            )
+        }
+        else {
+            emoticonSkinTone = nil
+        }
         printableASCIIAndEmoticons = left.printableASCIIAndEmoticons && right.printableASCIIAndEmoticons
         printableASCIIEmoticonsAndTabs =
             left.printableASCIIEmoticonsAndTabs && right.printableASCIIEmoticonsAndTabs

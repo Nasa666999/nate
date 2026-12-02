@@ -22,6 +22,7 @@ enum EditorNativeLayoutPolicy {
         identity.append(contentsOf: ";unwrappedEmoticonTabs=originalGrid".utf8)
         identity.append(contentsOf: ";wrappedASCIIEmoticons=nativeWordBreaks".utf8)
         identity.append(contentsOf: ";wrappedEmoticonTabs=nativeVisualRows".utf8)
+        identity.append(contentsOf: ";unwrappedSkinToneEmoticons=wholeClusters".utf8)
         return identity
     }
 }

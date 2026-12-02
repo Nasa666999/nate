@@ -94,6 +94,7 @@ extension EditorView {
             (wrapLines ? snapshot.text.isAlphanumericASCII(in: range) : printable)
                 || snapshot.text.containsOnlyEmoticons(in: range)
                 || !wrapLines && snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range)
+                || !wrapLines && snapshot.text.containsOnlyEmoticonSkinTones(in: range)
         {
             return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
         }
