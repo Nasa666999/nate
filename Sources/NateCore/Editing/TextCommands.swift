@@ -46,10 +46,10 @@ public enum TextCommand: String, Sendable, CaseIterable {
 
     /// 业务作用：后台准备可能跨多物理行的实际转换，只有完整事务可进入主执行域。
     /// 参数说明: 无。
-    /// 返回：行尾格式、制表、行空白、词句大小写或正文复制需要后台准备时为真。
+    /// 返回：行尾格式、制表、行空白、词句大小写或正文行操作需要后台准备时为真。
     public var requiresTextPreparation: Bool {
         lineEndingTarget != nil || isTabConversion || isLineWhitespaceConversion || isWordSentenceCase
-            || self == .duplicate
+            || self == .duplicate || self == .deleteLines
     }
 
     /// 业务作用：选择可按当前文件格式保存的掩盖符，正文格式与 BOM 随文档保留。
@@ -174,7 +174,8 @@ extension DocumentBuffer {
             let transaction = try PreparedTransaction(
                 convertingTextIn: snapshot,
                 command: command,
-                tabWidth: tabWidth
+                tabWidth: tabWidth,
+                bookmarks: command == .deleteLines ? bookmarkSnapshot : nil
             )
             if command.lineEndingTarget != nil || transaction.hasTextEdits {
                 try commit(transaction)
@@ -197,10 +198,10 @@ extension DocumentBuffer {
         let lineCommands: Set<TextCommand> = [
             .removeEmpty, .removeBlank,
             .sortAscending, .sortDescending, .sortIgnoringCase, .sortNumeric, .sortLength,
-            .reverseLines, .shuffleLines, .uniqueLines, .uniqueAdjacent, .deleteLines, .indent, .outdent,
+            .reverseLines, .shuffleLines, .uniqueLines, .uniqueAdjacent, .indent, .outdent,
         ]
         var ranges = selections.map(\.range)
-        if [.deleteLines, .indent, .outdent].contains(command) && ranges.allSatisfy(\.isEmpty) {
+        if [.indent, .outdent].contains(command) && ranges.allSatisfy(\.isEmpty) {
             ranges = ranges.map {
                 text.lineRange(text.lineNumber(at: $0.lower))
             }
@@ -294,6 +295,9 @@ public enum TextTransforms {
         if command == .duplicate {
             return text + text
         }
+        if command == .deleteLines {
+            return ""
+        }
         if command.requiresTextPreparation {
             let source = PieceTree(text)
             let selection = try SelectionState(
@@ -357,7 +361,6 @@ public enum TextTransforms {
                     $0 == " " || $0 == "\t"
                 }
             }
-        case .deleteLines: return ""
         default:
             rows = rows.map {
                 row in

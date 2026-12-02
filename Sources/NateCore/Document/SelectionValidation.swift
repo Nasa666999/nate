@@ -1,6 +1,16 @@
 import Foundation
 
 extension SelectionState {
+    /// 业务作用：线性正文和整行命令只接受真实普通选择，矩形和虚拟空白不能授权整字节改动。
+    /// 参数说明: 无。
+    /// 返回：全部选择都可以按普通原字节处理时为真。
+    public var hasOrdinaryByteSelections: Bool {
+        guard case .stream = shape else {
+            return false
+        }
+        return entries.allSatisfy { $0.selection.virtualColumn == 0 }
+    }
+
     /// 业务作用：只能读取一份连续正文的命令沿明确普通选区工作，空光标的范围由具体命令决定。
     /// 参数说明: 无。
     /// 返回：单个普通选区的原字节范围；多项、矩形或虚拟光标不提供范围。

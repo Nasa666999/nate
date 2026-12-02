@@ -21,10 +21,16 @@ extension PreparedTransaction {
     /// 业务作用：按命令选择实际正文转换计划，统一菜单、宏和内核的原文范围及撤销语义。
     /// 参数说明:
     /// - snapshot: 转换获准时固定的原正文、选择和文档格式。
-    /// - command: 后台支持的行尾、制表、空白、词句大小写或正文复制。
+    /// - command: 后台支持的行尾、制表、空白、词句大小写或正文行操作。
     /// - tabWidth: 制表转换采用的当前语言列宽，其它命令不读取。
+    /// - bookmarks: 删除物理行时采用的同源书签与控制代次。
     /// 返回：全部准备成功时提供同一个可撤销事务；不支持的命令、无效范围及取消不返回部分结果。
-    public init(convertingTextIn snapshot: DocumentSnapshot, command: TextCommand, tabWidth: Int) throws {
+    public init(
+        convertingTextIn snapshot: DocumentSnapshot,
+        command: TextCommand,
+        tabWidth: Int,
+        bookmarks: DocumentBookmarkSnapshot? = nil
+    ) throws {
         if let target = command.lineEndingTarget {
             try self.init(convertingLineEndingsIn: snapshot, to: target, name: command.rawValue)
         }
@@ -36,6 +42,13 @@ extension PreparedTransaction {
         }
         else if command == .duplicate {
             try self.init(duplicatingTextIn: snapshot)
+        }
+        else if command == .deleteLines {
+            // 删除行和书签必须同一提交，缺少当前书签证据不能只准备正文。
+            guard let bookmarks else {
+                throw NateError.message("删除行需要同一正文的书签状态。")
+            }
+            try self.init(deletingPhysicalLinesIn: snapshot, bookmarks: bookmarks)
         }
         else {
             try self.init(convertingLineWhitespaceIn: snapshot, command: command)

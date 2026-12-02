@@ -1,17 +1,5 @@
 import Foundation
 
-extension SelectionState {
-    /// 业务作用：线性正文复制只接受真实普通选择，矩形和虚拟空白不能授权整字节复制。
-    /// 参数说明: 无。
-    /// 返回：全部选择都属于可按原字节处理的普通流时为真。
-    public var supportsLinearDuplication: Bool {
-        guard case .stream = shape else {
-            return false
-        }
-        return entries.allSatisfy { $0.selection.virtualColumn == 0 }
-    }
-}
-
 extension PreparedTransaction {
     /// 业务作用：在实际选区之后插入原字节副本，只有全部光标为空时才分别复制所属物理行。
     /// 参数说明:
@@ -19,7 +7,7 @@ extension PreparedTransaction {
     /// 返回：完整复制结果及原选择的保留位置；范围、容量或物理行尾证明失败时没有部分事务。
     init(duplicatingTextIn snapshot: DocumentSnapshot) throws {
         // 矩形边缘和虚拟空白不具备完整字节授权，不能把它们改为复制所属行。
-        guard let state = snapshot.selectionState, state.supportsLinearDuplication else {
+        guard let state = snapshot.selectionState, state.hasOrdinaryByteSelections else {
             throw NateError.message("复制行或选区需要真实的普通正文选择。")
         }
         let budget = SelectionPreparationBudget(permit: { true })

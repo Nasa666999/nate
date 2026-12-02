@@ -46,7 +46,7 @@ extension ApplicationController {
 
     /// 业务作用：后台准备实际正文转换和位置映射，主执行域在复验原编辑权和制表来源后提交一次。
     /// 参数说明:
-    /// - command: 菜单或宏明确指定的行尾、制表、空白、词句大小写转换或正文复制。
+    /// - command: 菜单或宏明确指定的行尾、制表、空白、词句大小写转换或正文行操作。
     /// 返回：已受理的转换身份；繁忙、候选提交失败或原文档不可编辑时为空。
     @discardableResult
     func performTextConversion(_ command: TextCommand) -> UUID? {
@@ -54,6 +54,7 @@ extension ApplicationController {
         let convertingTabs = command.isTabConversion
         let convertingCase = command.isWordSentenceCase
         let duplicating = command == .duplicate
+        let deleting = command == .deleteLines
         // 按选区工作的转换只读取已提交正文，候选不能隐式授权任何原字节范围。
         guard command.requiresTextPreparation, textTools.task == nil,
             target == nil || mainWindow?.editor.finishComposition() != false,
@@ -66,14 +67,14 @@ extension ApplicationController {
             window.status.stringValue = "请先选中需要转换大小写的正文。"
             return nil
         }
-        // 复制行或选区只接收真实线性范围，不能把列选区或虚拟空白当成实际正文。
-        if duplicating, document.buffer.selectionState?.supportsLinearDuplication != true {
-            window.status.stringValue = "复制行或选区需要真实的普通正文选择。"
+        // 线性正文行操作不能借矩形或虚拟边缘授权任何原字节范围。
+        if duplicating || deleting, document.buffer.selectionState?.hasOrdinaryByteSelections != true {
+            window.status.stringValue = "正文行操作需要真实的普通正文选择。"
             return nil
         }
         // 依赖单一物理范围的空白操作不能用多个选区、矩形或虚拟光标扩大权限。
         guard
-            target != nil || convertingCase || duplicating
+            target != nil || convertingCase || duplicating || deleting
                 || document.buffer.selectionState?.singleStreamRange != nil
         else {
             window.status.stringValue = "空白转换需要单个普通光标或连续选区。"
@@ -96,6 +97,7 @@ extension ApplicationController {
         let runtime = textTools
         let request = runtime.generation
         let snapshot = document.buffer.snapshot
+        let bookmarks = deleting ? document.buffer.bookmarkSnapshot : nil
         let tabWidth = editor.tabSettings.width
         let tabGeneration = tabPreferences.generation
         let language = document.language
@@ -111,6 +113,9 @@ extension ApplicationController {
             }
             else if duplicating {
                 "复制行或选区"
+            }
+            else if deleting {
+                "删除行"
             }
             else {
                 "空白转换"
@@ -143,7 +148,8 @@ extension ApplicationController {
                     try PreparedTransaction(
                         convertingTextIn: snapshot,
                         command: command,
-                        tabWidth: tabWidth
+                        tabWidth: tabWidth,
+                        bookmarks: bookmarks
                     )
                 }
                 let transaction = try await withTaskCancellationHandler {
@@ -158,8 +164,15 @@ extension ApplicationController {
                 // 没有实际变化的选区命令保留最后修改记录，宏不能跳过未发生的动作。
                 guard target != nil || transaction.hasTextEdits else {
                     window.status.stringValue =
-                        convertingCase
-                        ? "选定范围的大小写已经符合规则。" : "选定范围没有需要转换的空白。"
+                        if deleting {
+                            "当前选择没有含实际字节的物理行。"
+                        }
+                        else if convertingCase {
+                            "选定范围的大小写已经符合规则。"
+                        }
+                        else {
+                            "选定范围没有需要转换的空白。"
+                        }
                     return
                 }
                 let changed = try document.buffer.commit(transaction)
@@ -183,6 +196,9 @@ extension ApplicationController {
                 }
                 else if duplicating {
                     window.status.stringValue = "已插入正文副本，可撤销。"
+                }
+                else if deleting {
+                    window.status.stringValue = "已删除选定物理行，可撤销。"
                 }
                 else {
                     window.status.stringValue = "已转换选定范围的空白，可撤销。"
