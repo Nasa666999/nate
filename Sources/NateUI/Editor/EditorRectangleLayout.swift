@@ -157,6 +157,9 @@ extension EditorView {
         hash.update(data: EditorNativeLayoutPolicy.identityData)
         hash.update(data: Data("tabWidth=\(tabSettings.width)".utf8))
         hash.update(data: Data("fontZoom=\(fontZoomAdjustment)".utf8))
+        if largeDocumentSuspensions.contains(.highlights) {
+            hash.update(data: Data("largeDocumentNeutralSyntax".utf8))
+        }
         if let editorTheme {
             hash.update(data: Data(editorTheme.identity.utf8))
         }

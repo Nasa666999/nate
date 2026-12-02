@@ -25,6 +25,11 @@ extension ApplicationController {
         else {
             return
         }
+        if automatic, editor.largeDocumentSuspensions.contains(.automaticCompletion) {
+            // 自动触发在大文件中不取得新的候选计算权，明确请求的补全仍可使用自己的预算。
+            cancelCompletion()
+            return
+        }
         let defaults = configurationDefaults()
         let automaticOptions = AutomaticCompletionOptions(defaults: defaults)
         guard !automatic || automaticOptions.words || automaticOptions.signatures else {

@@ -30,6 +30,7 @@ enum UserConfigurationSchema {
         "saveBackupPolicy": 8192,
         "recoveryStoragePolicy": 4096,
         "searchUserPreferences": 65_536,
+        LargeDocumentSettings.preferenceKey: 4096,
     ]
     static let keys = booleanKeys.union(dataLimits.keys)
         .union(["completion.threshold", "fontSize", WorkspaceTabSwitchOrder.preferenceKey]).sorted()
@@ -47,12 +48,16 @@ enum UserConfigurationSchema {
         if fields == keys {
             return configuration
         }
-        let beforeSignature = keys.filter { $0 != AutomaticCompletionOptions.signaturePreferenceKey }
+        let beforeLargeDocument = keys.filter { $0 != LargeDocumentSettings.preferenceKey }
+        let beforeSignature = beforeLargeDocument.filter {
+            $0 != AutomaticCompletionOptions.signaturePreferenceKey
+        }
         let beforeTabSwitching = beforeSignature.filter { $0 != WorkspaceTabSwitchOrder.preferenceKey }
         let beforeRecoveryPolicy = beforeTabSwitching.filter { $0 != "recoveryStoragePolicy" }
         // 只迁移已发布的完整字段集合，未知字段或其它遗漏不能取得部分发布资格。
         guard source.entries.map(\.key) == keys,
-            fields == beforeSignature || fields == beforeTabSwitching || fields == beforeRecoveryPolicy
+            fields == beforeLargeDocument || fields == beforeSignature || fields == beforeTabSwitching
+                || fields == beforeRecoveryPolicy
         else {
             throw NateError.message("用户配置字段集合不受支持，未采用部分设置。")
         }
@@ -147,6 +152,8 @@ enum UserConfigurationSchema {
         }
         try UserConfigurationJSON.validate(data, permit: permit)
         switch entry.key {
+        case LargeDocumentSettings.preferenceKey:
+            try JSONDecoder().decode(LargeDocumentSettings.self, from: data).validate()
         case "editorDisplaySettings":
             _ = try JSONDecoder().decode(EditorDisplaySettings.self, from: data)
         case "languageTabSettings":

@@ -193,6 +193,14 @@ extension EditorView {
     /// 参数说明: 无。
     /// 返回：取消旧任务并清空呈现缓存。
     public func invalidateSyntax() {
+        clearSyntaxPresentation()
+        refresh()
+    }
+
+    /// 业务作用：撤销旧语法计算和投影，可在当前视图刷新中安全改用中性字形。
+    /// 参数说明: 无。
+    /// 返回：源样式页、待发布任务与旧几何证据失效，后续显示由调用者刷新。
+    func clearSyntaxPresentation() {
         invalidateBracketAnalysis()
         syntaxTask?.cancel()
         syntaxGeneration = UUID()
@@ -201,6 +209,5 @@ extension EditorView {
         syntaxCheckpoints = [:]
         syntaxFailure = nil
         syntaxFailedLines = nil
-        refresh()
     }
 }

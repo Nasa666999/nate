@@ -114,10 +114,19 @@ extension ApplicationController {
         let lineEnding = active.buffer.format.lineEnding.rawValue.uppercased()
         let readOnly = active.buffer.isReadOnly ? "只读" : "可编辑"
         let inputMode = window.editor.overwrite ? "OVR" : "INS"
+        let pausedOptions = window.editor.largeDocumentSuspensions
+        let featureNames: [(LargeDocumentSuspensions, String)] = [
+            (.highlights, "高亮"), (.automaticCompletion, "自动补全"), (.documentMap, "文档地图"),
+        ]
+        let paused =
+            pausedOptions.isEmpty
+            ? ""
+            : " · 大文件模式暂停"
+                + featureNames.filter { pausedOptions.contains($0.0) }.map(\.1).joined(separator: "、")
         window.documentFormatStatus.stringValue = "\(active.encoding.name) · 新行 \(lineEnding) · \(readOnly)"
         window.documentFormatStatus.toolTip = window.documentFormatStatus.stringValue
         window.status.stringValue =
-            "  \(suspension)\(registry?.language(active.language)?.name ?? active.language)  │  Ln \(line + 1), Col \(column)  ·  选区 \(selectionCount) B / \(active.buffer.selections.count)  │  \(active.buffer.text.lineCount) 行 · \(active.buffer.text.byteCount) B  │  \(inputMode)  │  \(protection)\(state)\(recoveryState)\(structureState)\(foldState)"
+            "  \(suspension)\(registry?.language(active.language)?.name ?? active.language)  │  Ln \(line + 1), Col \(column)  ·  选区 \(selectionCount) B / \(active.buffer.selections.count)  │  \(active.buffer.text.lineCount) 行 · \(active.buffer.text.byteCount) B  │  \(inputMode)  │  \(protection)\(state)\(recoveryState)\(structureState)\(foldState)\(paused)"
             + (macroRecorder.notice.map {
                 " │ " + $0
             } ?? "")
@@ -146,7 +155,9 @@ extension ApplicationController {
         let byID = Dictionary(uniqueKeysWithValues: presentations.map { ($0.id, $0) })
         let documentsByID = Dictionary(uniqueKeysWithValues: documents.map { ($0.buffer.id, $0) })
         let windows = editorWindows
+        let performance = currentLargeDocumentSettings().presentation
         for window in windows {
+            window.applyLargeDocumentPolicy(performance)
             let id = window === mainWindow ? activeID : window.editor.document.id
             window.setTabTransferAvailable(windows.count > 1)
             window.updateTabs(

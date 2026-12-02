@@ -45,6 +45,7 @@ extension EditorWindow {
         bindDocument(document, in: editor)
         editorSplit.isVertical = vertical
         let clone = EditorView(document: editor.document)
+        clone.applyLargeDocumentPolicy(editor.largeDocumentPolicy)
         clone.selectedTextHighlightContext = {
             [weak self, weak clone] in
             guard let self, let clone else {

@@ -430,6 +430,7 @@ extension ApplicationController {
         case "delimiterSelectionPreferences": showDelimiterSelectionPreferences()
         case "dateTimePreferences": showDateTimePreferences()
         case "fileOpeningPreferences": showFileOpeningPreferences()
+        case "largeDocumentSettings": showLargeDocumentSettings()
         case "webSearchPreferences": showWebSearchPreferences()
         case "searchOnInternet": searchOnInternet()
         case "importUserConfiguration": chooseUserConfigurationImport()

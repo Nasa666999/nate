@@ -131,7 +131,8 @@ extension EditorView {
     /// 参数说明: 无。
     /// 返回：当前资源可能改变字体或字形属性时为真。
     private var geometrySyntaxRequired: Bool {
-        userLanguage != nil || language?.requiresLexicalGeometry == true
+        !largeDocumentSuspensions.contains(.highlights)
+            && (userLanguage != nil || language?.requiresLexicalGeometry == true)
     }
 
     /// 业务作用：样式页必须属于当前完整正文和语言，缓存中存在同一行号并不足以证明几何身份。

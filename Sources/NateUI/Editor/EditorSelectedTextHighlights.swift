@@ -58,7 +58,8 @@ extension EditorView {
         guard let provider = selectedTextHighlightContext else {
             return
         }
-        guard let context = provider(), context.settings.options.enabled,
+        guard !largeDocumentSuspensions.contains(.highlights), let context = provider(),
+            context.settings.options.enabled,
             !hasComposition, !context.source.hasComposition,
             !document.isEditingSuspended, !context.source.document.isEditingSuspended,
             context.source.viewSelections.count == 1,

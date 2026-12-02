@@ -35,7 +35,7 @@ extension EditorView {
                 throw NateError.message("拆分行需要 1 MiB 以内的完整原生段落，未插入任何换行。")
             }
             try requireGeometrySyntax(row: row)
-            let tokens = syntaxTokens(for: row)
+            let tokens = presentationSyntaxTokens(for: row)
             let offsets = try autoreleasepool {
                 try physicalLineBreaks(
                     in: snapshot,

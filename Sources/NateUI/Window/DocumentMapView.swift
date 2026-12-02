@@ -77,6 +77,15 @@ final class DocumentMapView: NSView {
             observe(nil)
             return
         }
+        if editor.largeDocumentSuspensions.contains(.documentMap) {
+            // 暂停时先撤销旧地图和鼠标定位资格，过期摘要不应重新占据当前大文件的导航区域。
+            if source != nil {
+                clearOverview()
+            }
+            observe(nil)
+            toolTip = "大文件模式已暂停当前文档的地图"
+            return
+        }
         observe(clip)
         let document = editor.document
         let candidate = Source(
@@ -111,6 +120,7 @@ final class DocumentMapView: NSView {
             // 同名文件、原标签返回和复用窗口都可能发生，旧数据不能仅凭标题或路径重新取得显示资格。
             guard let self, let document, !Task.isCancelled, source == candidate,
                 self.editor?.document === document, document.revision == candidate.revision,
+                self.editor?.largeDocumentSuspensions.contains(.documentMap) == false,
                 window != nil, !isHiddenOrHasHiddenAncestor
             else {
                 return

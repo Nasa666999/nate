@@ -70,6 +70,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     }
     public var onFocus: (() -> Void)?
     public var usesDefaultKeyboardRoutes = true
+    var largeDocumentPolicy = LargeDocumentPresentationPolicy.disabled
+    var observedHighlightPause = false
+    var comparisonGutterReservation: CGFloat = 0
     let boundaries = EditorBoundaryRuntime()
     public internal(set) var selectionGeneration = UUID()
     var editLocationTraversal: EditLocationTraversal?
@@ -334,6 +337,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// - reveal: 是否显示当前光标；后台更新不抢视口。
     /// 返回：刷新呈现并向系统报告真实正文变化，不制造编辑或保存状态。
     public func refresh(reveal: Bool = false) {
+        synchronizeLargeDocumentPresentation()
         synchronizeBracketContext()
         if reveal || (window?.isKeyWindow == true && window?.firstResponder === self) {
             if let state = document.selectionState {
@@ -363,10 +367,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         projection.count = displayTree.lineCount
         projection.defaultHeight = lineHeight
         rebuildFoldVisibility()
-        gutterWidth = max(
-            62,
-            CGFloat(String(displayTree.lineCount).count) * max(6, font.pointSize * 0.65) + 42
-        )
+        gutterWidth =
+            max(
+                62,
+                CGFloat(String(displayTree.lineCount).count) * max(6, font.pointSize * 0.65) + 42
+            ) + comparisonGutterReservation
         let viewport = enclosingScrollView?.contentSize ?? NSSize(width: 900, height: 600)
         let metrics = EditorLayoutMetrics(
             font: font,
@@ -425,7 +430,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         }
         let tree = displayTree
         let range = tree.lineRange(line, includeEnding: false)
-        let tokens = syntaxTokens(for: line)
+        let tokens = presentationSyntaxTokens(for: line)
         let snapshot = DocumentSnapshot(id: document.id, revision: document.revision, text: tree)
         let wideTabs = tokens.isEmpty ? wideTabPreparation(snapshot: snapshot, range: range) : nil
         let layout = makeNativeParagraphLayout(

@@ -25,6 +25,7 @@ extension ApplicationController: NSMenuItemValidation {
         add(application, "分隔符选择…", "delimiterSelectionPreferences")
         add(application, "日期时间格式…", "dateTimePreferences")
         add(application, "文件与新建默认设置…", "fileOpeningPreferences")
+        add(application, "性能与大文件…", "largeDocumentSettings")
         add(application, "搜索引擎…", "webSearchPreferences")
         add(application, "导入用户配置…", "importUserConfiguration")
         add(application, "导出用户配置…", "exportUserConfiguration")

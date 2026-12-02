@@ -8,7 +8,7 @@ extension ApplicationController {
     /// 参数说明: 无。
     /// 返回：工作区可完整接受偏好变更时为真，不确认输入、不取消已授权的写入动作。
     func canApplyUserConfiguration() -> Bool {
-        !closing && mainWindow != nil && mainWindow?.hasMarkedEditorInput != true
+        !closing && mainWindow != nil && !editorWindows.contains(where: \.hasMarkedEditorInput)
             && mainWindow?.incrementalSearch.isEditingInput != true && findWindow?.isEditingInput != true
             && searchTask == nil && historyAction.task == nil && !macroPlaying
     }
