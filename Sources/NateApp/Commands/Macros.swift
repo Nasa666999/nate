@@ -269,8 +269,8 @@ extension ApplicationController {
                                 return
                             }
                         }
-                        else if command.lineEndingTarget != nil {
-                            guard await playLineEndingConversion(command) else {
+                        else if command.lineEndingTarget != nil || command.isTabConversion {
+                            guard await playTextConversion(command) else {
                                 return
                             }
                         }
@@ -537,12 +537,12 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：宏在行尾正文和格式完整发布后才授权下一步，原格式已经一致也算达到目标。
+    /// 业务作用：宏等待行尾或制表转换确认，达到目标的明确行尾设置允许继续，制表需要实际写入。
     /// 参数说明:
-    /// - command: 已验证的显式行尾转换。
+    /// - command: 已验证的显式行尾或制表转换。
     /// 返回：同一次转换达到目标时为真；不能启动、取消、过期或失败时为假。
-    private func playLineEndingConversion(_ command: TextCommand) async -> Bool {
-        guard let request = performLineEndingConversion(command), let task = textTools.task else {
+    private func playTextConversion(_ command: TextCommand) async -> Bool {
+        guard let request = performTextConversion(command), let task = textTools.task else {
             return false
         }
         await withTaskCancellationHandler {

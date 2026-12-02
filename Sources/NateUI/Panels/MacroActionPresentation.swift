@@ -364,7 +364,7 @@ public enum MacroActionPresentation {
         "invertCase": "反转大小写", "randomCase": "随机大小写", "trimLeading": "去行首空白",
         "trimTrailing": "去行尾空白", "trimBoth": "去两端空白", "removeEmpty": "移除空行",
         "removeBlank": "移除空白行", "joinLines": "合并行", "tabsToSpaces": "Tab 转空格",
-        "spacesToTabs": "空格转 Tab", "leadingSpacesToTabs": "行首空格转 Tab", "sortAscending": "升序排序",
+        "spacesToTabs": "全部空格转 Tab", "leadingSpacesToTabs": "行首空格转 Tab", "sortAscending": "升序排序",
         "sortDescending": "降序排序", "sortIgnoringCase": "忽略大小写排序", "sortNumeric": "整数片段排序",
         "sortLength": "按行长度排序", "reverseLines": "反转行序", "shuffleLines": "随机行序",
         "uniqueLines": "去除重复行", "uniqueAdjacent": "去除相邻重复行", "duplicate": "复制选择或整行",

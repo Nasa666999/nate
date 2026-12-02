@@ -352,14 +352,24 @@ extension ApplicationController {
             return (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager?.canRedo
                 ?? (historyAction.task == nil && quickFindContext() != nil && active?.buffer.canRedo == true)
         }
-        if id.hasPrefix("edit:"), TextCommand(rawValue: String(id.dropFirst(5)))?.lineEndingTarget != nil {
-            return textTools.task == nil && active?.buffer.isReadOnly == false
-        }
-        if id.hasPrefix("edit:"), TextCommand(rawValue: String(id.dropFirst(5)))?.isSelectionMask == true {
-            guard let (document, _, _) = quickFindContext(), !document.buffer.isReadOnly else {
-                return false
+        if id.hasPrefix("edit:"), let command = TextCommand(rawValue: String(id.dropFirst(5))) {
+            if command.lineEndingTarget != nil {
+                return textTools.task == nil && active?.buffer.isReadOnly == false
             }
-            return document.buffer.selections.contains { !$0.range.isEmpty }
+            if command.isTabConversion {
+                guard textTools.task == nil, let (document, _, _) = quickFindContext(),
+                    !document.buffer.isReadOnly
+                else {
+                    return false
+                }
+                return document.buffer.selectionState?.tabConversionRange != nil
+            }
+            if command.isSelectionMask {
+                guard let (document, _, _) = quickFindContext(), !document.buffer.isReadOnly else {
+                    return false
+                }
+                return document.buffer.selections.contains { !$0.range.isEmpty }
+            }
         }
         if id.hasPrefix("edit:") || id == "columnEditor" {
             return active?.buffer.isReadOnly == false

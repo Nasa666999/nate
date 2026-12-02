@@ -44,19 +44,27 @@ extension ApplicationController {
         textTools.succeeded = nil
     }
 
-    /// 业务作用：后台准备全文行尾和位置映射，主执行域在复验原编辑权后提交一次。
+    /// 业务作用：后台准备实际正文转换和位置映射，主执行域在复验原编辑权和制表来源后提交一次。
     /// 参数说明:
-    /// - command: 菜单或宏明确指定的 LF、CRLF 或 CR 转换。
+    /// - command: 菜单或宏明确指定的行尾或制表转换。
     /// 返回：已受理的转换身份；繁忙、候选提交失败或原文档不可编辑时为空。
     @discardableResult
-    func performLineEndingConversion(_ command: TextCommand) -> UUID? {
-        guard let target = command.lineEndingTarget, textTools.task == nil,
-            mainWindow?.editor.finishComposition() != false,
+    func performTextConversion(_ command: TextCommand) -> UUID? {
+        let target = command.lineEndingTarget
+        let convertingTabs = command.isTabConversion
+        // 制表转换只能读取已经提交的真实选区，未确认的输入不能隐式授权全文或整行。
+        guard target != nil || convertingTabs, textTools.task == nil,
+            convertingTabs || mainWindow?.editor.finishComposition() != false,
             let (document, window, editor) = quickFindContext(), !document.buffer.isReadOnly
         else {
             return nil
         }
-        // 更早的正文准备不能从同一快照抢先发布并改变本次明确选择的整篇转换。
+        // 拒绝多选、矩形及虚拟光标，不能把缺少普通选区误当成可以转换全文。
+        guard !convertingTabs || document.buffer.selectionState?.tabConversionRange != nil else {
+            window.status.stringValue = "制表转换需要单个普通光标或连续选区。"
+            return nil
+        }
+        // 更早的正文准备不能从同一快照抢先发布并改变本次转换的原文或选区。
         cancelLineSort()
         cancelColumnInsertion()
         cancelHistoryAction()
@@ -66,6 +74,10 @@ extension ApplicationController {
         let runtime = textTools
         let request = runtime.generation
         let snapshot = document.buffer.snapshot
+        let tabWidth = editor.tabSettings.width
+        let tabGeneration = tabPreferences.generation
+        let language = document.language
+        let label = target == nil ? "制表转换" : "行尾转换"
         let proof = MacroPlaybackProof(
             document: document,
             window: window,
@@ -78,6 +90,9 @@ extension ApplicationController {
                 return false
             }
             return proof.matches(self)
+                && (!convertingTabs
+                    || (self.tabPreferences.generation == tabGeneration
+                        && document.language == language && editor.tabSettings.width == tabWidth))
         }
         runtime.task = Task { [weak self] in
             defer {
@@ -88,10 +103,17 @@ extension ApplicationController {
             }
             do {
                 let worker = Task.detached(priority: .userInitiated) {
-                    try PreparedTransaction(
-                        convertingLineEndingsIn: snapshot,
-                        to: target,
-                        name: command.rawValue
+                    if let target {
+                        return try PreparedTransaction(
+                            convertingLineEndingsIn: snapshot,
+                            to: target,
+                            name: command.rawValue
+                        )
+                    }
+                    return try PreparedTransaction(
+                        convertingTabsIn: snapshot,
+                        command: command,
+                        tabWidth: tabWidth
                     )
                 }
                 let transaction = try await withTaskCancellationHandler {
@@ -99,8 +121,13 @@ extension ApplicationController {
                 } onCancel: {
                     worker.cancel()
                 }
-                // 焦点、编辑权、正文或原位置已变时，迟到全文不能覆盖新输入或推进宏。
+                // 焦点、编辑权、正文、选择或列规则变化后，迟到转换不能覆盖新输入或推进宏。
                 guard current() else {
+                    return
+                }
+                // 同一网格已经没有可替换空白时不录制，宏也不能视为空白已经改变。
+                guard !convertingTabs || transaction.hasTextEdits else {
+                    window.status.stringValue = "选定范围没有需要转换的空白。"
                     return
                 }
                 let changed = try document.buffer.commit(transaction)
@@ -112,16 +139,21 @@ extension ApplicationController {
                     self.appendRecordedMacroAction(.command(command.rawValue))
                 }
                 runtime.succeeded = request
-                window.status.stringValue =
-                    changed ? "已转换为 \(target.rawValue) 行尾，可撤销。" : "文档已采用 \(target.rawValue) 行尾。"
+                if let target {
+                    window.status.stringValue =
+                        changed ? "已转换为 \(target.rawValue) 行尾，可撤销。" : "文档已采用 \(target.rawValue) 行尾。"
+                }
+                else {
+                    window.status.stringValue = "已按 \(tabWidth) 列制表位转换空白，可撤销。"
+                }
             }
             catch {
                 if current() {
-                    window.status.stringValue = "行尾转换未提交：" + error.localizedDescription
+                    window.status.stringValue = label + "未提交：" + error.localizedDescription
                 }
             }
         }
-        window.status.stringValue = "正在准备行尾转换，可从工具菜单取消…"
+        window.status.stringValue = "正在准备" + label + "，可从工具菜单取消…"
         return request
     }
 

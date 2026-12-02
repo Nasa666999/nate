@@ -23,6 +23,13 @@ public struct PreparedTransaction: Sendable {
         after
     }
 
+    /// 业务作用：需要实际正文修改的动作在发布前辨认等值结果，保留原历史与末次编辑元数据。
+    /// 参数说明: 无。
+    /// 返回：准备出的正文存在实际字节修改时为真。
+    public var hasTextEdits: Bool {
+        !edits.isEmpty
+    }
+
     /// 业务作用：在后台完成批量修改的范围校验和正文构建，主线程只发布完整结果。
     /// 参数说明:
     /// - snapshot: 修改前的不可变文档证据。

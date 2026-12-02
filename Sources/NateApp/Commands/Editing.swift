@@ -12,8 +12,8 @@ extension ApplicationController {
         if let options = command.lineSortOptions {
             return performLineSort(options) != nil
         }
-        if command.lineEndingTarget != nil {
-            return performLineEndingConversion(command) != nil
+        if command.lineEndingTarget != nil || command.isTabConversion {
+            return performTextConversion(command) != nil
         }
         // 掩盖只接受已经可见的正文选区，由焦点门禁拒绝尚未确认的候选。其它转换沿用正文确认入口。
         guard command.isSelectionMask || mainWindow?.editor.finishComposition() != false else {

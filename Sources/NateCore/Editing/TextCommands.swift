@@ -16,6 +16,13 @@ public enum TextCommand: String, Sendable, CaseIterable {
         self == .maskBlocks || self == .maskDots
     }
 
+    /// 业务作用：标记三种需要实际逻辑列和单一普通选择的制表转换。
+    /// 参数说明: 无。
+    /// 返回：命令需要按当前语言制表位替换空白时为真。
+    public var isTabConversion: Bool {
+        self == .tabsToSpaces || self == .spacesToTabs || self == .leadingSpacesToTabs
+    }
+
     /// 业务作用：选择可按当前文件格式保存的掩盖符，正文格式与 BOM 随文档保留。
     /// 参数说明:
     /// - codePage: 当前文档的持久化代码页。
@@ -125,6 +132,24 @@ extension DocumentBuffer {
             try maskSelection(command)
             return
         }
+        if command.isTabConversion {
+            // 保护期间不为过期来源准备整份正文的空白替换。
+            guard !isReadOnly else {
+                throw NateError.readOnly
+            }
+            guard !isEditingSuspended else {
+                throw NateError.message("当前文档无法发布制表转换。")
+            }
+            let transaction = try PreparedTransaction(
+                convertingTabsIn: snapshot,
+                command: command,
+                tabWidth: tabWidth
+            )
+            if transaction.hasTextEdits {
+                try commit(transaction)
+            }
+            return
+        }
         if let target = command.lineEndingTarget {
             let transaction = try PreparedTransaction(
                 convertingLineEndingsIn: snapshot,
@@ -151,7 +176,6 @@ extension DocumentBuffer {
             .trimLeading, .trimTrailing, .trimBoth, .removeEmpty, .removeBlank,
             .joinLines, .sortAscending, .sortDescending, .sortIgnoringCase, .sortNumeric, .sortLength,
             .reverseLines, .shuffleLines, .uniqueLines, .uniqueAdjacent, .deleteLines, .indent, .outdent,
-            .tabsToSpaces, .spacesToTabs, .leadingSpacesToTabs,
         ]
         var ranges = selections.map(\.range)
         if [.duplicate, .deleteLines, .indent, .outdent].contains(command) && ranges.allSatisfy(\.isEmpty) {
@@ -241,6 +265,18 @@ public enum TextTransforms {
             return lines(text).map {
                 $0.body + ($0.ending.isEmpty ? "" : target.text)
             }.joined()
+        }
+        if command.isTabConversion {
+            let selection = try SelectionState(selections: [TextSelection(anchor: 0, head: 0)])
+            let snapshot = DocumentSnapshot(
+                id: UUID(),
+                revision: 0,
+                text: PieceTree(text),
+                selectionState: selection,
+                selectionGeneration: UUID()
+            )
+            return try PreparedTransaction(convertingTabsIn: snapshot, command: command, tabWidth: tabWidth)
+                .resultingText.text()
         }
         if let options = command.lineSortOptions {
             let snapshot = DocumentSnapshot(id: UUID(), revision: 0, text: PieceTree(text))
@@ -354,24 +390,6 @@ public enum TextTransforms {
                             )
                         )
                     }
-                case .tabsToSpaces:
-                    var column = 0
-                    body = body.map {
-                        ch in
-                        let amount = ch == "\t" ? tabWidth - column % tabWidth : 1
-                        column += amount
-                        return ch == "\t" ? String(repeating: " ", count: amount) : String(ch)
-                    }.joined()
-                case .spacesToTabs, .leadingSpacesToTabs:
-                    let leading = String(
-                        body.prefix(while: {
-                            $0 == " "
-                        })
-                    )
-                    body =
-                        String(repeating: "\t", count: leading.count / tabWidth)
-                        + String(repeating: " ", count: leading.count % tabWidth)
-                        + body.dropFirst(leading.count)
                 default: break
                 }
                 return (body, row.ending)
