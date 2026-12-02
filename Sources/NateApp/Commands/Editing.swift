@@ -185,10 +185,17 @@ extension ApplicationController {
                 let first = tree.lineNumber(at: selection.range.lower)
                 let last = tree.lineNumber(at: max(selection.range.lower, selection.range.upper - 1))
                 let offset = command == .blankAbove ? tree.lineStart(first) : tree.lineRange(last).upper
-                changed = try active.buffer.commit(
-                    [TextEdit(ByteRange(offset, offset), editor.newline)],
+                let transaction = try PreparedTransaction(
+                    snapshot: active.buffer.snapshot,
+                    edits: [TextEdit(ByteRange(offset, offset), editor.newline)],
                     name: "插入空行"
                 )
+                // 相邻 CR 与 LF 拼合只会改写已有行尾，不能发布为一条真实新增空行或推进宏。
+                guard transaction.resultingText.lineCount == tree.lineCount + 1 else {
+                    mainWindow?.status.stringValue = "当前行尾与相邻原行尾会合并，无法插入空行。"
+                    return false
+                }
+                changed = try active.buffer.commit(transaction)
             case .moveLineUp, .moveLineDown:
                 let buffer = active.buffer
                 // 移动需要当前真实选区与邻行，不能用主项替代任意多光标或越过最后实际行。
