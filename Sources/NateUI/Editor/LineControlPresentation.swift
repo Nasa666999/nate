@@ -1,6 +1,14 @@
 import Foundation
 
 enum LineControlPresentation {
+    /// 业务作用：原生布局和物理拆行识别需要作为整体保留的控制序列。
+    /// 参数说明:
+    /// - style: 所属源语法标记的稳定词法样式。
+    /// 返回：原字节代表一份完整转义或控制序列时为真。
+    static func isControlSequence(style: String) -> Bool {
+        ["ansi:171", "ansi:172", "error:23", "error:24"].contains(style)
+    }
+
     /// 业务作用：隐藏 ANSI 控制范围时保留全部原始 UTF-16 坐标，使命中、选区与候选仍对应正文。
     /// 参数说明:
     /// - text: 已完成控制字符占位的显示副本。

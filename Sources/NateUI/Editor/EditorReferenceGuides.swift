@@ -171,14 +171,9 @@ extension EditorView {
     /// - drawing: 当前系统要求重绘的可见区域。
     /// 返回：合法开启时绘制一条物理像素参考线，不插入换行、不改变文件宽度或选择。
     func drawLongLineGuide(in drawing: NSRect) {
-        guard let column = longLineColumn, (1...4096).contains(column) else {
+        guard let offset = longLineGuideWidth else {
             return
         }
-        let advance = NSAttributedString(
-            string: " ",
-            attributes: [.font: defaultVirtualSpaceFont]
-        ).size().width
-        let offset = CGFloat(column) * max(1, advance)
         let x = gutterWidth + (rtl ? nativeBodyLayoutWidth - offset : offset)
         let body = drawing.intersection(referenceGuideBody)
         guard !body.isNull, x.isFinite, x >= body.minX, x < body.maxX else {
@@ -192,6 +187,23 @@ extension EditorView {
             width: 1 / scale,
             height: body.height
         ).fill()
+    }
+
+    /// 业务作用：参考线绘制与物理拆行共用当前正文字体的实际列宽。
+    /// 参数说明: 无。
+    /// 返回：当前启用参考列到正文原点的像素距离，关闭或度量无效时为空。
+    var longLineGuideWidth: CGFloat? {
+        guard let column = longLineColumn, (1...4096).contains(column) else {
+            return nil
+        }
+        let advance = NSAttributedString(
+            string: " ",
+            attributes: [.font: defaultVirtualSpaceFont]
+        ).size().width
+        guard advance.isFinite else {
+            return nil
+        }
+        return CGFloat(column) * max(1, advance)
     }
 
     /// 业务作用：参考线只能覆盖当前可见正文，横向滚动后的固定边栏仍保留自己的绘制范围。

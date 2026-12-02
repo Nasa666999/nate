@@ -413,6 +413,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// 参数说明:
     /// - line: 真实逻辑行号。
     /// 返回：本视图私有的 TextKit 2 段落缓存。
+    /// 业务作用：为当前可见物理行缓存原生绘制和命中证据，软换行时同步更新视口行高。
+    /// 参数说明:
+    /// - line: 当前展示树中的实际逻辑行。
+    /// 返回：同一视口和正文的原生行布局。
     func layoutLine(_ line: Int) -> LineLayout {
         let viewport = visibleRect.offsetBy(dx: -gutterWidth, dy: -projection.y(of: line) - 8)
         if let cached = layouts[line] {
@@ -424,23 +428,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         let tokens = syntaxTokens(for: line)
         let snapshot = DocumentSnapshot(id: document.id, revision: document.revision, text: tree)
         let wideTabs = tokens.isEmpty ? wideTabPreparation(snapshot: snapshot, range: range) : nil
-        let layout = LineLayout(
+        let layout = makeNativeParagraphLayout(
             snapshot: snapshot,
             range: range,
-            font: font,
-            fontZoomAdjustment: fontZoomAdjustment,
-            virtualSpaceFont: defaultVirtualSpaceFont,
             width: nativeBodyLayoutWidth,
             tokens: tokens,
-            rtl: rtl,
-            appearance: effectiveAppearance,
+            wrapping: wrapLines,
             viewport: viewport,
-            softWrapping: wrapLines,
-            unwrappedRightEdge: rtl && !wrapLines ? nativeBodyViewportWidth : nil,
-            tabWidth: tabSettings.width,
-            showSequences: showSymbols,
-            theme: editorTheme?.definition,
-            language: language?.id,
             wideTabs: wideTabs
         )
         // 原生段落的字符与字形都占用缓存，不能仅按行数允许大量长段落同时保留。
@@ -459,6 +453,46 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             projection.measure(line, height: layout.height + 5)
         }
         return layout
+    }
+
+    /// 业务作用：真实视口与显式拆行沿同一文字方向、语法样式、字体和制表规则测量物理段落。
+    /// 参数说明:
+    /// - snapshot: 已确认的原始正文或只用于展示的组合投影。
+    /// - range: 当前单个物理段落的原字节范围。
+    /// - width: 调用方已有证据的原生容器宽度。
+    /// - tokens: 同一当前物理行的语法样式。
+    /// - wrapping: 需要原生视觉断行时为真。
+    /// - viewport: 仅视口布局传入的可见矩形。
+    /// - wideTabs: 视口允许复用的同源宽行证据。
+    /// 返回：完整原生段落或带明确不可布局原因的只读结果。
+    func makeNativeParagraphLayout(
+        snapshot: DocumentSnapshot,
+        range: ByteRange,
+        width: CGFloat,
+        tokens: [SyntaxToken],
+        wrapping: Bool,
+        viewport: NSRect? = nil,
+        wideTabs: EditorWideTabLayout.Entry? = nil
+    ) -> LineLayout {
+        LineLayout(
+            snapshot: snapshot,
+            range: range,
+            font: font,
+            fontZoomAdjustment: fontZoomAdjustment,
+            virtualSpaceFont: defaultVirtualSpaceFont,
+            width: width,
+            tokens: tokens,
+            rtl: rtl,
+            appearance: effectiveAppearance,
+            viewport: viewport,
+            softWrapping: wrapping,
+            unwrappedRightEdge: rtl && !wrapping ? nativeBodyViewportWidth : nil,
+            tabWidth: tabSettings.width,
+            showSequences: showSymbols,
+            theme: editorTheme?.definition,
+            language: language?.id,
+            wideTabs: wideTabs
+        )
     }
 
     /// 业务作用：主动导航时显示当前选区，后台保存不会调用此入口。

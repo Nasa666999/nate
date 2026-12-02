@@ -19,6 +19,12 @@ extension ApplicationController {
         if id == "previousEditLocation" || id == "nextEditLocation" {
             return quickFindContext(allowingStaleRectangle: true) != nil
         }
+        if LineEditCommand(rawValue: id) == .splitPhysicalLines {
+            guard let (source, _, _) = quickFindContext(), !source.buffer.isReadOnly else {
+                return false
+            }
+            return source.buffer.selectionState?.selectedPhysicalRows(in: source.buffer.text) != nil
+        }
         if LineEditCommand(rawValue: id) != nil || CommentEditCommand(rawValue: id) != nil {
             return quickFindContext()?.0.buffer.isReadOnly == false
         }

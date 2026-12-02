@@ -262,7 +262,7 @@ final class LineLayout {
             ? []
             : tokens.compactMap {
                 token in
-                guard ["ansi:171", "ansi:172", "error:23", "error:24"].contains(token.lexicalStyle),
+                guard LineControlPresentation.isControlSequence(style: token.lexicalStyle),
                     token.range.lower < range.upper, token.range.upper > range.lower,
                     let native = snapshot.text.nsRange(
                         ByteRange(max(range.lower, token.range.lower), min(range.upper, token.range.upper))

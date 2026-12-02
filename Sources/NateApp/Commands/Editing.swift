@@ -155,14 +155,14 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：移动主选区所涉及的物理行或插入空行。菜单和宏按实际正文读取同一位置与换行规则。
+    /// 业务作用：移动或拆分实际物理行及插入空行，菜单和宏共用当前正文和原生规则。
     /// 参数说明:
     /// - command: 用户明确选择或宏归档中的行命令。
-    /// 返回：实际提交可撤销事务时为真并录制语义；没有可移目标、来源无效或失败时为假。
+    /// 返回：实际提交可撤销事务时为真并录制；没有可用目标、来源无效或失败时为假。
     @discardableResult
     func lineCommand(_ command: LineEditCommand) -> Bool {
-        // 候选尚未安全提交时不能沿旧选区计算整行范围，宏也不能使用另一个视图的焦点。
-        guard mainWindow?.editor.finishComposition() != false,
+        // 拆分行只接受可见的已提交选择。其它行命令仍须先确认候选并取得当前正文焦点。
+        guard command == .splitPhysicalLines || mainWindow?.editor.finishComposition() != false,
             let (active, _, editor) = quickFindContext(), let selection = active.buffer.primarySelection
         else {
             return false
@@ -173,6 +173,13 @@ extension ApplicationController {
         do {
             let changed: Bool
             switch command {
+            case .splitPhysicalLines:
+                guard let transaction = try editor.preparePhysicalLineSplit() else {
+                    mainWindow?.status.stringValue = "当前普通选区没有可拆分的原生视觉行。"
+                    return false
+                }
+                // 原生断点完整验证后才一次提交真实换行，任何行失败都保持原正文。
+                changed = try active.buffer.commit(transaction)
             case .blankAbove, .blankBelow:
                 let offset = command == .blankAbove ? tree.lineStart(first) : tree.lineRange(last).upper
                 changed = try active.buffer.commit(

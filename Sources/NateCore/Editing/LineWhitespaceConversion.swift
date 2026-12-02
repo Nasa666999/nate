@@ -7,13 +7,7 @@ extension SelectionState {
     /// 返回：首参与行行首至末参与行正文末的原字节范围，光标、单行和无法证明的来源为空。
     public func selectedLineJoinRange(in text: PieceTree) -> ByteRange? {
         // 无真实跨行选择或来源不是普通正文时，不能采用换行转空格的默认全文范围。
-        guard let selection = singleStreamRange, !selection.isEmpty,
-            text.isBoundary(selection.lower), text.isBoundary(selection.upper)
-        else {
-            return nil
-        }
-        let rows = LineIndentationEdits.rows(for: selection, in: text)
-        guard rows.lowerBound < rows.upperBound else {
+        guard let rows = selectedPhysicalRows(in: text), rows.lowerBound < rows.upperBound else {
             return nil
         }
         return ByteRange(

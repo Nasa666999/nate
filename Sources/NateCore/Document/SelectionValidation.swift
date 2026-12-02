@@ -11,6 +11,17 @@ extension SelectionState {
         return primary.selection.range
     }
 
+    /// 业务作用：确定整行命令涉及的实际物理行，末端在下一行行首时保留该行。
+    /// 参数说明:
+    /// - text: 当前选择所属的原始正文树。
+    /// 返回：连续的原物理行号，单个空光标只涉及所在行，来源无效时为空。
+    public func selectedPhysicalRows(in text: PieceTree) -> ClosedRange<Int>? {
+        guard let range = singleStreamRange, text.isBoundary(range.lower), text.isBoundary(range.upper) else {
+            return nil
+        }
+        return LineIndentationEdits.rows(for: range, in: text)
+    }
+
     /// 业务作用：将选择几何与实际正文完整复验，虚拟起点不能借普通范围进入行内或跨行矩形。
     /// 参数说明:
     /// - text: 当前不可变正文。

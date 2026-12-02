@@ -74,6 +74,7 @@ public enum LineEditCommand: String, Sendable, CaseIterable {
     case moveLineDown
     case blankAbove
     case blankBelow
+    case splitPhysicalLines
 
     /// 业务作用：菜单与宏详情以同一名称解释针对主选区物理行的操作。
     /// 参数说明: 无。
@@ -84,6 +85,7 @@ public enum LineEditCommand: String, Sendable, CaseIterable {
         case .moveLineDown: return "下移行"
         case .blankAbove: return "上方插入空行"
         case .blankBelow: return "下方插入空行"
+        case .splitPhysicalLines: return "拆分行"
         }
     }
 }
