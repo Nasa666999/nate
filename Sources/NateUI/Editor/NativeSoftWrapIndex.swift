@@ -14,6 +14,34 @@ struct NativeSoftWrapIndex: Sendable {
         let bytes: ByteRange
     }
 
+    enum EmoticonClusters: Sendable {
+        case withoutTabs(MixedEmoticonLine)
+        case withTabs(HanTabColumns)
+
+        /// 业务作用：验证原生断点在同一原文的完整表情之间，含 Tab 时复用编辑列的来源。
+        /// 参数说明:
+        /// - character: 完整逻辑行相对的原 UTF-16 位置。
+        /// 返回：完整表情边缘的绝对原字节，不能定位时为空。
+        func byte(at character: Int) -> Int? {
+            switch self {
+            case .withoutTabs(let line): line.byte(at: character)
+            case .withTabs(let line): line.byte(at: character)
+            }
+        }
+
+        /// 业务作用：在真实命中位置的两侧取得完整肤色字形边界，视觉裁剪不改写实际 Tab。
+        /// 参数说明:
+        /// - character: 完整逻辑行相对的原 UTF-16 位置。
+        /// - forward: 向完整字形后端收束时为真。
+        /// 返回：有效的完整字形端点，索引来源不合格时为空。
+        func boundary(at character: Int, forward: Bool) -> Int? {
+            switch self {
+            case .withoutTabs(let line): line.boundary(at: character, forward: forward)
+            case .withTabs(let line): line.emoticonBoundary(at: character, forward: forward)
+            }
+        }
+    }
+
     let range: ByteRange
     let characterCount: Int
     let rightToLeft: Bool
@@ -24,7 +52,7 @@ struct NativeSoftWrapIndex: Sendable {
     let rowHeight: CGFloat
     let rows: [Row]
     let hasMixedDirection: Bool
-    let emoticonClusters: MixedEmoticonLine?
+    let emoticonClusters: EmoticonClusters?
     private let measuredSegments: [MeasuredSegment]
     private let top: CGFloat
     private let pitch: CGFloat
@@ -68,6 +96,7 @@ struct NativeSoftWrapIndex: Sendable {
     /// - protectsDirectionalIsolates: 原文允许完整 Unicode 隔离范围，原生切片不能从内部接续。
     /// - protectsDirectionalEmbeddings: 原文允许完整嵌入与覆盖，切片要保留 PDF 或 PDI 所闭合的范围。
     /// - skinToneMetrics: 同一左到右混排原文已确认的两类字体步距，含肤色组合时提供。
+    /// - skinToneTabs: 含真实 Tab 的肤色混排行采用同一正文与语言设置的整行原字节及逻辑列索引。
     /// - deadline: 原文确认、原生排版与接缝复验共用的截止。
     /// - layout: 使用当前字体、方向和容器排版有界窗口的实际 TextKit 调用。
     /// 返回：完整视觉行及原文定位；原文、时间及接缝证据不足时不交付部分索引。
@@ -84,6 +113,7 @@ struct NativeSoftWrapIndex: Sendable {
         protectsDirectionalIsolates: Bool = false,
         protectsDirectionalEmbeddings: Bool = false,
         skinToneMetrics: (ascii: Double, emoticon: Double)? = nil,
+        skinToneTabs: HanTabColumns? = nil,
         deadline: ContinuousClock.Instant,
         layout: (ByteRange) -> LineLayout
     ) async throws -> Self? {
@@ -94,8 +124,19 @@ struct NativeSoftWrapIndex: Sendable {
         else {
             return nil
         }
-        let emoticonClusters: MixedEmoticonLine?
-        if let skinToneMetrics {
+        let emoticonClusters: EmoticonClusters?
+        if let skinToneTabs {
+            // 视觉行每次重新停靠，原字节边界和编辑逻辑列只能来自同一快照和同一制表宽度。
+            guard !rightToLeft, let tabWidth, skinToneMetrics == nil,
+                skinToneTabs.usesSkinToneEmoticons, skinToneTabs.range == range,
+                skinToneTabs.characterCount == end.character,
+                skinToneTabs.matches(snapshot.text, tabWidth: tabWidth)
+            else {
+                return nil
+            }
+            emoticonClusters = .withTabs(skinToneTabs)
+        }
+        else if let skinToneMetrics {
             // 视口、切片和字体步距须绑定当前同一棵不可变正文，失去整簇证明时不发布断点。
             guard !rightToLeft, tabWidth == nil,
                 snapshot.text.containsPrintableASCIIAndSkinToneEmoticons(in: range),
@@ -109,7 +150,7 @@ struct NativeSoftWrapIndex: Sendable {
             else {
                 return nil
             }
-            emoticonClusters = line
+            emoticonClusters = .withoutTabs(line)
         }
         else {
             emoticonClusters = nil
@@ -368,7 +409,10 @@ struct NativeSoftWrapIndex: Sendable {
     ) throws -> [(character: Int, byte: Int)]? {
         let eligible: Bool
         if includesSkinTones {
-            eligible = !includesTabs && text.containsPrintableASCIIAndSkinToneEmoticons(in: range)
+            eligible =
+                includesTabs
+                ? text.containsTabbedSkinToneEmoticons(in: range)
+                : text.containsPrintableASCIIAndSkinToneEmoticons(in: range)
         }
         else {
             eligible =

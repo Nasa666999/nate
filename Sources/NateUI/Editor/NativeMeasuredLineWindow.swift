@@ -20,7 +20,7 @@ final class NativeMeasuredLineWindow: VisualLineProjection {
         /// 业务作用：让光标和命中与软换行测量使用同一份完整肤色字形边界。
         /// 参数说明: 无。
         /// 返回：允许多个 UTF-16 单元共用同一字形的混排索引，其它来源为空。
-        var emoticonClusters: MixedEmoticonLine? {
+        var emoticonClusters: NativeSoftWrapIndex.EmoticonClusters? {
             if case .wrapped(let index) = self {
                 return index.emoticonClusters
             }
@@ -345,8 +345,21 @@ final class NativeMeasuredLineWindow: VisualLineProjection {
         if let clusters = source.emoticonClusters {
             let start = origin - originUTF16
             let character = start + limited
-            let previous = max(row.lower, clusters.boundary(at: character - 1, forward: false) - start)
-            let next = min(row.upper, clusters.boundary(at: character + 1, forward: true) - start)
+            guard let before = clusters.boundary(at: character - 1, forward: false),
+                let after = clusters.boundary(at: character + 1, forward: true)
+            else {
+                return row.lower
+            }
+            let previous = max(row.lower, before - start)
+            let next = min(row.upper, after - start)
+            if clusters.byte(at: character) != nil {
+                let insertion = row.caret(at: limited).minX
+                let units = x < insertion ? limited - previous : next - limited
+                // 普通字符和真实 Tab 沿用 TextKit 的命中。只在整簇内部按两侧实际字形比较。
+                if units != 4 {
+                    return limited
+                }
+            }
             // TextKit 可能报告原簇内部的标量位置，只按两侧真实插入点的像素距离判定。
             var closest = previous
             var distance = abs(x - row.caret(at: previous).minX)

@@ -121,6 +121,7 @@ extension EditorView {
                 snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range)
                     || snapshot.text.containsOnlyTabbedEmoticonText(in: range)
                     || snapshot.text.containsPrintableASCIIAndSkinToneEmoticons(in: range)
+                    || snapshot.text.containsTabbedSkinToneEmoticons(in: range)
             {
                 prepareWideLine(
                     snapshot: snapshot,
@@ -983,8 +984,10 @@ extension EditorView {
         width: CGFloat,
         deadline: ContinuousClock.Instant
     ) async throws -> (index: NativeSoftWrapIndex, tabs: HanTabColumns?)? {
-        let includesTabs = snapshot.text.containsOnlyTabbedEmoticonText(in: key.range)
-        let includesSkinTones = snapshot.text.containsPrintableASCIIAndSkinToneEmoticons(in: key.range)
+        let includesSkinToneTabs = snapshot.text.containsTabbedSkinToneEmoticons(in: key.range)
+        let includesTabs = includesSkinToneTabs || snapshot.text.containsOnlyTabbedEmoticonText(in: key.range)
+        let includesSkinTones =
+            includesSkinToneTabs || snapshot.text.containsPrintableASCIIAndSkinToneEmoticons(in: key.range)
         let eligibility = Task.detached(priority: .userInitiated) {
             try NativeSoftWrapIndex.emoticonBoundaries(
                 in: snapshot.text,
@@ -1055,6 +1058,7 @@ extension EditorView {
                     text: snapshot.text,
                     range: key.range,
                     metrics: metrics,
+                    permitsSkinTones: includesSkinToneTabs,
                     deadline: deadline
                 )
             }
@@ -1078,7 +1082,8 @@ extension EditorView {
             containerWidth: width,
             rightToLeft: false,
             tabWidth: includesTabs ? tabWidth : nil,
-            skinToneMetrics: includesSkinTones ? (Double(ascii), Double(face)) : nil,
+            skinToneMetrics: includesSkinTones && !includesTabs ? (Double(ascii), Double(face)) : nil,
+            skinToneTabs: includesSkinToneTabs ? tabs : nil,
             deadline: deadline
         ) { range in
             LineLayout(
