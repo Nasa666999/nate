@@ -2,15 +2,26 @@ import AppKit
 import NateCore
 
 extension EditorWindow {
+    /// 业务作用：命令与会话采用当前原生分屏实际存在的正文编辑器。
+    /// 参数说明: 无。
+    /// 返回：按屏幕分栏顺序排列的可见编辑器。
+    public var visibleEditorViews: [EditorView] {
+        editorSplit.arrangedSubviews.compactMap {
+            ($0 as? NSScrollView)?.documentView as? EditorView
+        }
+    }
+
     /// 业务作用：关闭文档时释放它的全部克隆视图，避免已移出工作区的正文继续接受输入。
     /// 参数说明:
     /// - id: 已完成持久化并移出工作区的文档身份。
     /// 返回：克隆被释放，主视图等待工作区绑定下一文档。
     public func retireDocument(_ id: UUID) {
-        let secondaryContains = editorSplit.arrangedSubviews.dropFirst().contains {
-            (($0 as? NSScrollView)?.documentView as? EditorView)?.document.id == id
+        let views = visibleEditorViews
+        if views.count == 2, views[0].document.id == id, views[1].document.id != id {
+            // 把仍登记的正文提升为主视图，待关闭正文才是需要移除的分屏。
+            exchangeEditorPanes()
         }
-        if secondaryContains {
+        if visibleEditorViews.dropFirst().contains(where: { $0.document.id == id }) {
             guard removeSplit() else {
                 return
             }
@@ -27,9 +38,11 @@ extension EditorWindow {
     /// - vertical: 左右分屏为真，上下分屏为假。
     /// 返回：建立继承当前字体缩放的第二个编辑视图，不创建第二个磁盘写入者。
     public func splitEditor(vertical: Bool) {
+        let document = editor.document
         guard removeSplit() else {
             return
         }
+        bindDocument(document, in: editor)
         editorSplit.isVertical = vertical
         let clone = EditorView(document: editor.document)
         clone.selectedTextHighlightContext = {
@@ -87,7 +100,7 @@ extension EditorWindow {
             }
             self.editor = clone
             self.onEdit?()
-            (self.scroll.documentView as? EditorView)?.refresh()
+            self.visibleEditorViews.first(where: { $0 !== clone })?.refresh()
         }
         clone.onSelection = {
             [weak self, weak clone] in
@@ -198,6 +211,11 @@ extension EditorWindow {
         // 所有候选已经安全完成，先撤销旧克隆的滚动资格，再移除其原生视图。
         scrollSynchronization.disconnect()
         for view in editorSplit.arrangedSubviews.dropFirst() {
+            if let other = (view as? NSScrollView)?.documentView as? EditorView,
+                let primary = scroll.documentView as? EditorView, other.document !== primary.document
+            {
+                tabViewPositions[other.document.id] = other.sessionView()
+            }
             editorSplit.removeArrangedSubview(view)
             view.removeFromSuperview()
         }

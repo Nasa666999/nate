@@ -14,6 +14,12 @@ extension ApplicationController {
         if id == "openInDefaultApplication" || id == "openParentInTerminal" {
             return activeSystemFile() != nil
         }
+        if id == "moveDocumentToOtherPane" {
+            guard let window = mainWindow, let active else {
+                return false
+            }
+            return canMoveWorkspaceTabToOtherPane(active, in: window)
+        }
         if id.hasPrefix("paragraph:") || id.hasPrefix("subword:") || id.hasPrefix("pageEdge:")
             || EditorCommand(rawValue: id)?.wrappedLineEdge != nil
         {

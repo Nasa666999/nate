@@ -599,6 +599,10 @@ extension ApplicationController {
                 await trashDocument()
             }
         case "splitVertical", "splitHorizontal": mainWindow?.splitEditor(vertical: id == "splitVertical")
+        case "moveDocumentToOtherPane":
+            if let window = mainWindow, let active {
+                moveWorkspaceTabToOtherPane(active, in: window)
+            }
         case "focusOtherEditorPane":
             if let window = mainWindow, window.focusOtherEditorPane() {
                 finishWorkspaceTabCycle()

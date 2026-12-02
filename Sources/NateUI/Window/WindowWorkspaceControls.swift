@@ -94,7 +94,7 @@ extension EditorWindow {
     /// 参数说明:
     /// - update: 对当前窗口执行的原生约束及可见性变化。
     /// 返回：布局已完成且每个编辑器已按原逻辑锚点还原。
-    private func preservingWorkspaceViewports(_ update: () -> Void) {
+    func preservingWorkspaceViewports(_ update: () -> Void) {
         let viewports = editorSplit.arrangedSubviews.compactMap {
             view -> (EditorView, EditorViewportAnchor?)? in
             guard let editor = (view as? NSScrollView)?.documentView as? EditorView else {

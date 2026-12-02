@@ -58,7 +58,7 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     var tabHeight: NSLayoutConstraint?
     var tabWidth: NSLayoutConstraint?
     var tabLayoutConstraints: [NSLayoutConstraint] = []
-    let scroll = NSScrollView()
+    var scroll = NSScrollView()
     let scrollSynchronization = WindowScrollSynchronization()
     let panelDock = WorkspacePanelDock()
     /// 业务作用：工具栏、标签和状态栏共同约束工作区原生容器。
@@ -324,31 +324,47 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     /// 参数说明:
     /// - document: 新活动文档。
     /// - focus: 是否将当前窗口的首响应者切回编辑区。
-    /// 返回：确认原候选后切换并应用目标标签的方向与位置时为真；候选失败时保持原文档与视图并为假。
+    /// 返回：打开已有视图或恢复后台标签后为真；候选失败时保持原文档与视图并为假。
     @discardableResult
     public func showDocument(_ document: DocumentBuffer, focus: Bool = true) -> Bool {
         // 候选尚未安全进入正文时，后续动作会丢失输入或沿旧坐标操作，确认失败必须原地停止。
         guard editor.finishComposition() else {
             return false
         }
-        if editor.document === document {
-            if focus {
-                window?.makeFirstResponder(editor)
+        if editor.document !== document {
+            if let visible = visibleEditorViews.first(where: { $0.document === document }) {
+                editor = visible
             }
-            return true
+            else {
+                bindDocument(document, in: editor)
+            }
         }
-        let container = editor.enclosingScrollView ?? scroll
-        tabViewPositions[editor.document.id] = currentTabViewPosition()
-        // 首次布局和辅助功能读取都必须使用目标标签自己的方向。
-        editor.rtl = tabViewPositions[document.id]?.rightToLeft ?? false
-        editor.document = document
-        editor.refresh()
-        restoreTabViewPosition(in: container)
         documentMap.update(for: editor)
         if focus {
             window?.makeFirstResponder(editor)
         }
         return true
+    }
+
+    /// 业务作用：在明确指定的视图切换正文，保留离开当前窗口可见区的标签位置。
+    /// 参数说明:
+    /// - document: 已由工作区核准的目标正文。
+    /// - view: 即将显示目标的具体编辑器。
+    /// 返回：目标以自己的方向、选区和滚动位置显示，窗口焦点由调用者决定。
+    func bindDocument(_ document: DocumentBuffer, in view: EditorView) {
+        guard view.document !== document else {
+            return
+        }
+        if !visibleEditorViews.contains(where: { $0 !== view && $0.document === view.document }) {
+            tabViewPositions[view.document.id] = view.sessionView()
+        }
+        // 首次布局和辅助功能读取都必须使用目标标签自己的方向。
+        view.rtl = tabViewPositions[document.id]?.rightToLeft ?? false
+        view.document = document
+        view.refresh()
+        if let container = view.enclosingScrollView {
+            restoreTabViewPosition(in: container, for: view)
+        }
     }
 
     /// 业务作用：共享正文的每个视图独立映射光标并重绘，后台视图不抢走焦点。

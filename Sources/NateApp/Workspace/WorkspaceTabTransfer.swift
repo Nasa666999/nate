@@ -234,8 +234,11 @@ extension ApplicationController {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         case "clone":
-            activate(id)
-            mainWindow?.splitEditor(vertical: true)
+            if activate(id) {
+                window.splitEditor(vertical: true)
+            }
+        case "moveDocumentToOtherPane":
+            moveWorkspaceTabToOtherPane(document, in: window)
         default:
             break
         }

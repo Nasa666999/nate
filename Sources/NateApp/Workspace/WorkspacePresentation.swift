@@ -30,7 +30,6 @@ extension ApplicationController {
         renderWorkspaceTabs()
         window.window?.title = active.name + " — Nate"
         window.window?.representedURL = active.url
-        applyLanguagePresentation(for: active, in: window)
         applyCurrentTabSettings()
         window.setIndentationSettings(currentIndentationSettings())
         window.setPairInsertionSettings(currentPairSettings())
@@ -138,6 +137,7 @@ extension ApplicationController {
             )
         }
         let byID = Dictionary(uniqueKeysWithValues: presentations.map { ($0.id, $0) })
+        let documentsByID = Dictionary(uniqueKeysWithValues: documents.map { ($0.buffer.id, $0) })
         let windows = editorWindows
         for window in windows {
             let id = window === mainWindow ? activeID : window.editor.document.id
@@ -151,28 +151,32 @@ extension ApplicationController {
                     return tab
                 }
             )
-            if window !== mainWindow, let document = documents.first(where: { $0.buffer.id == id }) {
+            if window !== mainWindow, let id, let document = documentsByID[id] {
                 window.window?.title = document.name + " — Nate"
                 window.window?.representedURL = document.url
-                applyLanguagePresentation(for: document, in: window)
+            }
+            for editor in window.visibleEditorViews {
+                if let document = documentsByID[editor.document.id] {
+                    applyLanguagePresentation(for: document, in: editor)
+                }
             }
         }
     }
 
-    /// 业务作用：源窗口在后台读入新正文时也使用它的真实语言和所属窗口的外观。
+    /// 业务作用：按每个实际分屏的正文绑定语言，另一分屏的不同文档使用自己的词法和主题。
     /// 参数说明:
     /// - document: 已绑定到窗口的实际文档。
-    /// - window: 需要更新语法呈现的编辑窗口。
+    /// - editor: 显示该正文的具体分屏。
     /// 返回：当前视图采用相应原生词法或用户定义语言，保留独立选择和焦点。
-    private func applyLanguagePresentation(for document: WorkspaceDocument, in window: EditorWindow) {
-        window.editor.language = registry?.language(document.language)
+    private func applyLanguagePresentation(for document: WorkspaceDocument, in editor: EditorView) {
+        editor.language = registry?.language(document.language)
         if document.language == "markdown" {
-            let dark = window.editor.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            window.editor.userLanguage =
+            let dark = editor.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            editor.userLanguage =
                 userLanguages[dark ? "udl:Markdown (preinstalled dark mode)" : "udl:Markdown (preinstalled)"]
         }
         else {
-            window.editor.userLanguage = userLanguages[document.language]
+            editor.userLanguage = userLanguages[document.language]
         }
     }
 }

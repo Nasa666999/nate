@@ -2,18 +2,13 @@ import AppKit
 import NateCore
 
 extension EditorWindow {
-    /// 业务作用：离开标签时收录这扇窗口的独立光标与视口，不能从另一个克隆借用选择。
-    /// 参数说明: 无。
-    /// 返回：当前视图的选择、对应修订和原视口。
-    func currentTabViewPosition() -> WindowSessionView {
-        editor.sessionView()
-    }
-
     /// 业务作用：切换回来时按共享正文修订链复算本窗口的选区和视口。
     /// 参数说明:
-    /// - container: 当前编辑视图使用的滚动容器。
+    /// - container: 实际目标编辑器的滚动容器。
+    /// - view: 目标编辑器，省略时采用当前活动编辑器。
     /// 返回：有效选择及时恢复，缺失映射时沿用当前正文的合法状态。
-    func restoreTabViewPosition(in container: NSScrollView) {
+    func restoreTabViewPosition(in container: NSScrollView, for view: EditorView? = nil) {
+        let editor = view ?? editor
         let id = editor.document.id
         if let position = tabViewPositions[id]?.rebased(for: editor.document) {
             tabViewPositions[id] = position

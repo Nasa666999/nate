@@ -291,6 +291,7 @@ extension ApplicationController: NSMenuItemValidation {
             ("上一处修改", "previousModification"), ("下一处修改", "nextModification"),
             ("重置缩放", "zoomReset"), ("浅色主题", "themeLight"), ("深色主题", "themeDark"), ("系统主题", "themeSystem"),
             ("左右分屏 / 克隆", "splitVertical"), ("上下分屏 / 克隆", "splitHorizontal"), ("关闭分屏", "unsplit"),
+            ("移动文档到另一分屏", "moveDocumentToOtherPane"),
             ("显示工具栏", "workspaceToolbar"),
             ("专注显示", "workspaceFocusMode"),
             ("垂直同步滚动", "syncVerticalScroll"), ("水平同步滚动", "syncHorizontalScroll"),

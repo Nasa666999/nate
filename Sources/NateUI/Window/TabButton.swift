@@ -88,7 +88,8 @@ final class TabButton: NSButton {
             ("固定 / 取消固定", "pin"),
             ("左移标签", "moveTabLeft"), ("右移标签", "moveTabRight"),
             ("移到首位", "moveTabFirst"), ("移到末位", "moveTabLast"),
-            ("复制完整路径", "copyPath"), ("在 Finder 显示", "reveal"), ("克隆到分屏", "clone"),
+            ("复制完整路径", "copyPath"), ("在 Finder 显示", "reveal"),
+            ("移动到另一分屏", "moveDocumentToOtherPane"), ("克隆到分屏", "clone"),
         ]
         if owner?.canTransferTabs == true {
             actions.append(("移动到另一窗口…", "moveTabToWindow"))
