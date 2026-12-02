@@ -1,36 +1,58 @@
 public enum EmoticonSkinTone {
     public static let bases: [UInt32] = Array(0x1F645...0x1F647) + Array(0x1F64B...0x1F64F)
     public static let modifiers: ClosedRange<UInt32> = 0x1F3FB...0x1F3FF
+    static let modifierThirdByte: UInt8 = 0x8F
 
     struct Evidence: Sendable {
+        let baseCount: Int
         let startsWithModifier: Bool
-        let endsWithBase: Bool
+        let endsWithModifiableBase: Bool
     }
 
-    /// 业务作用：单个正文叶片分别保存基字与肤色相位，使叶片断在两者之间也能确认完整字形。
+    private enum ScalarKind: Equatable {
+        case independent
+        case modifiable
+        case modifier
+    }
+
+    /// 业务作用：缓存正文叶片中的完整字形列及肤色接缝，使滚动视口时可以跳过未展开的树节点。
     /// 参数说明:
     /// - bytes: 已处于完整标量边界的原文字节叶片。
-    /// 返回：只包含许可基字与修饰符且严格交替时提供首尾相位，其它叶片为空。
+    /// 返回：独立表情和有效肤色配对的基字数量与首尾状态，内部存在不合格附标时为空。
     static func inspect(_ bytes: [UInt8]) -> Evidence? {
-        guard !bytes.isEmpty, bytes.count.isMultiple(of: 4), let first = isModifier(bytes, at: 0) else {
+        guard !bytes.isEmpty, bytes.count.isMultiple(of: 4) else {
             return nil
         }
-        var last = first
-        for position in stride(from: 4, to: bytes.count, by: 4) {
-            guard let modifier = isModifier(bytes, at: position), modifier != last else {
+        var count = 0
+        var endsWithModifiableBase = false
+        for position in stride(from: 0, to: bytes.count, by: 4) {
+            guard let kind = kind(in: bytes, at: position) else {
                 return nil
             }
-            last = modifier
+            if kind == .modifier {
+                // 只有叶首可能借用上一节点的基字，其它修饰符必须紧随可接受肤色的原字形。
+                guard position == 0 || endsWithModifiableBase else {
+                    return nil
+                }
+            }
+            else {
+                count += 1
+            }
+            endsWithModifiableBase = kind == .modifiable
         }
-        return Evidence(startsWithModifier: first, endsWithBase: !last)
+        return Evidence(
+            baseCount: count,
+            startsWithModifier: bytes[2] == modifierThirdByte,
+            endsWithModifiableBase: endsWithModifiableBase
+        )
     }
 
-    /// 业务作用：只识别可进入实际字体复验的八种基字与五种肤色修饰符。
+    /// 业务作用：区分允许单独呈现的表情、可接肤色的基字和必须依附前字的修饰符。
     /// 参数说明:
     /// - bytes: 当前不可变 UTF-8 叶片。
     /// - position: 叶片中有四个可读字节的候选标量起点。
-    /// 返回：修饰符为真、支持的基字为假，其余原文为空。
-    private static func isModifier(_ bytes: [UInt8], at position: Int) -> Bool? {
+    /// 返回：异于当前字体复验范围的标量为空。
+    private static func kind(in bytes: [UInt8], at position: Int) -> ScalarKind? {
         guard bytes[position] == 0xF0, bytes[position + 1] == 0x9F else {
             return nil
         }
@@ -41,8 +63,11 @@ public enum EmoticonSkinTone {
         }
         let scalar = 0x1F000 | (UInt32(third & 0x3F) << 6) | UInt32(last & 0x3F)
         if modifiers.contains(scalar) {
-            return true
+            return .modifier
         }
-        return bases.contains(scalar) ? false : nil
+        guard (0x1F600...0x1F64F).contains(scalar) else {
+            return nil
+        }
+        return bases.contains(scalar) ? .modifiable : .independent
     }
 }

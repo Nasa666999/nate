@@ -4,10 +4,16 @@ import NateCore
 
 @MainActor
 enum NativeEmoticonGeometry {
+    enum Source: Hashable {
+        case independent
+        case skinTones
+        case mixedSkinTones
+    }
+
     private struct Key: Hashable {
         let font: NSFont
         let appearance: NSAppearance.Name
-        var includesSkinTone = false
+        var source: Source = .independent
     }
 
     private struct Glyph: Equatable {
@@ -28,17 +34,17 @@ enum NativeEmoticonGeometry {
     /// 参数说明:
     /// - font: 来源视图的实际基础字体。
     /// - appearance: 来源视图用于布局的实际外观。
-    /// - includesSkinTone: 原文包含已通过完整基字与肤色配对确认的字形时为真。
+    /// - source: 原文包含的完整独立表情及肤色组合类别。
     /// 返回：每个完整表情的真实横向推进；字体级联或实际坐标不一致时为空。
-    static func advance(font: NSFont, appearance: NSAppearance, includesSkinTone: Bool = false) -> CGFloat? {
-        let key = Key(font: font, appearance: appearance.name, includesSkinTone: includesSkinTone)
+    static func advance(font: NSFont, appearance: NSAppearance, source: Source = .independent) -> CGFloat? {
+        let key = Key(font: font, appearance: appearance.name, source: source)
         if let cached = cache[key] {
             if case .verified(let value) = cached {
                 return value
             }
             return nil
         }
-        let measured = measure(font: font, appearance: appearance, includesSkinTone: includesSkinTone)
+        let measured = measure(font: font, appearance: appearance, source: source)
         if cache.count >= 64 {
             cache.removeAll(keepingCapacity: true)
         }
@@ -117,54 +123,66 @@ enum NativeEmoticonGeometry {
     /// 参数说明:
     /// - font: 本次测量的真实基础字体。
     /// - appearance: 核对 TextKit 坐标时使用的外观。
-    /// - includesSkinTone: 使用实际肤色配对组作为测量语料时为真。
+    /// - source: 当前完整原文已确认的字形类别。
     /// 返回：通过全部相邻组合、整组字形和原生插入边界复验的统一步距。
-    private static func measure(font: NSFont, appearance: NSAppearance, includesSkinTone: Bool) -> CGFloat? {
-        let units = includesSkinTone ? 4 : 2
+    private static func measure(font: NSFont, appearance: NSAppearance, source: Source) -> CGFloat? {
+        let independent = (0x1F600...0x1F64F).compactMap { UnicodeScalar($0).map(String.init) }
+        let bases = EmoticonSkinTone.bases.compactMap { UnicodeScalar($0) }
+        let tones = EmoticonSkinTone.modifiers.compactMap { UnicodeScalar($0) }
+        let skinTones = bases.flatMap { base in
+            tones.map { String(base) + String($0) }
+        }
         let samples: [String]
-        if includesSkinTone {
-            let bases = EmoticonSkinTone.bases.compactMap { UnicodeScalar($0) }
-            let tones = EmoticonSkinTone.modifiers.compactMap { UnicodeScalar($0) }
-            samples = bases.flatMap { base in
-                tones.map { String(base) + String($0) }
-            }
+        switch source {
+        case .independent:
+            samples = independent
+        case .skinTones:
+            samples = skinTones
+        case .mixedSkinTones:
+            samples = independent + skinTones
         }
-        else {
-            samples = (0x1F600...0x1F64F).compactMap { UnicodeScalar($0).map(String.init) }
-        }
-        let ordered = samples.joined()
-        let value = ordered + samples.reversed().joined()
         // 相同字号也可能得到不同原生级联，必须检查真实字形数量、身份和全部横向步距。
-        guard let original = glyphs(in: ordered, font: font, units: units), let first = original.first,
+        guard let original = glyphs(in: samples, font: font), let first = original.first,
             original.allSatisfy({ $0.font == first.font && $0.advance == first.advance }),
-            provesAdjacentGlyphs(samples, original: original, font: font, units: units)
+            provesAdjacentGlyphs(samples, original: original, font: font)
         else {
             return nil
         }
-        let tree = PieceTree(value)
-        let layout = LongLineWindow.project(
-            snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: tree),
-            range: ByteRange(0, tree.byteCount),
-            font: font,
-            appearance: appearance,
-            width: CGFloat(value.utf16.count / units) * first.advance,
-            theme: nil,
-            language: nil,
-            fontZoomAdjustment: 0,
-            tabWidth: 4
-        )
-        let origin = layout.caret(at: 0)
-        guard layout.isSingleVisualLine, layout.characterCount == value.utf16.count,
-            origin.minX == 0
-        else {
-            return nil
-        }
-        for index in 0...(value.utf16.count / units) {
-            let caret = layout.caret(at: index * units)
-            guard abs(caret.minX - CGFloat(index) * first.advance) < 0.02,
-                abs(caret.minY - origin.minY) < 0.01
+        let ordered = samples + samples.reversed()
+        let paragraphs = source == .mixedSkinTones ? [ordered, independent, skinTones] : [ordered]
+        var reference: NSRect?
+        for paragraph in paragraphs {
+            let tree = PieceTree(paragraph.joined())
+            let layout = LongLineWindow.project(
+                snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: tree),
+                range: ByteRange(0, tree.byteCount),
+                font: font,
+                appearance: appearance,
+                width: CGFloat(paragraph.count) * first.advance,
+                theme: nil,
+                language: nil,
+                fontZoomAdjustment: 0,
+                tabWidth: 4
+            )
+            let origin = layout.caret(at: 0)
+            let expected = reference ?? origin
+            // 混排行的某一视口可能完全落在纯字形区段，三种局部正文必须共享同一行高及基线。
+            guard layout.isSingleVisualLine, layout.characterCount == tree.utf16Count,
+                origin.minX == 0, abs(origin.minY - expected.minY) < 0.01,
+                abs(origin.height - expected.height) < 0.02
             else {
                 return nil
+            }
+            reference = origin
+            var offset = 0
+            for (index, cluster) in paragraph.enumerated() {
+                offset += cluster.utf16.count
+                let caret = layout.caret(at: offset)
+                guard abs(caret.minX - CGFloat(index + 1) * first.advance) < 0.02,
+                    abs(caret.minY - origin.minY) < 0.01
+                else {
+                    return nil
+                }
             }
         }
         return first.advance
@@ -175,29 +193,22 @@ enum NativeEmoticonGeometry {
     /// - samples: 按原顺序排列的完整独立表情样本。
     /// - original: 同一顺序中已经测得的字形与步距。
     /// - font: 来源视图同一实际基础字体。
-    /// - units: 当前每个完整原字形占用的 UTF-16 单元数。
     /// 返回：所有相邻组合的实际字形、原位置和推进均相符时为真。
-    private static func provesAdjacentGlyphs(
-        _ samples: [String],
-        original: [Glyph],
-        font: NSFont,
-        units: Int
-    ) -> Bool {
+    private static func provesAdjacentGlyphs(_ samples: [String], original: [Glyph], font: NSFont) -> Bool {
         for (index, first) in samples.enumerated() {
             // CoreText 在过长的测量行中可能拆开肤色组合。逐组确认相邻字形，避免跨越测量行预算。
-            var sample = ""
-            for second in samples {
-                sample += first
-                sample += second
-            }
-            guard let contextual = glyphs(in: sample, font: font, units: units) else {
-                return false
-            }
-            for second in samples.indices {
-                if contextual[second * 2] != original[index]
-                    || contextual[second * 2 + 1] != original[second]
-                {
+            for start in stride(from: 0, to: samples.count, by: 40) {
+                let chunk = samples[start..<min(samples.count, start + 40)]
+                let paired = chunk.flatMap { [first, $0] }
+                guard let contextual = glyphs(in: paired, font: font) else {
                     return false
+                }
+                for (offset, second) in chunk.indices.enumerated() {
+                    if contextual[offset * 2] != original[index]
+                        || contextual[offset * 2 + 1] != original[second]
+                    {
+                        return false
+                    }
                 }
             }
         }
@@ -206,19 +217,19 @@ enum NativeEmoticonGeometry {
 
     /// 业务作用：系统级联必须为每个完整表情生成一个独立的真实彩色字形。
     /// 参数说明:
-    /// - value: 已知完整独立表情的有界测量样本。
+    /// - clusters: 按原顺序排列的完整字形测量样本。
     /// - font: 当前视图同一实际基础字体。
-    /// - units: 完整表情的实际 UTF-16 单元数。
     /// 返回：按原 UTF-16 顺序排列的完整字形证据；空字形、内部断点或其它字体返回空。
-    private static func glyphs(in value: String, font: NSFont, units: Int) -> [Glyph]? {
+    private static func glyphs(in clusters: [String], font: NSFont) -> [Glyph]? {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .ligature: 0, .kern: 0]
-        let text = NSAttributedString(string: value, attributes: attributes)
+        let text = NSAttributedString(string: clusters.joined(), attributes: attributes)
         let line = CTLineCreateWithAttributedString(text)
         guard let runs = CTLineGetGlyphRuns(line) as? [CTRun], !runs.isEmpty else {
             return nil
         }
         var output: [Glyph] = []
         var expectedX: CGFloat = 0
+        var expectedOffset = 0
         for run in runs {
             let attributes = CTRunGetAttributes(run) as NSDictionary
             guard let effective = attributes[kCTFontAttributeName] as? NSFont else {
@@ -239,16 +250,17 @@ enum NativeEmoticonGeometry {
             CTRunGetPositions(run, CFRange(), &positions)
             for index in 0..<count {
                 let advance = sizes[index].width
-                guard offsets[index] == output.count * units, ids[index] != 0,
+                guard output.count < clusters.count, offsets[index] == expectedOffset, ids[index] != 0,
                     advance.isFinite, advance > 0, sizes[index].height == 0,
                     abs(positions[index].x - expectedX) < 0.02, positions[index].y == 0
                 else {
                     return nil
                 }
+                expectedOffset += clusters[output.count].utf16.count
                 output.append(Glyph(font: name, id: ids[index], advance: advance))
                 expectedX += advance
             }
         }
-        return output.count * units == value.utf16.count ? output : nil
+        return output.count == clusters.count ? output : nil
     }
 }

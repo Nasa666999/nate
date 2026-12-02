@@ -249,7 +249,7 @@ final class WrappedASCIIWindow: VisualLineProjection {
             NativeEmoticonGeometry.advance(
                 font: actual,
                 appearance: appearance,
-                includesSkinTone: includesSkinTone
+                source: includesSkinTone ? .skinTones : .independent
             )
             .map { $0 / CGFloat(units) }
         }

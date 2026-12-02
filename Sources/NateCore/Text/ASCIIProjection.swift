@@ -78,7 +78,7 @@ extension PieceTree {
         else {
             return false
         }
-        return !evidence.startsWithModifier && !evidence.endsWithBase
+        return !evidence.startsWithModifier && evidence.baseCount == range.count / 8
     }
 
     /// 业务作用：以共享正文节点证明混排长行只包含两种已知原始宽度的标量。

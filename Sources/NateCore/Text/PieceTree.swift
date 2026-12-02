@@ -94,10 +94,10 @@ final class PieceNode: Sendable {
         unifiedIdeographs = ideographs != nil
         extendedIdeographs = ideographs == true
         hangulSyllables = mayHaveThreeByteStride && ideographs == nil && Self.onlyHangulSyllables(bytes[...])
-        independentEmoticons =
-            bytes.first == 0xF0 && utf16Count == count / 2 && Self.onlyEmoticons(bytes[...])
-        emoticonSkinTone =
+        let emoticonEvidence =
             bytes.first == 0xF0 && utf16Count == count / 2 ? EmoticonSkinTone.inspect(bytes) : nil
+        emoticonSkinTone = emoticonEvidence
+        independentEmoticons = emoticonEvidence?.baseCount == count / 4
         printableASCIIAndEmoticons =
             printableASCII || independentEmoticons
             || (breaks == 0 && utf16Count < count && Self.onlyPrintableASCIIAndEmoticons(bytes[...]))
@@ -151,13 +151,14 @@ final class PieceNode: Sendable {
         extendedIdeographs = unifiedIdeographs && (left.extendedIdeographs || right.extendedIdeographs)
         hangulSyllables = left.hangulSyllables && right.hangulSyllables
         independentEmoticons = left.independentEmoticons && right.independentEmoticons
-        // 两侧只有紧邻基字和肤色相位相接时才能继续提供整簇证据。
+        // 下一节点的叶首修饰符只能依附紧邻的可用基字，跨接缝仍只计一个完整字形。
         if let before = left.emoticonSkinTone, let after = right.emoticonSkinTone,
-            before.endsWithBase == after.startsWithModifier
+            !after.startsWithModifier || before.endsWithModifiableBase
         {
             emoticonSkinTone = EmoticonSkinTone.Evidence(
+                baseCount: before.baseCount + after.baseCount,
                 startsWithModifier: before.startsWithModifier,
-                endsWithBase: after.endsWithBase
+                endsWithModifiableBase: after.endsWithModifiableBase
             )
         }
         else {
