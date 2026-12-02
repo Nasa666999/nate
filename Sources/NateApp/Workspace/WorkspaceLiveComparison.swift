@@ -7,6 +7,15 @@ private struct ComparisonRevisions: Equatable {
     let revised: UInt64
 }
 
+private struct PreparedLiveComparison: Sendable {
+    let changes: TextComparison
+    let removed: PreparedTextHighlights
+    let added: PreparedTextHighlights
+    let removedDetail: PreparedTextHighlights?
+    let addedDetail: PreparedTextHighlights?
+    let coversAllPairedLines: Bool
+}
+
 @MainActor
 final class LiveDocumentComparison {
     weak var window: EditorWindow?
@@ -102,10 +111,34 @@ final class LiveDocumentComparison {
                         ranges: difference.hunks.map(\.revisedRange),
                         permit: permit
                     )
+                    let details = try difference.inlineRanges(
+                        original: left.text,
+                        revised: right.text,
+                        deadline: min(
+                            .now.advanced(by: .milliseconds(650)),
+                            deadline.advanced(by: .milliseconds(-650))
+                        ),
+                        permit: permit
+                    )
+                    let removedDetail =
+                        details.original.isEmpty
+                        ? nil
+                        : try PreparedTextHighlights(snapshot: left, ranges: details.original, permit: permit)
+                    let addedDetail =
+                        details.revised.isEmpty
+                        ? nil
+                        : try PreparedTextHighlights(snapshot: right, ranges: details.revised, permit: permit)
                     guard .now < deadline else {
                         throw NateError.message("差异与高亮计算超过五秒。")
                     }
-                    return (difference, removed, added)
+                    return PreparedLiveComparison(
+                        changes: difference,
+                        removed: removed,
+                        added: added,
+                        removedDetail: removedDetail,
+                        addedDetail: addedDetail,
+                        coversAllPairedLines: details.includesEveryPairedLine
+                    )
                 }
                 // 计算结束不授予发布权；两侧修订、实际标签和当前比较请求全部仍匹配才呈现。
                 guard let self, self.generation == request, !Task.isCancelled, self.matches(revisions),
@@ -113,16 +146,21 @@ final class LiveDocumentComparison {
                 else {
                     return
                 }
-                views[0].setTextHighlights(prepared.1, for: .comparisonRemoved)
-                views[1].setTextHighlights(prepared.2, for: .comparisonAdded)
-                self.comparison = prepared.0
+                views[0].setTextHighlights(prepared.removed, for: .comparisonRemoved)
+                views[1].setTextHighlights(prepared.added, for: .comparisonAdded)
+                views[0].setTextHighlights(prepared.removedDetail, for: .comparisonRemovedDetail)
+                views[1].setTextHighlights(prepared.addedDetail, for: .comparisonAddedDetail)
+                self.comparison = prepared.changes
                 self.published = revisions
-                let count = prepared.0.hunks.count
+                let count = prepared.changes.hunks.count
+                let identical = left.format == right.format ? "两侧文本相同" : "两侧文本相同 · 文件格式有差异"
+                let lineOnly = prepared.coversAllPairedLines ? "" : " · 部分改动按整行标注"
                 let message =
                     count == 0
-                    ? "两侧文本相同"
-                    : "\(count) 处差异 · −\(prepared.0.removedLineCount) 行  +\(prepared.0.insertedLineCount) 行"
-                self.sidebar.display(prepared.0, message: message)
+                    ? identical
+                    : "\(count) 处差异 · −\(prepared.changes.removedLineCount) 行  +\(prepared.changes.insertedLineCount) 行"
+                        + lineOnly
+                self.sidebar.display(prepared.changes, message: message)
             }
             catch {
                 guard let self, self.generation == request, !Task.isCancelled, self.matches(revisions) else {
@@ -170,6 +208,8 @@ final class LiveDocumentComparison {
         for view in window?.visibleEditorViews ?? [] {
             view.setTextHighlights(nil, for: .comparisonRemoved)
             view.setTextHighlights(nil, for: .comparisonAdded)
+            view.setTextHighlights(nil, for: .comparisonRemovedDetail)
+            view.setTextHighlights(nil, for: .comparisonAddedDetail)
         }
     }
 
@@ -193,7 +233,10 @@ final class LiveDocumentComparison {
         let title = document.url?.path ?? document.name
         let editing = document.buffer.isReadOnly ? "只读" : "可编辑"
         let saving = document.failure ?? document.recoveryError ?? (document.isDirty ? "待保存" : document.state)
-        return title + " · " + editing + " · " + saving
+        let format = document.buffer.format
+        let bom = format.bom ? "有 BOM" : "无 BOM"
+        return
+            "\(title) · \(editing) · \(document.encoding.name) · \(bom) · 新行 \(format.lineEnding.rawValue.uppercased()) · \(saving)"
     }
 }
 

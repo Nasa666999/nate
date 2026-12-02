@@ -6,6 +6,8 @@ public enum TextHighlightLayer: Sendable, CaseIterable, Hashable {
     case selectedText
     case comparisonRemoved
     case comparisonAdded
+    case comparisonRemovedDetail
+    case comparisonAddedDetail
 }
 
 extension EditorView {
@@ -42,6 +44,33 @@ extension EditorView {
         return value.ranges
     }
 
+    /// 业务作用：行号栏同时用增删符号标出完整改动行，用户不依赖颜色即可识别左右变化。
+    /// 参数说明:
+    /// - line: 此视口中的实际物理行。
+    /// 返回：当前修订的增删符号和颜色；未确认候选及对面的零字节锚点不标为改动行。
+    func comparisonLineMarker(_ line: Int) -> (String, NSColor)? {
+        guard composition == nil,
+            textHighlights[.comparisonRemoved] != nil || textHighlights[.comparisonAdded] != nil
+        else {
+            return nil
+        }
+        let range = document.text.lineRange(line)
+        for (layer, symbol, color) in [
+            (TextHighlightLayer.comparisonRemoved, "−", NSColor.systemRed),
+            (.comparisonAdded, "+", .systemGreen),
+        ] {
+            guard let value = textHighlights[layer], value.documentID == document.id,
+                value.revision == document.revision,
+                let ranges = try? value.displayRanges(intersecting: range, limit: 2),
+                ranges.contains(where: { !$0.isEmpty })
+            else {
+                continue
+            }
+            return (symbol, color)
+        }
+        return nil
+    }
+
     /// 业务作用：临时匹配使用独立描边背景，不覆盖语法前景，也不写入用户持久颜色集合。
     /// 参数说明:
     /// - layout: 当前可见逻辑行的 TextKit 布局。
@@ -65,9 +94,10 @@ extension EditorView {
                 let color: NSColor =
                     switch layer {
                     case .incremental: .systemTeal
-                    case .selectedText, .comparisonAdded: .systemGreen
-                    case .comparisonRemoved: .systemRed
+                    case .selectedText, .comparisonAdded, .comparisonAddedDetail: .systemGreen
+                    case .comparisonRemoved, .comparisonRemovedDetail: .systemRed
                     }
+                let emphasized = layer == .comparisonRemovedDetail || layer == .comparisonAddedDetail
                 for range in try value.displayRanges(intersecting: row, limit: budget) {
                     if range.isEmpty && document.text.lineNumber(at: range.lower) != line {
                         continue
@@ -99,7 +129,7 @@ extension EditorView {
                         }
                         budget -= 1
                         let rectangle = rectangle.offsetBy(dx: gutterWidth, dy: y)
-                        color.withAlphaComponent(0.12).setFill()
+                        color.withAlphaComponent(emphasized ? 0.34 : 0.12).setFill()
                         rectangle.fill()
                         color.withAlphaComponent(0.85).setStroke()
                         let border = NSBezierPath(rect: rectangle.insetBy(dx: 0.5, dy: 0.5))

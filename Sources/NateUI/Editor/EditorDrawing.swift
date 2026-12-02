@@ -122,14 +122,16 @@ extension EditorView {
         NSRect(x: visibleRect.minX, y: dirtyRect.minY, width: gutterWidth, height: dirtyRect.height)
             .fill()
         for line in visibleLines {
+            let difference = comparisonLineMarker(line)
             let number = NSAttributedString(
-                string: "\(line + 1)",
+                string: (difference.map { $0.0 + " " } ?? "") + "\(line + 1)",
                 attributes: [
                     .font: NSFont.monospacedDigitSystemFont(
                         ofSize: max(9, font.pointSize - 2),
                         weight: .regular
                     ),
-                    .foregroundColor: themeColor(.lineNumber, fallback: .secondaryLabelColor),
+                    .foregroundColor: difference?.1
+                        ?? themeColor(.lineNumber, fallback: .secondaryLabelColor),
                 ]
             )
             number.draw(

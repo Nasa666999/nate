@@ -33,6 +33,13 @@ extension EditorWindow {
             return
         }
         preservingWorkspaceViewports {
+            if (comparisonSidebar == nil) != (sidebar == nil) {
+                // 独立保留增删符号所需空间，避免原行号、书签或折叠栏在多位行号上被遮盖。
+                let width = sidebar == nil ? -18.0 : 18.0
+                for editor in visibleEditorViews {
+                    editor.gutterWidth += width
+                }
+            }
             if let previous = comparisonSidebar {
                 comparisonDock.removeArrangedSubview(previous)
                 previous.removeFromSuperview()
