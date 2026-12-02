@@ -272,9 +272,13 @@ extension ApplicationController {
     /// 参数说明: 无。
     /// 返回：原生会话同步已提交修订，失效会话和迟到任务不再持有任何导航权。
     func refreshLiveComparisons() {
+        // 退出保护可能被取消，停止新计算即可，仍存在的原比较窗口和导航无需先拆除。
+        guard !closing else {
+            return
+        }
         let runtime = documentComparison
         for (key, session) in Array(runtime.live) {
-            if !closing, let window = session.window, isWorkspaceWindowAvailable(window),
+            if let window = session.window, isWorkspaceWindowAvailable(window),
                 session.displaysOriginalPair
             {
                 session.update(using: runtime.io)

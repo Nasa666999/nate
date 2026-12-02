@@ -62,6 +62,7 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     var scroll = NSScrollView()
     let comparisonDock = NSSplitView()
     var comparisonSidebar: NSView?
+    var comparisonGutterWidths: [ObjectIdentifier: CGFloat] = [:]
     let scrollSynchronization = WindowScrollSynchronization()
     let panelDock = WorkspacePanelDock()
     /// 业务作用：工具栏、标签和状态栏共同约束工作区原生容器。

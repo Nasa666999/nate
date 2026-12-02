@@ -33,12 +33,21 @@ extension EditorWindow {
             return
         }
         preservingWorkspaceViewports {
-            if (comparisonSidebar == nil) != (sidebar == nil) {
+            if comparisonSidebar == nil, sidebar != nil {
                 // 独立保留增删符号所需空间，避免原行号、书签或折叠栏在多位行号上被遮盖。
-                let width = sidebar == nil ? -18.0 : 18.0
                 for editor in visibleEditorViews {
-                    editor.gutterWidth += width
+                    comparisonGutterWidths[ObjectIdentifier(editor)] = editor.gutterWidth
+                    editor.gutterWidth += 18
                 }
+            }
+            else if sidebar == nil {
+                // 比较过程中新增的分屏没有获得原侧栏空间，结束时只恢复原来实际扩大过的视图。
+                for editor in visibleEditorViews {
+                    if let width = comparisonGutterWidths[ObjectIdentifier(editor)] {
+                        editor.gutterWidth = width
+                    }
+                }
+                comparisonGutterWidths.removeAll()
             }
             if let previous = comparisonSidebar {
                 comparisonDock.removeArrangedSubview(previous)
