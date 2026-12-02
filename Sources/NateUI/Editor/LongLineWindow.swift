@@ -106,9 +106,12 @@ final class LongLineWindow: LongLineProjection {
         let skinToneClusters =
             needsSourceProof && !printable && !emoticons
             ? EmoticonClusterLine(text: snapshot.text, range: range) : nil
+        let mixesSkinTones =
+            needsSourceProof && !printable && !emoticons && skinToneClusters == nil
+            && snapshot.text.containsPrintableASCIIAndSkinToneEmoticons(in: range)
         let mixesEmoticons =
             needsSourceProof && !printable && !emoticons && skinToneClusters == nil
-            && snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range)
+            && (mixesSkinTones || snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range))
         guard
             tabs == nil || (tabs?.range == range && tabs?.tabWidth == tabWidth),
             hanLine == nil
@@ -153,18 +156,26 @@ final class LongLineWindow: LongLineProjection {
         let mixedEmoticons: MixedEmoticonLine?
         if mixesEmoticons {
             // 两类真正的步距及共同的行高必须确认，局部替换窗口不能重设整条逻辑行的像素坐标。
-            guard let faceAdvance = NativeEmoticonGeometry.advance(font: actualFont, appearance: appearance),
+            let source: NativeEmoticonGeometry.Source = mixesSkinTones ? .mixedSkinTones : .independent
+            guard
+                let faceAdvance = NativeEmoticonGeometry.advance(
+                    font: actualFont,
+                    appearance: appearance,
+                    source: source
+                ),
                 NativeEmoticonGeometry.provesPrintableASCIIMixture(
                     font: actualFont,
                     appearance: appearance,
                     asciiAdvance: advance,
-                    emoticonAdvance: faceAdvance
+                    emoticonAdvance: faceAdvance,
+                    source: source
                 ),
                 let line = MixedEmoticonLine(
                     text: snapshot.text,
                     range: range,
                     asciiAdvance: Double(advance),
-                    emoticonAdvance: Double(faceAdvance)
+                    emoticonAdvance: Double(faceAdvance),
+                    permitsSkinTones: mixesSkinTones
                 )
             else {
                 return nil
@@ -260,10 +271,9 @@ final class LongLineWindow: LongLineProjection {
         let candidateBoundary =
             completeClusters?.boundary(atOrBefore: candidateEnd)
             ?? han?.kanaBoundary(at: candidateEnd, forward: false)
-            ?? skinToneClusters?.boundary(at: candidateEnd, forward: false) ?? candidateEnd
-        let splitsEmoticon =
-            mixedEmoticons.map { $0.byte(at: candidateBoundary) == nil } == true
-            || han?.containsEmoticons == true && han?.byte(at: candidateBoundary) == nil
+            ?? skinToneClusters?.boundary(at: candidateEnd, forward: false)
+            ?? mixedEmoticons?.boundary(at: candidateEnd, forward: false) ?? candidateEnd
+        let splitsEmoticon = han?.containsEmoticons == true && han?.byte(at: candidateBoundary) == nil
         let upper = splitsEmoticon ? candidateBoundary - 1 : candidateBoundary
         let initialByte: Int
         let initialWidth: CGFloat
@@ -528,6 +538,9 @@ final class LongLineWindow: LongLineProjection {
         if let skinToneClusters {
             return skinToneClusters.boundary(at: character, forward: forward)
         }
+        if let mixedEmoticons {
+            return mixedEmoticons.boundary(at: character, forward: forward)
+        }
         if let emoticonUnits {
             let remainder = character % emoticonUnits
             if remainder != 0 {
@@ -535,9 +548,8 @@ final class LongLineWindow: LongLineProjection {
             }
             return character
         }
-        let splitsMixedEmoticon = mixedEmoticons.map { $0.byte(at: character) == nil } == true
         let splitsTabbedEmoticon = han?.containsEmoticons == true && han?.byte(at: character) == nil
-        if splitsMixedEmoticon || splitsTabbedEmoticon {
+        if splitsTabbedEmoticon {
             return forward ? character + 1 : character - 1
         }
         if let combining {

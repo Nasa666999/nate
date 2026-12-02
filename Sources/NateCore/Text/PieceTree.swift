@@ -94,10 +94,19 @@ final class PieceNode: Sendable {
         unifiedIdeographs = ideographs != nil
         extendedIdeographs = ideographs == true
         hangulSyllables = mayHaveThreeByteStride && ideographs == nil && Self.onlyHangulSyllables(bytes[...])
-        let emoticonEvidence =
-            bytes.first == 0xF0 && utf16Count == count / 2 ? EmoticonSkinTone.inspect(bytes) : nil
+        let emoticonEvidence: EmoticonSkinTone.Evidence?
+        if printableASCII && !bytes.isEmpty {
+            emoticonEvidence = EmoticonSkinTone.Evidence(
+                baseCount: 0,
+                startsWithModifier: false,
+                endsWithModifiableBase: false
+            )
+        }
+        else {
+            emoticonEvidence = breaks == 0 && utf16Count < count ? EmoticonSkinTone.inspect(bytes) : nil
+        }
         emoticonSkinTone = emoticonEvidence
-        independentEmoticons = emoticonEvidence?.baseCount == count / 4
+        independentEmoticons = utf16Count == count / 2 && emoticonEvidence?.baseCount == count / 4
         printableASCIIAndEmoticons =
             printableASCII || independentEmoticons
             || (breaks == 0 && utf16Count < count && Self.onlyPrintableASCIIAndEmoticons(bytes[...]))

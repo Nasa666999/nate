@@ -78,7 +78,24 @@ extension PieceTree {
         else {
             return false
         }
-        return !evidence.startsWithModifier && evidence.baseCount == range.count / 8
+        return slice.utf16Count == range.count / 2
+            && !evidence.startsWithModifier && evidence.baseCount == range.count / 8
+    }
+
+    /// 业务作用：在线路由选择前确认可打印 ASCII 与完整肤色表情的原文范围可共享两类字距。
+    /// 参数说明:
+    /// - range: 排除物理换行符的完整逻辑行原字节。
+    /// 返回：两类字形均出现、至少一个真实肤色组合且不存在未确认原文时为真。
+    public func containsPrintableASCIIAndSkinToneEmoticons(in range: ByteRange) -> Bool {
+        guard !range.isEmpty, let slice = try? slicing(range),
+            let evidence = slice.root.emoticonSkinTone, !evidence.startsWithModifier
+        else {
+            return false
+        }
+        // 一字节的 ASCII 与四字节表情可由原 UTF-16 总数直接分开，修饰符占字节但不增加字形列。
+        let asciiCount = slice.utf16Count * 2 - slice.byteCount
+        let unicodeScalars = (slice.byteCount - asciiCount) / 4
+        return asciiCount > 0 && evidence.baseCount < unicodeScalars
     }
 
     /// 业务作用：以共享正文节点证明混排长行只包含两种已知原始宽度的标量。

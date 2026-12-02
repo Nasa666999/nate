@@ -15,18 +15,25 @@ public enum EmoticonSkinTone {
         case modifier
     }
 
-    /// 业务作用：缓存正文叶片中的完整字形列及肤色接缝，使滚动视口时可以跳过未展开的树节点。
+    /// 业务作用：缓存正文叶片中的完整表情列及肤色接缝，允许可打印 ASCII 中断配对语境。
     /// 参数说明:
     /// - bytes: 已处于完整标量边界的原文字节叶片。
-    /// 返回：独立表情和有效肤色配对的基字数量与首尾状态，内部存在不合格附标时为空。
+    /// 返回：独立表情和有效肤色配对的基字数量与首尾状态，遇到其它原文或不合格附标时为空。
     static func inspect(_ bytes: [UInt8]) -> Evidence? {
-        guard !bytes.isEmpty, bytes.count.isMultiple(of: 4) else {
+        guard !bytes.isEmpty else {
             return nil
         }
         var count = 0
+        var position = 0
+        var startsWithModifier = false
         var endsWithModifiableBase = false
-        for position in stride(from: 0, to: bytes.count, by: 4) {
-            guard let kind = kind(in: bytes, at: position) else {
+        while position < bytes.count {
+            if (32...126).contains(bytes[position]) {
+                endsWithModifiableBase = false
+                position += 1
+                continue
+            }
+            guard bytes.count - position >= 4, let kind = kind(in: bytes, at: position) else {
                 return nil
             }
             if kind == .modifier {
@@ -34,15 +41,17 @@ public enum EmoticonSkinTone {
                 guard position == 0 || endsWithModifiableBase else {
                     return nil
                 }
+                startsWithModifier = startsWithModifier || position == 0
             }
             else {
                 count += 1
             }
             endsWithModifiableBase = kind == .modifiable
+            position += 4
         }
         return Evidence(
             baseCount: count,
-            startsWithModifier: bytes[2] == modifierThirdByte,
+            startsWithModifier: startsWithModifier,
             endsWithModifiableBase: endsWithModifiableBase
         )
     }

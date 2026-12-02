@@ -13,6 +13,7 @@ public struct EmoticonClusterLine: Sendable {
         guard range.lower >= 0, range.upper > range.lower, range.upper <= text.byteCount,
             range.count.isMultiple(of: 4), text.byte(at: range.lower) == 0xF0,
             let slice = try? text.slicing(range), let evidence = slice.root.emoticonSkinTone,
+            slice.utf16Count == range.count / 2,
             !evidence.startsWithModifier, evidence.baseCount > range.count / 8,
             evidence.baseCount < range.count / 4
         else {

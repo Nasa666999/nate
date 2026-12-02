@@ -58,32 +58,42 @@ enum NativeEmoticonGeometry {
     /// - appearance: 来源视图用于布局的实际外观。
     /// - asciiAdvance: 可打印 ASCII 已确认的每字形步距。
     /// - emoticonAdvance: 系统彩色表情已确认的每字形步距。
+    /// - source: 当前完整原文允许同 ASCII 并排的表情类别。
     /// 返回：纯 ASCII、纯表情及相邻混排的原生插入点都匹配时为真。
     static func provesPrintableASCIIMixture(
         font: NSFont,
         appearance: NSAppearance,
         asciiAdvance: CGFloat,
-        emoticonAdvance: CGFloat
+        emoticonAdvance: CGFloat,
+        source: Source = .independent
     ) -> Bool {
-        let key = Key(font: font, appearance: appearance.name)
+        let key = Key(font: font, appearance: appearance.name, source: source)
         if let cached = mixedCache[key] {
             return cached
         }
-        let ascii = (32...126).map { UnicodeScalar(UInt8($0)) }
-        let emoticons = (0x1F600...0x1F64F).compactMap { UnicodeScalar($0) }
+        let ascii = (32...126).map { String(UnicodeScalar(UInt8($0))) }
+        let emoticons = (0x1F600...0x1F64F).compactMap { UnicodeScalar($0).map(String.init) }
         let mixed = ascii.enumerated().flatMap { offset, letter in
             [letter, emoticons[offset % emoticons.count], emoticons[(offset * 17) % emoticons.count], letter]
         }
+        var samples = [ascii, emoticons, mixed]
+        if source == .mixedSkinTones {
+            let tones = skinToneSamples
+            let combined = tones.enumerated().flatMap { offset, tone in
+                [ascii[offset], tone, emoticons[offset], ascii[(offset * 23) % ascii.count]]
+            }
+            samples.append(tones)
+            samples.append(combined)
+        }
         var firstCaret: NSRect?
-        let verified = [ascii, emoticons, mixed].allSatisfy { scalars in
-            let value = String(String.UnicodeScalarView(scalars))
-            let tree = PieceTree(value)
+        let verified = samples.allSatisfy { clusters in
+            let tree = PieceTree(clusters.joined())
             let layout = LongLineWindow.project(
                 snapshot: DocumentSnapshot(id: UUID(), revision: 0, text: tree),
                 range: ByteRange(0, tree.byteCount),
                 font: font,
                 appearance: appearance,
-                width: CGFloat(scalars.count) * max(asciiAdvance, emoticonAdvance),
+                width: CGFloat(clusters.count) * max(asciiAdvance, emoticonAdvance),
                 theme: nil,
                 language: nil,
                 fontZoomAdjustment: 0,
@@ -101,10 +111,10 @@ enum NativeEmoticonGeometry {
             firstCaret = reference
             var offset = 0
             var distance: CGFloat = 0
-            for scalar in scalars {
-                let face = scalar.value > 126
-                offset += face ? 2 : 1
-                distance += face ? emoticonAdvance : asciiAdvance
+            for cluster in clusters {
+                let units = cluster.utf16.count
+                offset += units
+                distance += units == 1 ? asciiAdvance : emoticonAdvance
                 let caret = layout.caret(at: offset)
                 if abs(caret.minX - distance) >= 0.02 || abs(caret.minY - origin.minY) >= 0.01 {
                     return false
@@ -119,6 +129,17 @@ enum NativeEmoticonGeometry {
         return verified
     }
 
+    /// 业务作用：为颜色级联及混排对照提供同一组已允许的完整肤色组合。
+    /// 参数说明: 无。
+    /// 返回：由八个基字及五种修饰符组成的 40 个原字形样本。
+    private static var skinToneSamples: [String] {
+        let bases = EmoticonSkinTone.bases.compactMap { UnicodeScalar($0) }
+        let tones = EmoticonSkinTone.modifiers.compactMap { UnicodeScalar($0) }
+        return bases.flatMap { base in
+            tones.map { String(base) + String($0) }
+        }
+    }
+
     /// 业务作用：每对相邻表情的系统字形能够独立呈现时，才按整组字符确认完整行前缀步距。
     /// 参数说明:
     /// - font: 本次测量的真实基础字体。
@@ -127,19 +148,14 @@ enum NativeEmoticonGeometry {
     /// 返回：通过全部相邻组合、整组字形和原生插入边界复验的统一步距。
     private static func measure(font: NSFont, appearance: NSAppearance, source: Source) -> CGFloat? {
         let independent = (0x1F600...0x1F64F).compactMap { UnicodeScalar($0).map(String.init) }
-        let bases = EmoticonSkinTone.bases.compactMap { UnicodeScalar($0) }
-        let tones = EmoticonSkinTone.modifiers.compactMap { UnicodeScalar($0) }
-        let skinTones = bases.flatMap { base in
-            tones.map { String(base) + String($0) }
-        }
         let samples: [String]
         switch source {
         case .independent:
             samples = independent
         case .skinTones:
-            samples = skinTones
+            samples = skinToneSamples
         case .mixedSkinTones:
-            samples = independent + skinTones
+            samples = independent + skinToneSamples
         }
         // 相同字号也可能得到不同原生级联，必须检查真实字形数量、身份和全部横向步距。
         guard let original = glyphs(in: samples, font: font), let first = original.first,
@@ -149,7 +165,7 @@ enum NativeEmoticonGeometry {
             return nil
         }
         let ordered = samples + samples.reversed()
-        let paragraphs = source == .mixedSkinTones ? [ordered, independent, skinTones] : [ordered]
+        let paragraphs = source == .mixedSkinTones ? [ordered, independent, skinToneSamples] : [ordered]
         var reference: NSRect?
         for paragraph in paragraphs {
             let tree = PieceTree(paragraph.joined())

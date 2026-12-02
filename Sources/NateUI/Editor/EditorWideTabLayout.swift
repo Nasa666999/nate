@@ -94,6 +94,7 @@ extension EditorView {
             (wrapLines ? snapshot.text.isAlphanumericASCII(in: range) : printable)
                 || snapshot.text.containsOnlyEmoticons(in: range)
                 || !wrapLines && snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range)
+                || !wrapLines && snapshot.text.containsPrintableASCIIAndSkinToneEmoticons(in: range)
                 || snapshot.text.containsOnlyEmoticonSkinTones(in: range)
                 || EmoticonClusterLine(text: snapshot.text, range: range) != nil
         {
