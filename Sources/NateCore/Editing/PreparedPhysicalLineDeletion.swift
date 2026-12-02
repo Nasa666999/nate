@@ -1,5 +1,47 @@
 import Foundation
 
+extension DocumentSnapshot {
+    /// 业务作用：批量筛选行共享同一范围规则，只有一个真实普通光标才能授权全文。
+    /// 参数说明: 无。
+    /// 返回：当前选择涉及的实际物理行，文件末尾零字节的位置排除在范围之外。
+    func physicalLineRemovalScope() throws -> Range<Int> {
+        // 多个光标、矩形边缘及虚拟列不能取得普通选择的全文权限。
+        guard let selection = selectionState?.singleStreamRange,
+            text.isBoundary(selection.lower), text.isBoundary(selection.upper)
+        else {
+            throw NateError.message("批量删除物理行需要单个普通光标或连续选区。")
+        }
+        let last = text.lineCount - 1
+        let physicalEnd = text.lineStart(last) == text.byteCount ? last : text.lineCount
+        if selection.isEmpty {
+            return 0..<physicalEnd
+        }
+        let rows = LineIndentationEdits.rows(for: selection, in: text)
+        return min(rows.lowerBound, physicalEnd)..<min(rows.upperBound + 1, physicalEnd)
+    }
+}
+
+struct PhysicalLineRemovalGroups {
+    private(set) var rows: [ClosedRange<Int>] = []
+
+    /// 业务作用：顺序登记满足条件的原物理行，相邻行共用一个删除片段。
+    /// 参数说明:
+    /// - row: 已经确认删除资格且按原文顺序抵达的物理行号。
+    /// 返回：归并后的范围仍在容量内时登记成功；超量时整次操作保持原文。
+    mutating func append(_ row: Int) throws {
+        if let last = rows.last, last.upperBound + 1 == row {
+            rows[rows.count - 1] = last.lowerBound...row
+        }
+        else {
+            // 超出范围容量时不能发布已经识别的任何删除。
+            guard rows.count < 100_000 else {
+                throw NateError.message("批量删除物理行超过十万个范围，未删除任何行。")
+            }
+            rows.append(row...row)
+        }
+    }
+}
+
 extension PreparedTransaction {
     /// 业务作用：删除实际选择涉及的源物理行及其书签，在新正文合并同一位置的光标。
     /// 参数说明:

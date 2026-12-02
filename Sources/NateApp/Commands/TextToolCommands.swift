@@ -55,6 +55,7 @@ extension ApplicationController {
         let convertingCase = command.isWordSentenceCase
         let duplicating = command == .duplicate
         let deleting = command == .deleteLines
+        let deduplicating = command.isLineDeduplication
         // 按选区工作的转换只读取已提交正文，候选不能隐式授权任何原字节范围。
         guard command.requiresTextPreparation, textTools.task == nil,
             target == nil || mainWindow?.editor.finishComposition() != false,
@@ -77,7 +78,10 @@ extension ApplicationController {
             target != nil || convertingCase || duplicating || deleting
                 || document.buffer.selectionState?.singleStreamRange != nil
         else {
-            window.status.stringValue = "空白转换需要单个普通光标或连续选区。"
+            window.status.stringValue =
+                command.removesPhysicalRows
+                ? "批量删除物理行需要单个普通光标或连续选区。"
+                : "空白转换需要单个普通光标或连续选区。"
             return nil
         }
         // 合并行的权限来自真实跨行选择，强制发送菜单和宏也不能借用全文转换规则。
@@ -116,6 +120,9 @@ extension ApplicationController {
             }
             else if deleting {
                 "删除行"
+            }
+            else if deduplicating {
+                "重复行删除"
             }
             else {
                 "空白转换"
@@ -167,6 +174,9 @@ extension ApplicationController {
                         if deleting {
                             "当前选择没有含实际字节的物理行。"
                         }
+                        else if deduplicating {
+                            "选定范围没有需要删除的重复行。"
+                        }
                         else if convertingCase {
                             "选定范围的大小写已经符合规则。"
                         }
@@ -199,6 +209,9 @@ extension ApplicationController {
                 }
                 else if deleting {
                     window.status.stringValue = "已删除选定物理行，可撤销。"
+                }
+                else if deduplicating {
+                    window.status.stringValue = "已删除重复行，可撤销。"
                 }
                 else {
                     window.status.stringValue = "已转换选定范围的空白，可撤销。"

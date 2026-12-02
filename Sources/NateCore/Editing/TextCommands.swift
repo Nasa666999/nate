@@ -48,7 +48,14 @@ public enum TextCommand: String, Sendable, CaseIterable {
     /// 参数说明: 无。
     /// 返回：操作需要同一原文的书签证据时为真。
     public var removesPhysicalRows: Bool {
-        self == .deleteLines || self == .removeEmpty || self == .removeBlank
+        self == .deleteLines || self == .removeEmpty || self == .removeBlank || isLineDeduplication
+    }
+
+    /// 业务作用：识别按完整物理行原正文比较的去重命令。
+    /// 参数说明: 无。
+    /// 返回：执行全局去重或连续去重时为真。
+    public var isLineDeduplication: Bool {
+        self == .uniqueLines || self == .uniqueAdjacent
     }
 
     /// 业务作用：后台准备可能跨多物理行的实际转换，只有完整事务可进入主执行域。
@@ -202,26 +209,18 @@ extension DocumentBuffer {
         }
         let selections = normalizedSelections()
         let width = max(1, tabWidth)
-        let lineCommands: Set<TextCommand> = [
-            .sortAscending, .sortDescending, .sortIgnoringCase, .sortNumeric, .sortLength,
-            .reverseLines, .shuffleLines, .uniqueLines, .uniqueAdjacent, .indent, .outdent,
-        ]
+        let affectsIndentation = command == .indent || command == .outdent
         var ranges = selections.map(\.range)
-        if [.indent, .outdent].contains(command) && ranges.allSatisfy(\.isEmpty) {
+        if affectsIndentation && ranges.allSatisfy(\.isEmpty) {
             ranges = ranges.map {
                 text.lineRange(text.lineNumber(at: $0.lower))
             }
         }
-        else if lineCommands.contains(command) {
-            if ranges.allSatisfy(\.isEmpty) {
-                ranges = [ByteRange(0, text.byteCount)]
-            }
-            else {
-                ranges = ranges.map {
-                    let first = text.lineNumber(at: $0.lower)
-                    let last = text.lineNumber(at: max($0.lower, $0.upper - 1))
-                    return ByteRange(text.lineStart(first), text.lineRange(last).upper)
-                }
+        else if affectsIndentation {
+            ranges = ranges.map {
+                let first = text.lineNumber(at: $0.lower)
+                let last = text.lineNumber(at: max($0.lower, $0.upper - 1))
+                return ByteRange(text.lineStart(first), text.lineRange(last).upper)
             }
         }
         else if ranges.allSatisfy(\.isEmpty) {
@@ -352,47 +351,30 @@ public enum TextTransforms {
             }.joined()
         default: break
         }
-        var rows = lines(text)
-        switch command {
-        case .uniqueLines, .uniqueAdjacent:
-            var seen = Set<[UInt8]>()
-            var previous: [UInt8]?
-            rows = rows.filter {
-                let bytes = Array($0.body.utf8)
-                defer {
-                    previous = bytes
+        return lines(text).map {
+            row in
+            var body = row.body
+            switch command {
+            case .indent: body = (indentWithTabs ? "\t" : String(repeating: " ", count: tabWidth)) + body
+            case .outdent:
+                if body.first == "\t" {
+                    body.removeFirst()
                 }
-                return command == .uniqueLines ? seen.insert(bytes).inserted : previous != bytes
-            }
-        default:
-            rows = rows.map {
-                row in
-                var body = row.body
-                switch command {
-                case .indent: body = (indentWithTabs ? "\t" : String(repeating: " ", count: tabWidth)) + body
-                case .outdent:
-                    if body.first == "\t" {
-                        body.removeFirst()
-                    }
-                    else {
-                        body = String(
-                            body.dropFirst(
-                                min(
-                                    tabWidth,
-                                    body.prefix(while: {
-                                        $0 == " "
-                                    }).count
-                                )
+                else {
+                    body = String(
+                        body.dropFirst(
+                            min(
+                                tabWidth,
+                                body.prefix(while: {
+                                    $0 == " "
+                                }).count
                             )
                         )
-                    }
-                default: break
+                    )
                 }
-                return (body, row.ending)
+            default: break
             }
-        }
-        return rows.map {
-            $0.body + $0.ending
+            return body + row.ending
         }.joined()
     }
 }

@@ -51,6 +51,9 @@ extension PreparedTransaction {
             if command == .deleteLines {
                 try self.init(deletingPhysicalLinesIn: snapshot, bookmarks: bookmarks)
             }
+            else if command.isLineDeduplication {
+                try self.init(removingDuplicateLinesIn: snapshot, command: command, bookmarks: bookmarks)
+            }
             else {
                 try self.init(removingBlankLinesIn: snapshot, command: command, bookmarks: bookmarks)
             }

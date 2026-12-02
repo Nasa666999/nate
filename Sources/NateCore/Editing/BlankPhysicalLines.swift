@@ -13,25 +13,13 @@ extension PreparedTransaction {
         bookmarks: DocumentBookmarkSnapshot
     ) throws {
         let text = snapshot.text
-        // 单光标的全文权限不能扩展到多项、矩形或虚拟选择。
-        guard let selection = snapshot.selectionState?.singleStreamRange,
-            text.isBoundary(selection.lower), text.isBoundary(selection.upper)
-        else {
-            throw NateError.message("删除空白行需要单个普通光标或连续选区。")
-        }
-        let rows =
-            selection.isEmpty
-            ? 0...(text.lineCount - 1) : LineIndentationEdits.rows(for: selection, in: text)
+        let rows = try snapshot.physicalLineRemovalScope()
         let budget = SelectionPreparationBudget(permit: { true })
         var remainingBytes = 64 * 1024 * 1024
-        var removals: [ClosedRange<Int>] = []
+        var removals = PhysicalLineRemovalGroups()
         for row in rows {
             try budget.check()
             let body = text.lineRange(row, includeEnding: false)
-            // 文件末尾零字节的光标位置没有可删除的物理行。
-            guard body.lower < text.byteCount else {
-                break
-            }
             let matches =
                 command == .removeEmpty
                 ? body.isEmpty
@@ -44,19 +32,10 @@ extension PreparedTransaction {
             guard matches else {
                 continue
             }
-            if let last = removals.last, last.upperBound + 1 == row {
-                removals[removals.count - 1] = last.lowerBound...row
-            }
-            else {
-                // 超出范围容量时不发布已经识别的任何删除。
-                guard removals.count < 100_000 else {
-                    throw NateError.message("删除空白行超过十万个范围，未删除任何行。")
-                }
-                removals.append(row...row)
-            }
+            try removals.append(row)
         }
         try self.init(
-            removingPhysicalRows: removals,
+            removingPhysicalRows: removals.rows,
             from: snapshot,
             bookmarks: bookmarks,
             name: command.rawValue,
