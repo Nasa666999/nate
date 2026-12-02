@@ -110,7 +110,8 @@ final class NativeMeasuredLineWindow: VisualLineProjection {
             characterCount = index.characterCount
             sectionCount = index.anchors.count - 1
         case .wrapped(let index):
-            guard range == index.range, containerWidth == index.containerWidth, index.matches(snapshot.text)
+            guard range == index.range, containerWidth == index.containerWidth, index.matches(snapshot.text),
+                index.tabWidth == nil || index.tabWidth == tabWidth
             else {
                 return nil
             }

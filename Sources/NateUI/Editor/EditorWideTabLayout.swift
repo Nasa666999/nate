@@ -114,7 +114,10 @@ extension EditorView {
                     rightToLeftWrapWidth: nativeBodyLayoutWidth
                 )
             }
-            else if wrapLines, !printable, snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range) {
+            else if wrapLines, !printable,
+                snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range)
+                    || snapshot.text.containsOnlyTabbedEmoticonText(in: range)
+            {
                 prepareWideLine(
                     snapshot: snapshot,
                     key: key,
@@ -233,7 +236,7 @@ extension EditorView {
     /// - rightToLeft: 是否为独立的右到左长行准备原文资格。
     /// - rightToLeftWrapWidth: 右到左软换行使用的实际容器，为空时采用单行视觉布局。
     /// - emoticonTabs: 同一视图实际测得的表情、ASCII 和真实 Tab 网格度量。
-    /// - emoticonWrapWidth: 无制表 ASCII 和独立表情软换行的实际容器宽度。
+    /// - emoticonWrapWidth: 独立表情与可打印 ASCII 或真实 Tab 软换行的实际容器宽度。
     /// - wrappingColumns: 自动换行时实测的列数、制表与混排字体度量。
     /// 返回：同一来源内替换暂未排版窗口，迟到、取消或超量时保留原文和选择。
     private func prepareWideLine(
@@ -719,13 +722,16 @@ extension EditorView {
                     onCancel: { worker.cancel() }
                 )
                 try Task.checkCancellation()
-                if let emoticonWrapWidth, let self, self.wideTabKey(key.range) == key {
-                    measured.nativeWrap = try await self.measureEmoticonWrapping(
+                if let emoticonWrapWidth, let self, self.wideTabKey(key.range) == key,
+                    let projection = try await self.measureEmoticonWrapping(
                         snapshot: snapshot,
                         key: key,
                         width: emoticonWrapWidth,
                         deadline: deadline
                     )
+                {
+                    measured.nativeWrap = projection.index
+                    measured.hanTabs = projection.tabs
                 }
                 if rightToLeft, let rightToLeftWrapWidth, measured.hebrew == nil, measured.mixedHebrew == nil,
                     let self, self.wideTabKey(key.range) == key
@@ -956,17 +962,19 @@ extension EditorView {
     /// - key: 当前文档、逻辑行和布局请求的身份。
     /// - width: 当前来源的真实 TextKit 容器宽度。
     /// - deadline: 原文资格和全部原生分段共用的截止。
-    /// 返回：真实断点及行高的完整索引，来源变化或排版证据不足时为空。
+    /// 返回：完整原生断点及已有真实 Tab 时的整行编辑列；来源或度量不足时为空。
     private func measureEmoticonWrapping(
         snapshot: DocumentSnapshot,
         key: EditorWideTabLayout.Key,
         width: CGFloat,
         deadline: ContinuousClock.Instant
-    ) async throws -> NativeSoftWrapIndex? {
+    ) async throws -> (index: NativeSoftWrapIndex, tabs: HanTabColumns?)? {
+        let includesTabs = snapshot.text.containsOnlyTabbedEmoticonText(in: key.range)
         let eligibility = Task.detached(priority: .userInitiated) {
             try NativeSoftWrapIndex.emoticonBoundaries(
                 in: snapshot.text,
                 range: key.range,
+                includesTabs: includesTabs,
                 deadline: deadline
             )
         }
@@ -984,6 +992,7 @@ extension EditorView {
         let appearance = effectiveAppearance
         let theme = editorTheme?.definition
         let language = self.language?.id
+        let tabWidth = tabSettings.width
         let actual = EditorThemePresentation.baseFont(
             originalFont,
             theme: theme,
@@ -1001,12 +1010,52 @@ extension EditorView {
         else {
             return nil
         }
-        return try await NativeSoftWrapIndex.measure(
+        let tabs: HanTabColumns?
+        if includesTabs {
+            // 每条视觉行由 TextKit 从自己的起点断行，编辑列仍采用同一完整逻辑行的实际 Tab 设置。
+            guard
+                NativeMonospaceGeometry.provesTabStops(
+                    actual,
+                    width: tabWidth,
+                    advance: ascii,
+                    appearance: appearance
+                ),
+                let metrics = HanTabColumns.Metrics(
+                    asciiAdvance: Double(ascii),
+                    hanAdvance: Double(face),
+                    tabWidth: tabWidth
+                )
+            else {
+                return nil
+            }
+            let worker = Task.detached(priority: .userInitiated) {
+                try HanTabColumns.emoticons(
+                    text: snapshot.text,
+                    range: key.range,
+                    metrics: metrics,
+                    deadline: deadline
+                )
+            }
+            tabs = try await withTaskCancellationHandler(
+                operation: { try await worker.value },
+                onCancel: { worker.cancel() }
+            )
+            try Task.checkCancellation()
+            // 后台期间字体、实际制表设置或原文更换时不允许继续发布旧测量。
+            guard tabs != nil, self.wideTabKey(key.range) == key else {
+                return nil
+            }
+        }
+        else {
+            tabs = nil
+        }
+        let index = try await NativeSoftWrapIndex.measure(
             snapshot: snapshot,
             range: key.range,
             boundaries: boundaries,
             containerWidth: width,
             rightToLeft: false,
+            tabWidth: includesTabs ? tabWidth : nil,
             deadline: deadline
         ) { range in
             LineLayout(
@@ -1019,10 +1068,12 @@ extension EditorView {
                 rtl: false,
                 appearance: appearance,
                 softWrapping: true,
+                tabWidth: tabWidth,
                 theme: theme,
                 language: language
             )
         }
+        return index.map { ($0, tabs) }
     }
 
     /// 业务作用：先在后台确认完整原文，再在主线程以有界 TextKit 段取得真实阿拉伯文折返点。
@@ -1072,6 +1123,7 @@ extension EditorView {
             range: key.range,
             boundaries: evidence.boundaries.map { ($0.character, $0.byte) },
             containerWidth: width,
+            tabWidth: tabWidth,
             hasMixedDirection: evidence.mixed,
             protectsPairedPunctuation: evidence.pairedPunctuation,
             protectsDirectionalIsolates: evidence.isolates,

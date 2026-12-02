@@ -18,6 +18,7 @@ struct NativeSoftWrapIndex: Sendable {
     let characterCount: Int
     let rightToLeft: Bool
     let containerWidth: CGFloat
+    let tabWidth: Int?
     let width: CGFloat
     let height: CGFloat
     let rowHeight: CGFloat
@@ -60,6 +61,7 @@ struct NativeSoftWrapIndex: Sendable {
     /// - boundaries: 同一正文中经过来源确认的有界原文分段端点。
     /// - containerWidth: 生成断点时使用的实际正文容器宽度。
     /// - rightToLeft: 当前段落是否按从右到左的原生基方向排版。
+    /// - tabWidth: 采用真实制表时实际生效的语言列宽，其它段落可省略。
     /// - hasMixedDirection: 原物理行包含经确认的拉丁字串和数字。
     /// - protectsPairedPunctuation: 原文含完整括号对，裁剪不能拆开原配对的作用域。
     /// - protectsDirectionalIsolates: 原文允许完整 Unicode 隔离范围，原生切片不能从内部接续。
@@ -74,6 +76,7 @@ struct NativeSoftWrapIndex: Sendable {
         boundaries: [(character: Int, byte: Int)],
         containerWidth: CGFloat,
         rightToLeft: Bool = true,
+        tabWidth: Int? = nil,
         hasMixedDirection: Bool = false,
         protectsPairedPunctuation: Bool = false,
         protectsDirectionalIsolates: Bool = false,
@@ -82,6 +85,7 @@ struct NativeSoftWrapIndex: Sendable {
         layout: (ByteRange) -> LineLayout
     ) async throws -> Self? {
         guard containerWidth.isFinite, containerWidth > 0, boundaries.count >= 2,
+            tabWidth.map({ (1...32).contains($0) }) != false,
             boundaries.first?.byte == range.lower, let end = boundaries.last, end.byte == range.upper,
             let origin = snapshot.text.utf16Offset(byte: range.lower)
         else {
@@ -302,6 +306,7 @@ struct NativeSoftWrapIndex: Sendable {
             characterCount: end.character,
             rightToLeft: rightToLeft,
             containerWidth: containerWidth,
+            tabWidth: tabWidth,
             width: width,
             height: max(
                 20,
@@ -317,20 +322,25 @@ struct NativeSoftWrapIndex: Sendable {
         )
     }
 
-    /// 业务作用：为经原字节确认的左到右 ASCII 与独立表情准备有界 TextKit 分段端点。
+    /// 业务作用：为经原字节确认的左到右混排行准备有界 TextKit 分段端点。
     /// 参数说明:
     /// - text: 请求对应的完整不可变正文。
     /// - range: 不含物理结束符的实际逻辑行范围。
+    /// - includesTabs: 当前请求采用含真实 Tab 的完整来源证明时为真。
     /// - deadline: 分段与原生测量共用的截止。
     /// 返回：覆盖整行的有效 UTF-8 与 UTF-16 端点；取消或字符不匹配时不交付索引。
     static func emoticonBoundaries(
         in text: PieceTree,
         range: ByteRange,
+        includesTabs: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws -> [(character: Int, byte: Int)]? {
-        guard text.containsOnlyPrintableASCIIAndEmoticons(in: range),
-            !text.isPrintableASCII(in: range), !text.containsOnlyEmoticons(in: range),
-            let first = text.utf16Offset(byte: range.lower)
+        let eligible =
+            includesTabs
+            ? text.containsOnlyTabbedEmoticonText(in: range)
+            : text.containsOnlyPrintableASCIIAndEmoticons(in: range)
+                && !text.isPrintableASCII(in: range) && !text.containsOnlyEmoticons(in: range)
+        guard eligible, let first = text.utf16Offset(byte: range.lower)
         else {
             return nil
         }
