@@ -13,6 +13,7 @@ final class LiveDocumentComparison {
     weak var original: WorkspaceDocument?
     weak var revised: WorkspaceDocument?
     let sidebar = LiveComparisonSidebar()
+    var onPairEdited: (() -> Void)?
     var task: Task<Void, Never>?
     private var requested: ComparisonRevisions?
     private var published: ComparisonRevisions?
@@ -61,6 +62,9 @@ final class LiveDocumentComparison {
         )
         guard requested != revisions else {
             return
+        }
+        if requested != nil {
+            onPairEdited?()
         }
         // 原偏移不能再用于晚到的差异跳转。先撤回旧高亮及导航，再延迟准备当前两份正文。
         invalidate()
@@ -198,18 +202,19 @@ extension ApplicationController {
     /// 参数说明:
     /// - original: 左侧已经受工作区保护的文档。
     /// - revised: 右侧已经受工作区保护的文档。
-    /// 返回：成功时登记比较与原生窗口；关闭或输入保护期间保留原界面。
-    func openLiveComparison(original: WorkspaceDocument, revised: WorkspaceDocument) {
+    /// 返回：成功时登记比较并返回实际编辑窗口；关闭或输入保护期间不建立窗口。
+    @discardableResult
+    func openLiveComparison(original: WorkspaceDocument, revised: WorkspaceDocument) -> EditorWindow? {
         // 不让已开始关闭的文档通过比较窗口取得新的编辑入口。
         guard !closing, !original.closing, !revised.closing,
             documents.contains(where: { $0 === original }), documents.contains(where: { $0 === revised }),
             let window = openWorkspaceWindow(document: original)
         else {
-            return
+            return nil
         }
         guard window.showComparisonPair(revised: revised.buffer) else {
             closeWorkspaceWindow(window)
-            return
+            return nil
         }
         attachWorkspaceTab(revised.buffer.id, to: window)
         let view = LiveDocumentComparison(window: window, original: original, revised: revised)
@@ -217,6 +222,7 @@ extension ApplicationController {
         window.setComparisonSidebar(view.sidebar)
         window.setScrollSynchronization(vertical: true)
         refreshUI()
+        return window
     }
 
     /// 业务作用：从普通工作区呈现和保存状态变化获得最新比较输入，移除不再拥有原窗口权限的会话。

@@ -54,6 +54,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
     let webSearch = WebSearchRuntime()
     let userConfiguration = UserConfigurationRuntime()
     let documentComparison = DocumentComparisonRuntime()
+    let directoryComparison = DirectoryComparisonRuntime()
     let projectPanelStates = [
         ProjectPanelState(),
         ProjectPanelState(),

@@ -85,6 +85,9 @@ extension ApplicationController {
         cancelKeyboardMapImport()
         cancelUserConfigurationOperation()
         cancelDocumentComparison()
+        for comparison in directoryComparison.sessions.values where comparison.task != nil {
+            comparison.cancel(showStatus: true)
+        }
         cancelRunCommandImport()
         cancelRunCommandPreparation()
         let protectedDocuments = documents

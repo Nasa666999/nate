@@ -133,6 +133,68 @@ public enum FileStorage {
     )
         throws -> LoadedFile
     {
+        try loadText(
+            url,
+            directory: nil,
+            encoding: encoding,
+            catalog: catalog,
+            readsEncodingDeclarations: readsEncodingDeclarations,
+            fallbackEncoding: fallbackEncoding,
+            suggestsLegacyEncoding: suggestsLegacyEncoding,
+            maximumBytes: maximumBytes,
+            permit: permit
+        )
+    }
+
+    /// 业务作用：目录结果沿固定的父目录读取同一目标，禁止输入路径临时变成范围外链接。
+    /// 参数说明:
+    /// - url: 结果记录的确切普通文件名及位置。
+    /// - directory: 已由目录比较复验并持有的父目录描述符。
+    /// - catalog: 可用的传统编码资源。
+    /// - permit: 仍可读取该条目的实际权限。
+    /// 返回：与普通打开使用同一严格解码语义的有限内容以及保存证据。
+    static func loadForDirectoryComparison(
+        _ url: URL,
+        in directory: Int32,
+        catalog: LegacyCodecCatalog?,
+        permit: @Sendable () -> Bool
+    ) throws -> LoadedFile {
+        try loadText(
+            url,
+            directory: directory,
+            encoding: nil,
+            catalog: catalog,
+            readsEncodingDeclarations: true,
+            fallbackEncoding: nil,
+            suggestsLegacyEncoding: false,
+            maximumBytes: 1_073_741_824,
+            permit: permit
+        )
+    }
+
+    /// 业务作用：从已确认的用户路径或固定目录描述符读取并完成同一次严格解码。
+    /// 参数说明:
+    /// - url: 原文件读取目标及编码声明路径。
+    /// - directory: 已固定的父目录，省略时使用正常路径身份解析。
+    /// - encoding: 明确指定的解释方式。
+    /// - catalog: 严格传统代码页映射。
+    /// - readsEncodingDeclarations: 是否读 XML 或 HTML 头部声明。
+    /// - fallbackEncoding: 当缺少编码证据时采用的明确传统回退。
+    /// - suggestsLegacyEncoding: 是否允许在失败后报告候选编码。
+    /// - maximumBytes: 完整的输入字节上限。
+    /// - permit: 原文件仍持有的读取资格。
+    /// 返回：来自一份完整且未改变的文件的正文和凭证，取消或解码失败不交付部分内容。
+    private static func loadText(
+        _ url: URL,
+        directory: Int32?,
+        encoding: TextEncoding?,
+        catalog: LegacyCodecCatalog?,
+        readsEncodingDeclarations: Bool,
+        fallbackEncoding: TextEncoding?,
+        suggestsLegacyEncoding: Bool,
+        maximumBytes: Int,
+        permit: @Sendable () -> Bool
+    ) throws -> LoadedFile {
         var stream = FileTextDecoding(
             pathExtension: url.pathExtension,
             explicit: encoding,
@@ -143,6 +205,7 @@ public enum FileStorage {
             url,
             collectBytes: true,
             maximumBytes: maximumBytes,
+            directory: directory,
             consume: { stream.consume($0) },
             permit: permit
         )

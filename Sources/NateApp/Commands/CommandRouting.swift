@@ -664,6 +664,7 @@ extension ApplicationController {
         case "delimitedPreview": previewDelimitedText()
         case "compare": compareDocuments()
         case "compareFiles": compareFiles()
+        case "compareDirectories": compareDirectories()
         case "cancelDocumentComparison": cancelDocumentComparison()
         case "characterConverter": characterConverter()
         case "hexConversionSettings": showHexConversionSettings()

@@ -409,6 +409,7 @@ extension ApplicationController: NSMenuItemValidation {
             ("导出 HTML…", "exportHTML"), ("导出 RTF…", "exportRTF"), ("Markdown 预览", "markdownPreview"),
             ("CSV / TSV 表格预览…", "delimitedPreview"),
             ("文档比较…", "compare"), ("文件比较…", "compareFiles"), ("字符与进制转换…", "characterConverter"),
+            ("文件夹比较…", "compareDirectories"),
         ] {
             add(tools, title, id)
         }

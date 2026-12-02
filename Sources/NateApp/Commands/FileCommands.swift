@@ -13,6 +13,7 @@ extension ApplicationController {
     /// - targetWindow: 明确发起打开的编辑窗口，省略时捕获请求开始时的当前窗口。
     /// - placement: Finder 或命令行整组请求的窗口意图，优先采用组内窗口。
     /// - activateOnOpen: 是否在读取完成后立即激活；异步结果导航可先建立后台标签再复验自己的焦点权限。
+    /// - comparisonFile: 文件夹比较捕获的已锚定普通文件，提供时沿原证据读取。
     /// - permit: 主执行域中的发布权限，失效时不添加标签、改变焦点或发布迟到错误。
     /// 返回：实际打开的文档；无效 URL 在类型探测前拒绝，失败返回空，不误用先前活动标签。
     @discardableResult
@@ -23,6 +24,7 @@ extension ApplicationController {
         in targetWindow: EditorWindow? = nil,
         placement: FileOpenPlacement? = nil,
         activateOnOpen: Bool = true,
+        comparisonFile: DirectoryComparisonFile? = nil,
         permit: @MainActor () -> Bool = {
             true
         }
@@ -54,12 +56,21 @@ extension ApplicationController {
             try FileStorage.validateFileURL(url)
             window?.status.stringValue = "正在读取 · " + url.lastPathComponent + " · 可在工具菜单取消读取"
             // 类型探测也可能等待外置盘或系统授权，必须使用有界读取通道而不阻塞主事件循环。
-            let directory = try await readIO.readCancellable {
-                token in
-                try token.check()
-                let value = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                try token.check()
-                return value
+            let directory: Bool
+            if let comparisonFile {
+                // 已知原条目为普通文件，不能先沿可能已换成链接的通用路径探测。
+                guard comparisonFile.url.absoluteString.utf8.elementsEqual(url.absoluteString.utf8) else {
+                    throw NateError.message("比较结果已不对应原文件。")
+                }
+                directory = false
+            }
+            else {
+                directory = try await readIO.readCancellable { token in
+                    try token.check()
+                    let value = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                    try token.check()
+                    return value
+                }
             }
             // 类型证据返回时原导航可能已经撤销，目录和文件都先复验调用权再进入后续流程。
             guard mayPublish() else {
@@ -84,7 +95,10 @@ extension ApplicationController {
             }
             let loaded = try await readIO.readCancellable {
                 token in
-                try self.fileAccess.load(
+                if let comparisonFile {
+                    return try comparisonFile.load(catalog: catalog, permit: { !token.isCancelled })
+                }
+                return try self.fileAccess.load(
                     url,
                     encoding: explicitEncoding,
                     catalog: catalog,

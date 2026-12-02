@@ -1,5 +1,6 @@
 import AppKit
 import NateCore
+import NateStorage
 import NateUI
 
 @MainActor
@@ -21,6 +22,7 @@ final class DocumentComparisonRuntime {
 private enum ComparisonSource {
     case document(WorkspaceDocument)
     case file(URL)
+    case directoryFile(DirectoryComparisonFile)
 }
 
 extension ApplicationController {
@@ -88,28 +90,61 @@ extension ApplicationController {
         beginLiveComparison(.file(left), .file(right), in: window)
     }
 
+    /// 业务作用：目录差异详情只接受本次扫描两侧记录的原路径和身份。
+    /// 参数说明:
+    /// - left: 左侧已确认的普通文件。
+    /// - right: 右侧已确认的普通文件。
+    /// - window: 当前工作区编辑窗口。
+    /// - permit: 目录结果窗口与选中行仍持有发布权。
+    /// - didOpen: 告知原目录结果窗口实际进入编辑或遇到具体障碍。
+    /// 返回：仍能证明原路径且来源可作为文本时进入双侧编辑。
+    func beginDirectoryFileComparison(
+        left: DirectoryComparisonFile,
+        right: DirectoryComparisonFile,
+        in window: EditorWindow,
+        permit: @escaping @MainActor () -> Bool,
+        didOpen: @escaping @MainActor (EditorWindow?, String?) -> Void
+    ) {
+        beginLiveComparison(
+            .directoryFile(left),
+            .directoryFile(right),
+            in: window,
+            permit: permit,
+            didOpen: didOpen
+        )
+    }
+
     /// 业务作用：比较沿用已有文件读取、去重和保存流程，使任何一侧都不会建立第二个写入者。
     /// 参数说明:
     /// - left: 左侧的当前正文或真实路径。
     /// - right: 右侧的当前正文或真实路径。
     /// - origin: 用户发起操作的实际窗口。
+    /// - permit: 外部目录结果仍可呈现时为真。
+    /// - didOpen: 回传实际建立的编辑窗口或当前访问障碍。
     /// 返回：所选两份真实正文都已就绪时建立比较窗口，失权、取消或读取失败不接管键盘焦点。
     private func beginLiveComparison(
         _ left: ComparisonSource,
         _ right: ComparisonSource,
-        in origin: EditorWindow
+        in origin: EditorWindow,
+        permit: @escaping @MainActor () -> Bool = { true },
+        didOpen: @escaping @MainActor (EditorWindow?, String?) -> Void = { _, _ in }
     ) {
         let runtime = documentComparison
         // 当前窗口没有安全输入权时不得启动会切换焦点的文件打开。
-        guard !closing, runtime.task == nil, mainWindow === origin, !origin.hasMarkedEditorInput else {
+        guard !closing, runtime.task == nil, mainWindow === origin, !origin.hasMarkedEditorInput, permit()
+        else {
+            didOpen(nil, "当前已有比较请求或正文输入尚未确认。")
             return
         }
         let request = UUID()
         runtime.generation = request
         runtime.failure = nil
         runtime.task = Task { [weak self, weak origin] in
+            var opened: EditorWindow?
+            var failure: String? = "已取消或原比较来源不再可用。"
             defer {
                 runtime.task = nil
+                didOpen(opened, failure)
                 self?.refreshUI()
             }
             guard let self, let origin else {
@@ -118,7 +153,7 @@ extension ApplicationController {
             let permitted: @MainActor () -> Bool = {
                 !Task.isCancelled && !self.closing && runtime.generation == request
                     && self.mainWindow === origin && self.isWorkspaceWindowAvailable(origin)
-                    && !origin.hasMarkedEditorInput
+                    && !origin.hasMarkedEditorInput && permit()
             }
             // 左右来源各有正常打开证据，任一返回仍须复验原窗口和新请求代次。
             guard let original = await self.resolveComparisonSource(left, in: origin, permit: permitted),
@@ -127,11 +162,13 @@ extension ApplicationController {
                 permitted()
             else {
                 if permitted() {
-                    runtime.failure = "未能取得两侧可编辑文本。请检查路径、内容编码与文件权限。"
+                    failure = "未能取得两侧可编辑文本。 " + origin.status.stringValue
+                    runtime.failure = failure
                 }
                 return
             }
-            self.openLiveComparison(original: original, revised: revised)
+            opened = self.openLiveComparison(original: original, revised: revised)
+            failure = opened == nil ? "未能建立比较编辑窗口。" : nil
         }
         origin.status.stringValue = "正在读取两侧文件，可在工具菜单取消。"
     }
@@ -153,6 +190,14 @@ extension ApplicationController {
                 ? document : nil
         case .file(let url):
             return await openFile(url, in: window, activateOnOpen: false, permit: permit)
+        case .directoryFile(let source):
+            return await openFile(
+                source.url,
+                in: window,
+                activateOnOpen: false,
+                comparisonFile: source,
+                permit: permit
+            )
         }
     }
 

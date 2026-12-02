@@ -23,6 +23,9 @@ extension ApplicationController {
         case "compare", "compareFiles":
             return !closing && (id == "compareFiles" || active != nil) && documentComparison.task == nil
                 && mainWindow?.hasMarkedEditorInput == false
+        case "compareDirectories":
+            return !closing && mainWindow?.hasMarkedEditorInput == false
+                && directoryComparison.sessions.count < 8
         case "cancelDocumentComparison":
             return documentComparison.task != nil || documentComparison.conflictTask != nil
                 || documentComparison.live.values.contains(where: { $0.task != nil })
