@@ -168,8 +168,6 @@ extension ApplicationController {
             return false
         }
         let tree = active.buffer.text
-        let first = tree.lineNumber(at: selection.range.lower)
-        let last = tree.lineNumber(at: max(selection.range.lower, selection.range.upper - 1))
         do {
             let changed: Bool
             switch command {
@@ -181,41 +179,28 @@ extension ApplicationController {
                 // 原生断点完整验证后才一次提交真实换行，任何行失败都保持原正文。
                 changed = try active.buffer.commit(transaction)
             case .blankAbove, .blankBelow:
+                let first = tree.lineNumber(at: selection.range.lower)
+                let last = tree.lineNumber(at: max(selection.range.lower, selection.range.upper - 1))
                 let offset = command == .blankAbove ? tree.lineStart(first) : tree.lineRange(last).upper
                 changed = try active.buffer.commit(
                     [TextEdit(ByteRange(offset, offset), editor.newline)],
                     name: "插入空行"
                 )
             case .moveLineUp, .moveLineDown:
-                let up = command == .moveLineUp
-                guard up ? first > 0 : last + 1 < tree.lineCount else {
+                let buffer = active.buffer
+                // 移动需要当前真实选区与邻行，不能用主项替代任意多光标或越过最后实际行。
+                guard !buffer.isReadOnly,
+                    let move = try PreparedPhysicalLineMove(
+                        command,
+                        snapshot: buffer.snapshot,
+                        marks: buffer.markSnapshot,
+                        bookmarks: buffer.bookmarkSnapshot
+                    )
+                else {
                     return false
                 }
-                let a = up ? first - 1 : first
-                let b = up ? last : last + 1
-                let range = ByteRange(tree.lineStart(a), tree.lineRange(b).upper)
-                var rows = TextTransforms.lines(tree.text(in: range))
-                let endings = rows.map(\.ending)
-                if up {
-                    rows.append(rows.removeFirst())
-                }
-                else {
-                    rows.insert(rows.removeLast(), at: 0)
-                }
-                for i in rows.indices {
-                    rows[i].ending = endings[i]
-                }
-                changed = try active.buffer.commit(
-                    [
-                        TextEdit(
-                            range,
-                            rows.map {
-                                $0.body + $0.ending
-                            }.joined()
-                        )
-                    ],
-                    name: "移动行"
-                )
+                // 发布前一起复验行序、原选择与标记代次，防止正文先移动而位置继续留在旧行。
+                changed = try buffer.commit(move.transaction)
             }
             // 没有实际正文变化就没有可录制的行事务，不能给后续宏动作授予继续资格。
             guard changed else {

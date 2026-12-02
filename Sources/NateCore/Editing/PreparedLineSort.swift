@@ -99,23 +99,7 @@ public struct PreparedLineSort: Sendable {
             reassignedEndings = false
             return
         }
-        var endings = Array(rows.indices)
-        let joinsCRLF = order.indices.dropFirst().contains {
-            rows[order[$0]].body.isEmpty && rows[$0 - 1].endingKind == 3 && rows[$0].endingKind == 1
-        }
-        if joinsCRLF {
-            // 空正文可能使原独立 CR 与 LF 拼接，重分配原结束符可保留字节总量和空行数量。
-            let nonempty = endings.filter {
-                rows[$0].endingKind != 0
-            }
-            let grouped = nonempty.sorted {
-                let a = rows[$0].endingKind, b = rows[$1].endingKind
-                return a == b ? $0 < $1 : a < b
-            }
-            for (slot, source) in zip(nonempty, grouped) {
-                endings[slot] = source
-            }
-        }
+        let endings = Self.endingsPreservingPhysicalRows(rows, order: order)
         let built = try Self.build(
             snapshot.text,
             rows: rows,
@@ -324,7 +308,7 @@ public struct PreparedLineSort: Sendable {
     /// - first: 重排范围的首逻辑行。
     /// - budget: 正文和元数据共用的预算。
     /// 返回：带完整书签结果的新事务；身份、范围、容量或执行资格无效时不返回部分集合。
-    private static func movingBookmarks(
+    static func movingBookmarks(
         _ snapshot: DocumentBookmarkSnapshot,
         transaction: PreparedTransaction,
         sourceLines: [Int],
@@ -358,6 +342,32 @@ public struct PreparedLineSort: Sendable {
         return try transaction.assigningBookmarks(lines, expectedGeneration: snapshot.generation)
     }
 
+    /// 业务作用：重排后仍保留全部真实行，默认沿物理行槽保留原结束符。
+    /// 参数说明:
+    /// - rows: 本次动作授权的完整原物理行。
+    /// - order: 各目标行槽使用的源正文行。
+    /// 返回：各目标行槽使用的原结束符；空行将导致独立 CR 与 LF 拼接时，仅在范围内重分配结束符。
+    static func endingsPreservingPhysicalRows(_ rows: [SortableLine], order: [Int]) -> [Int] {
+        var endings = Array(rows.indices)
+        let joinsCRLF = order.indices.dropFirst().contains {
+            rows[order[$0]].body.isEmpty && rows[$0 - 1].endingKind == 3 && rows[$0].endingKind == 1
+        }
+        if joinsCRLF {
+            // 范围内重分配原结束符可保留字节总量和空行数量，不需要改动其它行。
+            let nonempty = endings.filter {
+                rows[$0].endingKind != 0
+            }
+            let grouped = nonempty.sorted {
+                let a = rows[$0].endingKind, b = rows[$1].endingKind
+                return a == b ? $0 < $1 : a < b
+            }
+            for (slot, source) in zip(nonempty, grouped) {
+                endings[slot] = source
+            }
+        }
+        return endings
+    }
+
     /// 业务作用：只共享或切分原字节片段来建立新正文，物理结束符与行首行尾锚点分别映射。
     /// 参数说明:
     /// - text: 原始不可变正文。
@@ -367,7 +377,7 @@ public struct PreparedLineSort: Sendable {
     /// - scope: 明确允许重新排列的完整字节范围。
     /// - budget: 正文构建与索引共用的执行资格。
     /// 返回：完整新正文和双向移动索引，不展开正文或改写任何原字节。
-    private static func build(
+    static func build(
         _ text: PieceTree,
         rows: [SortableLine],
         order: [Int],

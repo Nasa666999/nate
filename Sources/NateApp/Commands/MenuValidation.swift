@@ -19,13 +19,20 @@ extension ApplicationController {
         if id == "previousEditLocation" || id == "nextEditLocation" {
             return quickFindContext(allowingStaleRectangle: true) != nil
         }
-        if LineEditCommand(rawValue: id) == .splitPhysicalLines {
+        if let command = LineEditCommand(rawValue: id) {
             guard let (source, _, _) = quickFindContext(), !source.buffer.isReadOnly else {
                 return false
             }
-            return source.buffer.selectionState?.selectedPhysicalRows(in: source.buffer.text) != nil
+            switch command {
+            case .splitPhysicalLines:
+                return source.buffer.selectionState?.selectedPhysicalRows(in: source.buffer.text) != nil
+            case .moveLineUp, .moveLineDown:
+                return PreparedPhysicalLineMove.isAvailable(command, in: source.buffer.snapshot)
+            case .blankAbove, .blankBelow:
+                return true
+            }
         }
-        if LineEditCommand(rawValue: id) != nil || CommentEditCommand(rawValue: id) != nil {
+        if CommentEditCommand(rawValue: id) != nil {
             return quickFindContext()?.0.buffer.isReadOnly == false
         }
         if let command = ActiveTabMoveCommand(rawValue: id) {

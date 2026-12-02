@@ -29,17 +29,18 @@ public struct LineSortOptions: Sendable, Equatable, Codable {
 struct LineSortBudget: Sendable {
     let deadline: ContinuousClock.Instant
     let permit: @Sendable () -> Bool
+    var timeoutMessage = "行排序超过三十秒预算，正文与原选区保留。"
 
-    /// 业务作用：取键、比较、正文构建和验证共享执行预算，旧任务不能在排序阶段继续耗用资源。
+    /// 业务作用：行重排的取键、正文构建与验证共享执行预算，过期工作不能继续取得发布资格。
     /// 参数说明: 无。
-    /// 返回：取消、失权或三十秒截止时整次失败，不返回部分行序。
+    /// 返回：取消、失权或本次重排达到截止时整次失败。
     func check() throws {
         try Task.checkCancellation()
         guard permit() else {
             throw CancellationError()
         }
         guard ContinuousClock.now < deadline else {
-            throw NateError.message("行排序超过三十秒预算，正文与原选区保留。")
+            throw NateError.message(timeoutMessage)
         }
     }
 }

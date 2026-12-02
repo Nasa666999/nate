@@ -12,7 +12,7 @@ enum SortLineTable {
     /// - text: 本次排序固定的不可变正文。
     /// - range: 首行至末行的完整原字节范围。
     /// - expectedCount: 已由选择权限确认的一至十万行，包含明确选中的末尾空行。
-    /// - budget: 取键、行序与事务准备共同的取消、权限和三十秒截止。
+    /// - budget: 取键、行序与事务准备共同的取消、权限和执行截止。
     /// 返回：完整行表，临时原字节分块至多 64 KiB；字节边界、容量、行数或执行资格不足时整份拒绝。
     static func collect(
         in text: PieceTree,
