@@ -24,7 +24,7 @@ public struct MixedEmoticonLine: Sendable {
     ) {
         guard asciiAdvance.isFinite, asciiAdvance > 0, emoticonAdvance.isFinite, emoticonAdvance > 0,
             !range.isEmpty, let body = try? text.slicing(range),
-            let evidence = body.root.emoticonSkinTone, !evidence.startsWithModifier
+            let evidence = body.root.emoticonSkinTone, !evidence.startsWithModifier, !evidence.containsTab
         else {
             return nil
         }
@@ -65,21 +65,12 @@ public struct MixedEmoticonLine: Sendable {
     /// - forward: 为真时收束到完整字形之后。
     /// 返回：本行有效字形端点，越界位置收束到行首尾。
     public func boundary(at character: Int, forward: Bool) -> Int {
-        let offset = min(characterCount, max(0, character))
-        if let local = text.byteOffset(utf16: offset) {
-            return isModifier(at: local) ? (forward ? offset + 2 : offset - 2) : offset
-        }
-        // 代理项内的唯一可达位置位于同一个四字节标量的两半之间。
-        guard let scalar = text.byteOffset(utf16: offset - 1) else {
-            return offset
-        }
-        if isModifier(at: scalar) {
-            return forward ? offset + 1 : offset - 3
-        }
-        if !forward {
-            return offset - 1
-        }
-        return isModifier(at: scalar + 4) ? offset + 3 : offset + 1
+        EmoticonSkinTone.clusterBoundary(
+            in: text,
+            at: character,
+            forward: forward,
+            includesSkinTones: containsSkinTones
+        )
     }
 
     /// 业务作用：为裁剪及横向平移读取完整字形之前的真实混排宽度。

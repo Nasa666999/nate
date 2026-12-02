@@ -268,13 +268,12 @@ final class LongLineWindow: LongLineProjection {
             ?? (emoticons ? range.count / 2 : range.count)
         characterCount = count
         let candidateEnd = min(count, 8192)
-        let candidateBoundary =
+        let upper =
             completeClusters?.boundary(atOrBefore: candidateEnd)
+            ?? han?.emoticonBoundary(at: candidateEnd, forward: false)
             ?? han?.kanaBoundary(at: candidateEnd, forward: false)
             ?? skinToneClusters?.boundary(at: candidateEnd, forward: false)
             ?? mixedEmoticons?.boundary(at: candidateEnd, forward: false) ?? candidateEnd
-        let splitsEmoticon = han?.containsEmoticons == true && han?.byte(at: candidateBoundary) == nil
-        let upper = splitsEmoticon ? candidateBoundary - 1 : candidateBoundary
         let initialByte: Int
         let initialWidth: CGFloat
         if let han {
@@ -548,9 +547,8 @@ final class LongLineWindow: LongLineProjection {
             }
             return character
         }
-        let splitsTabbedEmoticon = han?.containsEmoticons == true && han?.byte(at: character) == nil
-        if splitsTabbedEmoticon {
-            return forward ? character + 1 : character - 1
+        if let boundary = han?.emoticonBoundary(at: character, forward: forward) {
+            return boundary
         }
         if let combining {
             return

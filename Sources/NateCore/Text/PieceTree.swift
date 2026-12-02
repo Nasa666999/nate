@@ -99,11 +99,12 @@ final class PieceNode: Sendable {
             emoticonEvidence = EmoticonSkinTone.Evidence(
                 baseCount: 0,
                 startsWithModifier: false,
-                endsWithModifiableBase: false
+                endsWithModifiableBase: false,
+                containsTab: false
             )
         }
         else {
-            emoticonEvidence = breaks == 0 && utf16Count < count ? EmoticonSkinTone.inspect(bytes) : nil
+            emoticonEvidence = breaks == 0 ? EmoticonSkinTone.inspect(bytes) : nil
         }
         emoticonSkinTone = emoticonEvidence
         independentEmoticons = utf16Count == count / 2 && emoticonEvidence?.baseCount == count / 4
@@ -167,7 +168,8 @@ final class PieceNode: Sendable {
             emoticonSkinTone = EmoticonSkinTone.Evidence(
                 baseCount: before.baseCount + after.baseCount,
                 startsWithModifier: before.startsWithModifier,
-                endsWithModifiableBase: after.endsWithModifiableBase
+                endsWithModifiableBase: after.endsWithModifiableBase,
+                containsTab: before.containsTab || after.containsTab
             )
         }
         else {

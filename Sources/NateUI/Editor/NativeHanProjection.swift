@@ -53,13 +53,21 @@ struct NativeHanProjection {
             // 混排索引的原文字形只有在本视图可复现已确认步距时才可用于光标和矩形编辑。
             if tabbed.usesEmoticons {
                 // 表情保持系统彩色级联，确认同一基础字体和制表格后才能采用后台两类步距。
-                guard let face = NativeEmoticonGeometry.advance(font: base, appearance: appearance),
+                let source: NativeEmoticonGeometry.Source =
+                    tabbed.usesSkinToneEmoticons ? .mixedSkinTones : .independent
+                guard
+                    let face = NativeEmoticonGeometry.advance(
+                        font: base,
+                        appearance: appearance,
+                        source: source
+                    ),
                     face == tabbed.metrics.hanAdvance,
                     NativeEmoticonGeometry.provesPrintableASCIIMixture(
                         font: base,
                         appearance: appearance,
                         asciiAdvance: ascii,
-                        emoticonAdvance: face
+                        emoticonAdvance: face,
+                        source: source
                     ),
                     NativeMonospaceGeometry.provesTabStops(
                         base,
@@ -269,14 +277,26 @@ struct NativeHanProjection {
         return false
     }
 
-    /// 业务作用：表情混排窗口的命中及裁剪只允许在完整代理项对之间发生。
+    /// 业务作用：表情混排窗口的命中及裁剪只允许在完整字形之间发生。
     /// 参数说明: 无。
-    /// 返回：当前制表索引包含已验证的独立表情时为真。
+    /// 返回：当前制表索引包含已验证的独立表情或肤色组合时为真。
     var containsEmoticons: Bool {
         if case .tabbed(let line) = source {
             return line.usesEmoticons
         }
         return false
+    }
+
+    /// 业务作用：使原生裁剪沿整条逻辑行的完整表情边缘重建真实 Tab 相位。
+    /// 参数说明:
+    /// - character: 当前完整逻辑行相对的 UTF-16 位置。
+    /// - forward: 为真时沿组合后端收束。
+    /// 返回：已取得制表证据的完整表情端点，其它排版来源为空。
+    func emoticonBoundary(at character: Int, forward: Bool) -> Int? {
+        if case .tabbed(let line) = source {
+            return line.emoticonBoundary(at: character, forward: forward)
+        }
+        return nil
     }
 
     /// 业务作用：将假名组合内部位置收束到实际能够排版的字形端点。

@@ -181,8 +181,10 @@ extension EditorView {
                 )
             }
             else {
-                let usesEmoticons = !rtl && snapshot.text.containsOnlyTabbedEmoticonText(in: range)
-                let metrics: HanTabColumns.Metrics?
+                let includesSkinTones = !rtl && snapshot.text.containsTabbedSkinToneEmoticons(in: range)
+                let usesEmoticons =
+                    !rtl && (includesSkinTones || snapshot.text.containsOnlyTabbedEmoticonText(in: range))
+                let proof: (metrics: HanTabColumns.Metrics, permitsSkinTones: Bool)?
                 if usesEmoticons {
                     let actual = EditorThemePresentation.baseFont(
                         font,
@@ -192,26 +194,33 @@ extension EditorView {
                     )
                     // 只有同一视图字体确认两类字形步距后，才让后台建立远端制表坐标。
                     let appearance = effectiveAppearance
+                    let source: NativeEmoticonGeometry.Source =
+                        includesSkinTones ? .mixedSkinTones : .independent
                     guard let ascii = NativeMonospaceGeometry.uniformAdvance(actual, appearance: appearance),
-                        let face = NativeEmoticonGeometry.advance(font: actual, appearance: appearance)
+                        let face = NativeEmoticonGeometry.advance(
+                            font: actual,
+                            appearance: appearance,
+                            source: source
+                        ),
+                        let metrics = HanTabColumns.Metrics(
+                            asciiAdvance: Double(ascii),
+                            hanAdvance: Double(face),
+                            tabWidth: tabSettings.width
+                        )
                     else {
                         return EditorWideTabLayout.Entry(columns: nil, han: nil, status: nil)
                     }
-                    metrics = HanTabColumns.Metrics(
-                        asciiAdvance: Double(ascii),
-                        hanAdvance: Double(face),
-                        tabWidth: tabSettings.width
-                    )
+                    proof = (metrics, includesSkinTones)
                 }
                 else {
-                    metrics = nil
+                    proof = nil
                 }
                 prepareWideLine(
                     snapshot: snapshot,
                     key: key,
                     width: tabSettings.width,
                     rightToLeft: rtl,
-                    emoticonTabs: metrics
+                    emoticonTabs: proof
                 )
             }
         }
@@ -239,7 +248,7 @@ extension EditorView {
     /// - width: 当前真实 Tab 宽度。
     /// - rightToLeft: 是否为独立的右到左长行准备原文资格。
     /// - rightToLeftWrapWidth: 右到左软换行使用的实际容器，为空时采用单行视觉布局。
-    /// - emoticonTabs: 同一视图实际测得的表情、ASCII 和真实 Tab 网格度量。
+    /// - emoticonTabs: 同一视图实际测得的表情、ASCII、真实 Tab 网格度量和允许的肤色组合。
     /// - emoticonWrapWidth: 独立表情与可打印 ASCII 或真实 Tab 软换行的实际容器宽度。
     /// - wrappingColumns: 自动换行时实测的列数、制表与混排字体度量。
     /// 返回：同一来源内替换暂未排版窗口，迟到、取消或超量时保留原文和选择。
@@ -249,7 +258,7 @@ extension EditorView {
         width: Int,
         rightToLeft: Bool = false,
         rightToLeftWrapWidth: CGFloat? = nil,
-        emoticonTabs: HanTabColumns.Metrics? = nil,
+        emoticonTabs: (metrics: HanTabColumns.Metrics, permitsSkinTones: Bool)? = nil,
         emoticonWrapWidth: CGFloat? = nil,
         wrappingColumns: (
             narrow: Int, fullWidth: Int?, tabMetrics: HanTabColumns.Metrics?, mixedHan: MixedHanWrapMetrics?,
@@ -280,7 +289,8 @@ extension EditorView {
                     let columns = try HanTabColumns.emoticons(
                         text: snapshot.text,
                         range: key.range,
-                        metrics: emoticonTabs,
+                        metrics: emoticonTabs.metrics,
+                        permitsSkinTones: emoticonTabs.permitsSkinTones,
                         deadline: deadline
                     )
                     return EditorWideTabLayout.Entry(columns: nil, han: nil, hanTabs: columns, status: nil)

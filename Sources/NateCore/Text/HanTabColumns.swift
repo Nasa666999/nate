@@ -288,8 +288,14 @@ public struct HanTabColumns: Sendable {
             adjacent: AdjacentScriptCoverage? = nil
         ) {
             if bytes[index] == 0xF0, index + 3 < bytes.count {
-                // 只有已验证的表情源能把四字节标量交给此游标，两个代理项仍占一个编辑列。
-                addHan(byteCount: 4, utf16Count: 2)
+                // 四字节标量只来自已确认表情。肤色属于前一个完整字形，像素和编辑列都沿原基字保留。
+                if bytes[index + 2] == EmoticonSkinTone.modifierThirdByte {
+                    byte += 4
+                    character += 2
+                }
+                else {
+                    addHan(byteCount: 4, utf16Count: 2)
+                }
             }
             else if index + 1 < bytes.count,
                 hebrew && PlainHebrewLine.mark(bytes[index], following: bytes[index + 1]) != nil
@@ -335,6 +341,7 @@ public struct HanTabColumns: Sendable {
     public let usesHangulFont: Bool
     public let containsTab: Bool
     public let usesEmoticons: Bool
+    public let usesSkinToneEmoticons: Bool
     public let narrowScalars: [UInt16]
     public let hebrewMarkedPairs: [UInt32]
     public let hebrewMarkedDoubles: [UInt64]
@@ -569,15 +576,20 @@ public struct HanTabColumns: Sendable {
     /// - source: 当前不可变正文。
     /// - range: 含实际 Tab 和表情的完整物理行正文范围。
     /// - metrics: 同一视图的 ASCII、彩色表情步距及当前 Tab 设置。
+    /// - permitsSkinTones: 当前真实级联已允许完整肤色组合时为真。
     /// - deadline: 本次测量与失权检查共用的截止。
     /// 返回：全部原字节证据一致时交付完整索引；不合格、超时或取消时拒绝发布。
     public static func emoticons(
         text source: PieceTree,
         range: ByteRange,
         metrics: Metrics,
+        permitsSkinTones: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws -> Self? {
-        guard metrics.hangulAdvance == nil, source.containsOnlyTabbedEmoticonText(in: range) else {
+        let includesSkinTones = permitsSkinTones && source.containsTabbedSkinToneEmoticons(in: range)
+        guard metrics.hangulAdvance == nil,
+            includesSkinTones || source.containsOnlyTabbedEmoticonText(in: range)
+        else {
             return nil
         }
         return try Self(
@@ -588,6 +600,7 @@ public struct HanTabColumns: Sendable {
             permitsTablessMixedText: false,
             hebrewLetters: false,
             usesEmoticons: true,
+            usesSkinToneEmoticons: includesSkinTones,
             deadline: deadline
         )
     }
@@ -606,7 +619,8 @@ public struct HanTabColumns: Sendable {
     /// - permitsHangulSyllables: 第二字距是否绑定预组韩文音节，开启时只允许基础 ASCII 作为窄字形。
     /// - combiningLine: 与当前真实行绑定的汉字与窄组合字形资格证据。
     /// - adjacent: 允许原生相邻字形级联时使用的实际字体完整覆盖。
-    /// - usesEmoticons: 整行已确认只含可打印 ASCII、Tab 与独立表情。
+    /// - usesEmoticons: 整行已确认只含可打印 ASCII、真实 Tab 与允许的表情。
+    /// - usesSkinToneEmoticons: 整行含当前字体已确认的完整肤色组合时为真。
     /// - deadline: 本次资格检查共用的截止。
     /// 返回：整行已确认时提供索引。缺少字符、宽度或来源证据时为空。
     private init?(
@@ -623,6 +637,7 @@ public struct HanTabColumns: Sendable {
         combiningLine: PlainCombiningLine? = nil,
         adjacent: AdjacentScriptCoverage? = nil,
         usesEmoticons: Bool = false,
+        usesSkinToneEmoticons: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws {
         guard range.lower >= 0, range.lower < range.upper, range.count <= ASCIITabColumns.maximumBytes,
@@ -797,6 +812,7 @@ public struct HanTabColumns: Sendable {
         usesHangulFont = permitsHangulSyllables
         containsTab = foundTab
         self.usesEmoticons = usesEmoticons
+        self.usesSkinToneEmoticons = usesSkinToneEmoticons
         narrowScalars = narrow.sorted()
         hebrewMarkedPairs = clusters.pairs.sorted()
         hebrewMarkedDoubles = clusters.doubles.sorted()
@@ -817,12 +833,34 @@ public struct HanTabColumns: Sendable {
         source.root.identity == sourceIdentity && metrics.tabWidth == tabWidth
     }
 
-    /// 业务作用：原生投影使用严格 UTF-16 到 UTF-8 映射，窗口边缘不能截断全角字符。
+    /// 业务作用：原生投影使用严格 UTF-16 到 UTF-8 映射，窗口边缘不能截断整簇。
     /// 参数说明:
     /// - character: 相对行首的完整 UTF-16 端点。
     /// 返回：原文绝对位置，行外为空。
     public func byte(at character: Int) -> Int? {
-        text.byteOffset(utf16: character).map { range.lower + $0 }
+        guard let local = text.byteOffset(utf16: character),
+            !usesSkinToneEmoticons || !EmoticonSkinTone.beginsModifier(in: text, at: local)
+        else {
+            return nil
+        }
+        return range.lower + local
+    }
+
+    /// 业务作用：原生制表的可见边缘必须位于完整表情两端，避免把肤色当作下一个可编辑字形。
+    /// 参数说明:
+    /// - character: 整行相对的原 UTF-16 位置。
+    /// - forward: 为真时返回原组合后端。
+    /// 返回：本索引的完整表情端点，其它字体来源为空。
+    public func emoticonBoundary(at character: Int, forward: Bool) -> Int? {
+        guard usesEmoticons else {
+            return nil
+        }
+        return EmoticonSkinTone.clusterBoundary(
+            in: text,
+            at: character,
+            forward: forward,
+            includesSkinTones: usesSkinToneEmoticons
+        )
     }
 
     /// 业务作用：横向滚动及实际视口切片使用同一完整行距离和原生段落起始偏量。
@@ -921,7 +959,8 @@ public struct HanTabColumns: Sendable {
         guard x.isFinite, (0...width).contains(x) else {
             return nil
         }
-        return cursor(atOrBefore: x) { $0.distance(using: metrics) }.character
+        let character = cursor(atOrBefore: x) { $0.distance(using: metrics) }.character
+        return usesSkinToneEmoticons ? emoticonBoundary(at: character, forward: true) : character
     }
 
     /// 业务作用：空格 Tab 和退 Tab 使用抽象逻辑列，与实际显示字体宽度独立。
@@ -943,7 +982,11 @@ public struct HanTabColumns: Sendable {
         guard (0...logicalColumnCount).contains(column) else {
             return nil
         }
-        return cursor(atOrBefore: Double(column)) { Double($0.logical) }.byte
+        let edge = cursor(atOrBefore: Double(column)) { Double($0.logical) }
+        if usesSkinToneEmoticons, let character = emoticonBoundary(at: edge.character, forward: true) {
+            return byte(at: character).map { $0 - range.lower }
+        }
+        return edge.byte
     }
 
     /// 业务作用：只重读一个稀疏索引分块，恢复真实前缀点的三种坐标。
@@ -951,9 +994,10 @@ public struct HanTabColumns: Sendable {
     /// - index: 已验证行内的真实 UTF-16 偏移。
     /// 返回：这一处完整原字节、逻辑列和像素计数；行外为空。
     private func cursor(at index: Int) -> Cursor? {
-        guard let end = text.byteOffset(utf16: index) else {
+        guard let byte = byte(at: index) else {
             return nil
         }
+        let end = byte - range.lower
         var cursor = checkpoints[index / Self.interval]
         let start = cursor.byte
         let bytes = text.bytes(in: ByteRange(start, end))

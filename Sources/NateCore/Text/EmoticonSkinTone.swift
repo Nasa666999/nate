@@ -7,6 +7,7 @@ public enum EmoticonSkinTone {
         let baseCount: Int
         let startsWithModifier: Bool
         let endsWithModifiableBase: Bool
+        let containsTab: Bool
     }
 
     private enum ScalarKind: Equatable {
@@ -30,7 +31,40 @@ public enum EmoticonSkinTone {
         return (0xBB...0xBF).contains(last)
     }
 
-    /// 业务作用：缓存正文叶片中的完整表情列及肤色接缝，允许可打印 ASCII 中断配对语境。
+    /// 业务作用：在已经验证的原生表情来源中按完整字形裁剪，适用于同时含 ASCII 与真实 Tab 的行。
+    /// 参数说明:
+    /// - text: 从实际逻辑行切出的不可变、已确认表情来源。
+    /// - character: 相对该原文的 UTF-16 位置。
+    /// - forward: 请求沿后端收束时为真。
+    /// - includesSkinTones: 原文确认含肤色组合时为真。
+    /// 返回：同一原文中最近的完整簇端点，越界位置收束到首尾。
+    static func clusterBoundary(
+        in text: PieceTree,
+        at character: Int,
+        forward: Bool,
+        includesSkinTones: Bool
+    ) -> Int {
+        let offset = min(text.utf16Count, max(0, character))
+        if let local = text.byteOffset(utf16: offset) {
+            if includesSkinTones && beginsModifier(in: text, at: local) {
+                return forward ? offset + 2 : offset - 2
+            }
+            return offset
+        }
+        // 合法 UTF-8 来源内无法映射的 UTF-16 单元必为代理项内部，只比较同一完整字形的两端。
+        guard includesSkinTones, let scalar = text.byteOffset(utf16: offset - 1) else {
+            return forward ? offset + 1 : offset - 1
+        }
+        if beginsModifier(in: text, at: scalar) {
+            return forward ? offset + 1 : offset - 3
+        }
+        if !forward {
+            return offset - 1
+        }
+        return beginsModifier(in: text, at: scalar + 4) ? offset + 3 : offset + 1
+    }
+
+    /// 业务作用：缓存正文叶片中的完整表情列及肤色接缝，真实 Tab 和可打印 ASCII 均结束配对语境。
     /// 参数说明:
     /// - bytes: 已处于完整标量边界的原文字节叶片。
     /// 返回：独立表情和有效肤色配对的基字数量与首尾状态，遇到其它原文或不合格附标时为空。
@@ -42,8 +76,10 @@ public enum EmoticonSkinTone {
         var position = 0
         var startsWithModifier = false
         var endsWithModifiableBase = false
+        var containsTab = false
         while position < bytes.count {
-            if (32...126).contains(bytes[position]) {
+            if bytes[position] == 9 || (32...126).contains(bytes[position]) {
+                containsTab = containsTab || bytes[position] == 9
                 endsWithModifiableBase = false
                 position += 1
                 continue
@@ -67,7 +103,8 @@ public enum EmoticonSkinTone {
         return Evidence(
             baseCount: count,
             startsWithModifier: startsWithModifier,
-            endsWithModifiableBase: endsWithModifiableBase
+            endsWithModifiableBase: endsWithModifiableBase,
+            containsTab: containsTab
         )
     }
 

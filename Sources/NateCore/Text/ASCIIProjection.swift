@@ -88,7 +88,7 @@ extension PieceTree {
     /// 返回：两类字形均出现、至少一个真实肤色组合且不存在未确认原文时为真。
     public func containsPrintableASCIIAndSkinToneEmoticons(in range: ByteRange) -> Bool {
         guard !range.isEmpty, let slice = try? slicing(range),
-            let evidence = slice.root.emoticonSkinTone, !evidence.startsWithModifier
+            let evidence = slice.root.emoticonSkinTone, !evidence.startsWithModifier, !evidence.containsTab
         else {
             return false
         }
@@ -96,6 +96,20 @@ extension PieceTree {
         let asciiCount = slice.utf16Count * 2 - slice.byteCount
         let unicodeScalars = (slice.byteCount - asciiCount) / 4
         return asciiCount > 0 && evidence.baseCount < unicodeScalars
+    }
+
+    /// 业务作用：真实 Tab 与完整肤色组合同行时，在选择字体和稀疏制表索引前确认完整原文资格。
+    /// 参数说明:
+    /// - range: 不含实际物理换行符的非空原文范围。
+    /// 返回：只含可打印 ASCII、真实 Tab 与已允许表情，且确实含 Tab 和完整肤色组合时为真。
+    public func containsTabbedSkinToneEmoticons(in range: ByteRange) -> Bool {
+        guard !range.isEmpty, let slice = try? slicing(range),
+            let evidence = slice.root.emoticonSkinTone, !evidence.startsWithModifier, evidence.containsTab
+        else {
+            return false
+        }
+        let singleBytes = slice.utf16Count * 2 - slice.byteCount
+        return evidence.baseCount < (slice.byteCount - singleBytes) / 4
     }
 
     /// 业务作用：以共享正文节点证明混排长行只包含两种已知原始宽度的标量。
