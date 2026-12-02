@@ -81,6 +81,7 @@ extension ApplicationController: NSMenuItemValidation {
         add(edit, "撤销", "undo", key: "z")
         add(edit, "搜索选区或当前词", "searchOnInternet")
         add(edit, "重做", "redo", key: "Z")
+        add(edit, "撤销历史保留…", "historyRetention")
         add(edit, "取消历史动作准备", "cancelHistoryAction")
         for (title, selector, key) in [
             ("剪切", #selector(NSText.cut(_:)), "x"), ("复制", #selector(NSText.copy(_:)), "c"),

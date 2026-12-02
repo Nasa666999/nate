@@ -316,6 +316,8 @@ extension ApplicationController {
             cancelHistoryAction()
             refreshUI()
             mainWindow?.status.stringValue = "历史动作准备已取消，正文与历史保留。"
+        case "historyRetention":
+            showHistoryRetention()
         case "lineSort": chooseLineSort()
         case "cancelLineSort":
             cancelLineSort()

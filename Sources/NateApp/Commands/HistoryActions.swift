@@ -1,5 +1,6 @@
 import AppKit
 import NateCore
+import NatePlatform
 import NateUI
 
 @MainActor
@@ -14,6 +15,38 @@ final class HistoryActionRuntime {
 }
 
 extension ApplicationController {
+    /// 业务作用：显示实际文档的历史估计用量、容量及自动清理规则，编辑器只读状态也允许查看。
+    /// 参数说明: 无。
+    /// 返回：查看当前共享历史的固定统计，原正文、保存点和恢复记录保持。
+    func showHistoryRetention() {
+        // 信息窗口不能通过临时取得焦点提前确认正在输入的原候选。
+        guard !closing, let window = mainWindow, !window.hasMarkedEditorInput,
+            let document = active, window.editor.document === document.buffer, !document.closing
+        else {
+            return
+        }
+        let history = document.buffer
+        let used = ByteCountFormatter.string(
+            fromByteCount: Int64(history.historyRetainedBytes),
+            countStyle: .binary
+        )
+        let limit = ByteCountFormatter.string(
+            fromByteCount: Int64(max(0, history.historyByteLimit)),
+            countStyle: .binary
+        )
+        SystemIntegration.alert(
+            "撤销历史保留",
+            """
+            \(document.name)
+            当前撤销和重做估计保留 \(used)。
+            预算为 \(max(1, history.historyLimit)) 笔操作、\(limit)。本次打开后已有 \(history.discardedHistoryEntries) 笔按预算移出。
+
+            产生新操作时从最早的撤销记录开始释放，至少保留最近一笔完整操作。单笔大操作可能超过估计容量。
+            清理只涉及撤销记录。原文件保存点和用于恢复的内容继续由各自通道保护。
+            """
+        )
+    }
+
     /// 业务作用：新的正文意图或关闭收回历史准备的发布权，再停止后台计算。
     /// 参数说明: 无。
     /// 返回：当前正文和撤销、重做栈保持原状。
