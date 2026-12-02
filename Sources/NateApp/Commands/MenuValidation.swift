@@ -375,6 +375,9 @@ extension ApplicationController {
                 else {
                     return false
                 }
+                if command.isWordSentenceCase {
+                    return document.buffer.selections.contains { !$0.range.isEmpty }
+                }
                 if command == .joinLines {
                     return document.buffer.selectionState?.selectedLineJoinRange(in: document.buffer.text)
                         != nil

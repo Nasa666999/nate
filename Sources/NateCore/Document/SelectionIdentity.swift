@@ -214,6 +214,7 @@ extension SelectionState {
     /// - positions: 真实连续位置链。
     /// - text: 链末正文。
     /// - preservingRectangle: 是否明确保留原行矩形形态。
+    /// - retainingSelectedBoundaries: 非空选区的两端保留替换前侧，包含转换后的首字但不带入相邻选择。
     /// - checkingCancellation: 是否仍响应原任务的取消状态。
     /// - permit: 当前完整同步的执行资格。
     /// 返回：全部原身份映射后的完整状态；失败不返回部分坐标。
@@ -221,6 +222,7 @@ extension SelectionState {
         through positions: [PositionMap],
         in text: PieceTree,
         preservingRectangle: Bool,
+        retainingSelectedBoundaries: Bool = false,
         checkingCancellation: Bool,
         permit: @escaping @Sendable () -> Bool = {
             true
@@ -243,8 +245,15 @@ extension SelectionState {
                 if steps & 255 == 0 {
                     try budget.check()
                 }
-                anchor = try positions.checkedMap(anchor)
-                head = try positions.checkedMap(head)
+                if retainingSelectedBoundaries, anchor != head {
+                    // 两端均取前侧，首字替换仍属于该选择，结束位置不会跨入后一项。
+                    anchor = try positions.checkedMap(anchor, affinity: .before)
+                    head = try positions.checkedMap(head, affinity: .before)
+                }
+                else {
+                    anchor = try positions.checkedMap(anchor)
+                    head = try positions.checkedMap(head)
+                }
                 steps += 1
             }
             guard text.isBoundary(anchor), text.isBoundary(head) else {

@@ -46,21 +46,28 @@ extension ApplicationController {
 
     /// 业务作用：后台准备实际正文转换和位置映射，主执行域在复验原编辑权和制表来源后提交一次。
     /// 参数说明:
-    /// - command: 菜单或宏明确指定的行尾、制表或空白转换。
+    /// - command: 菜单或宏明确指定的行尾、制表、空白或词句大小写转换。
     /// 返回：已受理的转换身份；繁忙、候选提交失败或原文档不可编辑时为空。
     @discardableResult
     func performTextConversion(_ command: TextCommand) -> UUID? {
         let target = command.lineEndingTarget
         let convertingTabs = command.isTabConversion
-        // 按选区工作的空白转换只读取已提交正文，未确认的输入不能隐式授权全文或整行。
+        let convertingCase = command.isWordSentenceCase
+        // 按选区工作的转换只读取已提交正文，候选不能隐式授权任何原字节范围。
         guard command.requiresTextPreparation, textTools.task == nil,
             target == nil || mainWindow?.editor.finishComposition() != false,
             let (document, window, editor) = quickFindContext(), !document.buffer.isReadOnly
         else {
             return nil
         }
-        // 拒绝多选、矩形及虚拟光标，不能把缺少普通选区误当成可以转换全文。
-        guard target != nil || document.buffer.selectionState?.singleStreamRange != nil else {
+        // 词句大小写只接受真实选择，空光标不能借用其它转换的全文权限。
+        if convertingCase && !document.buffer.selections.contains(where: { !$0.range.isEmpty }) {
+            window.status.stringValue = "请先选中需要转换大小写的正文。"
+            return nil
+        }
+        // 依赖单一物理范围的空白操作不能用多个选区、矩形或虚拟光标扩大权限。
+        guard target != nil || convertingCase || document.buffer.selectionState?.singleStreamRange != nil
+        else {
             window.status.stringValue = "空白转换需要单个普通光标或连续选区。"
             return nil
         }
@@ -90,6 +97,9 @@ extension ApplicationController {
             }
             else if convertingTabs {
                 "制表转换"
+            }
+            else if convertingCase {
+                "大小写转换"
             }
             else {
                 "空白转换"
@@ -134,9 +144,11 @@ extension ApplicationController {
                 guard current() else {
                     return
                 }
-                // 空白内容没有实际变化时停止，保留最后修改记录并阻止宏跳过未发生的动作。
+                // 没有实际变化的选区命令保留最后修改记录，宏不能跳过未发生的动作。
                 guard target != nil || transaction.hasTextEdits else {
-                    window.status.stringValue = "选定范围没有需要转换的空白。"
+                    window.status.stringValue =
+                        convertingCase
+                        ? "选定范围的大小写已经符合规则。" : "选定范围没有需要转换的空白。"
                     return
                 }
                 let changed = try document.buffer.commit(transaction)
@@ -154,6 +166,9 @@ extension ApplicationController {
                 }
                 else if convertingTabs {
                     window.status.stringValue = "已按 \(tabWidth) 列制表位转换空白，可撤销。"
+                }
+                else if convertingCase {
+                    window.status.stringValue = "已转换选定正文的大小写，可撤销。"
                 }
                 else {
                     window.status.stringValue = "已转换选定范围的空白，可撤销。"

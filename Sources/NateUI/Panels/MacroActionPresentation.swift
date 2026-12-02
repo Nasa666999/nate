@@ -361,6 +361,7 @@ public enum MacroActionPresentation {
 
     private static let commandNames: [String: String] = [
         "uppercase": "大写", "lowercase": "小写", "titlecase": "词首大写", "sentencecase": "句首大写",
+        "titlecaseBlend": "词首大写（保留原大小写）", "sentencecaseBlend": "句首大写（保留原大小写）",
         "invertCase": "反转大小写", "randomCase": "随机大小写", "trimLeading": "去行首空白",
         "trimTrailing": "去行尾空白", "trimBoth": "去两端空白", "removeEmpty": "移除空行",
         "removeBlank": "移除空白行", "joinLines": "合并行", "tabsToSpaces": "Tab 转空格",

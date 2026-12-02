@@ -537,9 +537,9 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：宏等待正文转换确认，达到目标的明确行尾设置允许继续，空白转换需要实际写入。
+    /// 业务作用：宏等待正文转换确认，达到目标的明确行尾设置允许继续，其它选区转换需要实际写入。
     /// 参数说明:
-    /// - command: 已验证的行尾、制表或空白转换。
+    /// - command: 已验证的行尾、制表、空白或词句大小写转换。
     /// 返回：同一次转换达到目标时为真；不能启动、取消、过期或失败时为假。
     private func playTextConversion(_ command: TextCommand) async -> Bool {
         guard let request = performTextConversion(command), let task = textTools.task else {

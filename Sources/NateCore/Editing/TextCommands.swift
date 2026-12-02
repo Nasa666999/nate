@@ -2,6 +2,7 @@ import Foundation
 
 public enum TextCommand: String, Sendable, CaseIterable {
     case uppercase, lowercase, titlecase, sentencecase, invertCase, randomCase
+    case titlecaseBlend, sentencecaseBlend
     case trimLeading, trimTrailing, trimBoth, removeEmpty, removeBlank, joinLines
     case eolToSpaces, trimAndEOLToSpaces
     case tabsToSpaces, spacesToTabs, leadingSpacesToTabs
@@ -24,6 +25,13 @@ public enum TextCommand: String, Sendable, CaseIterable {
         self == .tabsToSpaces || self == .spacesToTabs || self == .leadingSpacesToTabs
     }
 
+    /// 业务作用：标记需要实际选区和独立词句语境的大小写命令。
+    /// 参数说明: 无。
+    /// 返回：命令采用词首或句首的强制或保留式规则时为真。
+    public var isWordSentenceCase: Bool {
+        WordSentenceCase(self) != nil
+    }
+
     /// 业务作用：识别只在明确物理行或完整行尾范围工作的裁剪和空白转换。
     /// 参数说明: 无。
     /// 返回：实际空白转换命令使用单个普通选择入口时为真。
@@ -38,9 +46,9 @@ public enum TextCommand: String, Sendable, CaseIterable {
 
     /// 业务作用：后台准备可能跨多物理行的实际转换，只有完整事务可进入主执行域。
     /// 参数说明: 无。
-    /// 返回：行尾格式、制表或行空白命令需要后台准备时为真。
+    /// 返回：行尾格式、制表、行空白或词句大小写命令需要后台准备时为真。
     public var requiresTextPreparation: Bool {
-        lineEndingTarget != nil || isTabConversion || isLineWhitespaceConversion
+        lineEndingTarget != nil || isTabConversion || isLineWhitespaceConversion || isWordSentenceCase
     }
 
     /// 业务作用：选择可按当前文件格式保存的掩盖符，正文格式与 BOM 随文档保留。
@@ -279,6 +287,9 @@ public enum TextTransforms {
                 $0.body + ($0.ending.isEmpty ? "" : target.text)
             }.joined()
         }
+        if let casing = WordSentenceCase(command) {
+            return casing.apply(to: text)
+        }
         if command.requiresTextPreparation {
             let source = PieceTree(text)
             let selection = try SelectionState(
@@ -305,21 +316,6 @@ public enum TextTransforms {
         switch command {
         case .uppercase: return text.uppercased()
         case .lowercase: return text.lowercased()
-        case .titlecase: return text.capitalized
-        case .sentencecase:
-            var capital = true
-            return text.lowercased().map {
-                ch in
-                defer {
-                    if ch.isLetter {
-                        capital = false
-                    }
-                    if ".!?。！？".contains(ch) {
-                        capital = true
-                    }
-                }
-                return capital ? String(ch).uppercased() : String(ch)
-            }.joined()
         case .invertCase:
             return text.map {
                 String($0) == String($0).uppercased() ? String($0).lowercased() : String($0).uppercased()

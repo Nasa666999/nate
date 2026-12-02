@@ -109,7 +109,9 @@ extension ApplicationController: NSMenuItemValidation {
         let cases = NSMenu(title: "大小写")
         for (title, command) in [
             ("大写", TextCommand.uppercase), ("小写", .lowercase), ("首字母大写", .titlecase),
-            ("句首大写", .sentencecase), ("反转大小写", .invertCase), ("随机大小写", .randomCase),
+            ("首字母大写（保留原大小写）", .titlecaseBlend), ("句首大写", .sentencecase),
+            ("句首大写（保留原大小写）", .sentencecaseBlend),
+            ("反转大小写", .invertCase), ("随机大小写", .randomCase),
             ("掩盖为块字符", .maskBlocks), ("掩盖为圆点", .maskDots),
         ] {
             add(cases, title, "edit:" + command.rawValue)

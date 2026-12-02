@@ -38,6 +38,7 @@ public struct PreparedTransaction: Sendable {
     /// - selectionStateAfter: 可选的完整结果身份、主项和形态。
     /// - formatAfter: 可选的最终编码和换行规则。
     /// - name: 撤销动作名称。
+    /// - retainingSelectedBoundaries: 原范围仍需覆盖转换后的文字时，选区端点保留原替换边界。
     /// - permit: 整个准备过程仍有权限与时间，为假时停止且不返回部分正文。
     /// 返回：未发布的完整事务；交叠、非法边界或取消时不改变任何文档。
     public init(
@@ -47,6 +48,7 @@ public struct PreparedTransaction: Sendable {
         selectionStateAfter: SelectionState? = nil,
         formatAfter: DocumentFormat? = nil,
         name: String = "编辑",
+        retainingSelectedBoundaries: Bool = false,
         permit: @escaping @Sendable () -> Bool = {
             true
         }
@@ -121,7 +123,12 @@ public struct PreparedTransaction: Sendable {
         selections = selectionsAfter
         format = formatAfter
         self.name = name
-        try prepareSelectionUpdate(snapshot: snapshot, explicitState: selectionStateAfter, permit: permit)
+        try prepareSelectionUpdate(
+            snapshot: snapshot,
+            explicitState: selectionStateAfter,
+            retainingSelectedBoundaries: retainingSelectedBoundaries,
+            permit: permit
+        )
         try Task.checkCancellation()
         guard permit() else {
             throw CancellationError()

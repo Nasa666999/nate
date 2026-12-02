@@ -11,11 +11,13 @@ extension PreparedTransaction {
     /// 参数说明:
     /// - snapshot: 原文档和完整选择控制证据。
     /// - explicitState: 可选的明确结果身份与形态，必须与显式结果几何一致。
+    /// - retainingSelectedBoundaries: 转换保留非空选区两端的替换前侧关系。
     /// - permit: 正文和选择准备共用的执行资格。
     /// 返回：附带独立发布门禁的完整选择结果；缺失原状态、非法边界或取消时不返回部分元数据。
     mutating func prepareSelectionUpdate(
         snapshot: DocumentSnapshot,
         explicitState: SelectionState? = nil,
+        retainingSelectedBoundaries: Bool = false,
         permit: @escaping @Sendable () -> Bool = {
             true
         }
@@ -52,9 +54,11 @@ extension PreparedTransaction {
                         try original.normalized(in: before, permit: permit)
                     }
                 mapped = try source.mapped(
-                    through: positions,
+                    through: [positions],
                     in: after,
                     preservingRectangle: positions.preservesRectangleGeometry,
+                    retainingSelectedBoundaries: retainingSelectedBoundaries,
+                    checkingCancellation: true,
                     permit: permit
                 )
             }
