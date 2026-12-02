@@ -15,6 +15,21 @@ public enum EmoticonSkinTone {
         case modifier
     }
 
+    /// 业务作用：在已确认的表情来源中判断裁剪边缘是否会切开肤色组合。
+    /// 参数说明:
+    /// - text: 当前不可变正文。
+    /// - byte: 待确认的绝对标量起始字节。
+    /// 返回：从此字节起存在完整肤色修饰符时为真。
+    public static func beginsModifier(in text: PieceTree, at byte: Int) -> Bool {
+        guard byte >= 0, byte <= text.byteCount - 4, text.byte(at: byte) == 0xF0,
+            text.byte(at: byte + 1) == 0x9F, text.byte(at: byte + 2) == modifierThirdByte,
+            let last = text.byte(at: byte + 3)
+        else {
+            return false
+        }
+        return (0xBB...0xBF).contains(last)
+    }
+
     /// 业务作用：缓存正文叶片中的完整表情列及肤色接缝，允许可打印 ASCII 中断配对语境。
     /// 参数说明:
     /// - bytes: 已处于完整标量边界的原文字节叶片。

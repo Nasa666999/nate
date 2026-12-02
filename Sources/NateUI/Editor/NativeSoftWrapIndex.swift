@@ -24,6 +24,7 @@ struct NativeSoftWrapIndex: Sendable {
     let rowHeight: CGFloat
     let rows: [Row]
     let hasMixedDirection: Bool
+    let emoticonClusters: MixedEmoticonLine?
     private let measuredSegments: [MeasuredSegment]
     private let top: CGFloat
     private let pitch: CGFloat
@@ -66,6 +67,7 @@ struct NativeSoftWrapIndex: Sendable {
     /// - protectsPairedPunctuation: 原文含完整括号对，裁剪不能拆开原配对的作用域。
     /// - protectsDirectionalIsolates: 原文允许完整 Unicode 隔离范围，原生切片不能从内部接续。
     /// - protectsDirectionalEmbeddings: 原文允许完整嵌入与覆盖，切片要保留 PDF 或 PDI 所闭合的范围。
+    /// - skinToneMetrics: 同一左到右混排原文已确认的两类字体步距，含肤色组合时提供。
     /// - deadline: 原文确认、原生排版与接缝复验共用的截止。
     /// - layout: 使用当前字体、方向和容器排版有界窗口的实际 TextKit 调用。
     /// 返回：完整视觉行及原文定位；原文、时间及接缝证据不足时不交付部分索引。
@@ -81,6 +83,7 @@ struct NativeSoftWrapIndex: Sendable {
         protectsPairedPunctuation: Bool = false,
         protectsDirectionalIsolates: Bool = false,
         protectsDirectionalEmbeddings: Bool = false,
+        skinToneMetrics: (ascii: Double, emoticon: Double)? = nil,
         deadline: ContinuousClock.Instant,
         layout: (ByteRange) -> LineLayout
     ) async throws -> Self? {
@@ -90,6 +93,26 @@ struct NativeSoftWrapIndex: Sendable {
             let origin = snapshot.text.utf16Offset(byte: range.lower)
         else {
             return nil
+        }
+        let emoticonClusters: MixedEmoticonLine?
+        if let skinToneMetrics {
+            // 视口、切片和字体步距须绑定当前同一棵不可变正文，失去整簇证明时不发布断点。
+            guard !rightToLeft, tabWidth == nil,
+                snapshot.text.containsPrintableASCIIAndSkinToneEmoticons(in: range),
+                let line = MixedEmoticonLine(
+                    text: snapshot.text,
+                    range: range,
+                    asciiAdvance: skinToneMetrics.ascii,
+                    emoticonAdvance: skinToneMetrics.emoticon,
+                    permitsSkinTones: true
+                ), line.characterCount == end.character
+            else {
+                return nil
+            }
+            emoticonClusters = line
+        }
+        else {
+            emoticonClusters = nil
         }
         var records: [Row] = []
         var measuredSegments: [MeasuredSegment] = []
@@ -112,7 +135,9 @@ struct NativeSoftWrapIndex: Sendable {
                 next += 1
             }
             let cut = boundaries[next]
+            // 调用者给出的末端也要与本次正文整簇索引一致，不能把后续肤色留在另一个原生段落。
             guard cut.character - before <= EditorNativeLayoutPolicy.maximumWindowCharacters,
+                emoticonClusters.map({ $0.byte(at: cut.character) == cut.byte }) != false,
                 let a = snapshot.text.byteOffset(utf16: origin + before), cut.byte > a,
                 cut.byte - a <= EditorNativeLayoutPolicy.maximumParagraphBytes
             else {
@@ -246,6 +271,9 @@ struct NativeSoftWrapIndex: Sendable {
                     hasMixedDirection || (rightToLeft ? leading >= trailing : trailing >= leading),
                     rightToLeft || row.upper == rendered.length
                         || !(0xDC00...0xDFFF).contains(rendered.character(at: row.upper)),
+                    emoticonClusters == nil || row.upper + 1 >= rendered.length
+                        || rendered.character(at: row.upper) != 0xD83C
+                        || !(0xDFFB...0xDFFF).contains(rendered.character(at: row.upper + 1)),
                     abs(row.bounds.minY - baseline.top - CGFloat(index) * baseline.pitch) < 0.03,
                     abs(row.bounds.height - baseline.height) < 0.03
                 else {
@@ -315,6 +343,7 @@ struct NativeSoftWrapIndex: Sendable {
             rowHeight: baseline.height,
             rows: records,
             hasMixedDirection: hasMixedDirection,
+            emoticonClusters: emoticonClusters,
             measuredSegments: measuredSegments,
             top: baseline.top,
             pitch: baseline.pitch,
@@ -327,19 +356,27 @@ struct NativeSoftWrapIndex: Sendable {
     /// - text: 请求对应的完整不可变正文。
     /// - range: 不含物理结束符的实际逻辑行范围。
     /// - includesTabs: 当前请求采用含真实 Tab 的完整来源证明时为真。
+    /// - includesSkinTones: 当前请求保留可打印 ASCII 和完整肤色组合时为真。
     /// - deadline: 分段与原生测量共用的截止。
     /// 返回：覆盖整行的有效 UTF-8 与 UTF-16 端点；取消或字符不匹配时不交付索引。
     static func emoticonBoundaries(
         in text: PieceTree,
         range: ByteRange,
         includesTabs: Bool = false,
+        includesSkinTones: Bool = false,
         deadline: ContinuousClock.Instant
     ) throws -> [(character: Int, byte: Int)]? {
-        let eligible =
-            includesTabs
-            ? text.containsOnlyTabbedEmoticonText(in: range)
-            : text.containsOnlyPrintableASCIIAndEmoticons(in: range)
-                && !text.isPrintableASCII(in: range) && !text.containsOnlyEmoticons(in: range)
+        let eligible: Bool
+        if includesSkinTones {
+            eligible = !includesTabs && text.containsPrintableASCIIAndSkinToneEmoticons(in: range)
+        }
+        else {
+            eligible =
+                includesTabs
+                ? text.containsOnlyTabbedEmoticonText(in: range)
+                : text.containsOnlyPrintableASCIIAndEmoticons(in: range)
+                    && !text.isPrintableASCII(in: range) && !text.containsOnlyEmoticons(in: range)
+        }
         guard eligible, let first = text.utf16Offset(byte: range.lower)
         else {
             return nil
@@ -355,6 +392,10 @@ struct NativeSoftWrapIndex: Sendable {
             // 原生测量可使用末行作上下文，分段端点绝不能停在多字节标量内部。
             while !text.isBoundary(byte) {
                 byte += 1
+            }
+            // 基字已进入片段时必须保留其紧邻肤色，避免 TextKit 用两个不完整片段测量接缝。
+            if includesSkinTones, byte < range.upper, EmoticonSkinTone.beginsModifier(in: text, at: byte) {
+                byte += 4
             }
             guard let units = text.utf16Offset(byte: byte) else {
                 return nil

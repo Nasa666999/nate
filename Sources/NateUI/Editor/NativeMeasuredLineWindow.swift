@@ -16,6 +16,16 @@ final class NativeMeasuredLineWindow: VisualLineProjection {
             case .wrapped(let index): index.rightToLeft
             }
         }
+
+        /// 业务作用：让光标和命中与软换行测量使用同一份完整肤色字形边界。
+        /// 参数说明: 无。
+        /// 返回：允许多个 UTF-16 单元共用同一字形的混排索引，其它来源为空。
+        var emoticonClusters: MixedEmoticonLine? {
+            if case .wrapped(let index) = self {
+                return index.emoticonClusters
+            }
+            return nil
+        }
     }
 
     @MainActor
@@ -218,6 +228,9 @@ final class NativeMeasuredLineWindow: VisualLineProjection {
     /// 返回：原生光标矩形；未能复验当前窗口时为空矩形。
     func caret(at local: Int, downstream: Bool) -> NSRect {
         let position = min(characterCount, max(0, local))
+        if let clusters = source.emoticonClusters, clusters.byte(at: position) == nil {
+            return .zero
+        }
         guard source.rightToLeft || snapshot.text.byteOffset(utf16: originUTF16 + position) != nil else {
             return .zero
         }
@@ -258,6 +271,9 @@ final class NativeMeasuredLineWindow: VisualLineProjection {
     /// - downstream: 共享原文端点采用后继视觉行时为真。
     /// 返回：当前可用的原生视觉行，范围外为空。
     func visualRow(containing offset: Int, downstream: Bool) -> Int? {
+        if let clusters = source.emoticonClusters, clusters.byte(at: offset) == nil {
+            return nil
+        }
         guard (0...characterCount).contains(offset),
             source.rightToLeft || snapshot.text.byteOffset(utf16: originUTF16 + offset) != nil
         else {
@@ -317,7 +333,7 @@ final class NativeMeasuredLineWindow: VisualLineProjection {
         }
     }
 
-    /// 业务作用：将左到右表情的代理项内部命中收束到最近的完整原生插入点。
+    /// 业务作用：将左到右表情的代理项或肤色内部命中收束到最近的完整原生插入点。
     /// 参数说明:
     /// - hit: TextKit 报告的局部 UTF-16 位置。
     /// - row: 命中所在的实际原生视觉行。
@@ -326,6 +342,23 @@ final class NativeMeasuredLineWindow: VisualLineProjection {
     /// 返回：夹在当前视觉行内的有效插入点；右到左布局保留原有命中职责。
     private func scalarHit(_ hit: Int, in row: NativeLineGeometry, origin: Int, x: CGFloat) -> Int {
         let limited = min(row.upper, max(row.lower, hit))
+        if let clusters = source.emoticonClusters {
+            let start = origin - originUTF16
+            let character = start + limited
+            let previous = max(row.lower, clusters.boundary(at: character - 1, forward: false) - start)
+            let next = min(row.upper, clusters.boundary(at: character + 1, forward: true) - start)
+            // TextKit 可能报告原簇内部的标量位置，只按两侧真实插入点的像素距离判定。
+            var closest = previous
+            var distance = abs(x - row.caret(at: previous).minX)
+            for candidate in [limited, next] where clusters.byte(at: start + candidate) != nil {
+                let nextDistance = abs(x - row.caret(at: candidate).minX)
+                if nextDistance < distance {
+                    closest = candidate
+                    distance = nextDistance
+                }
+            }
+            return closest
+        }
         guard !source.rightToLeft, limited > row.lower, limited < row.upper,
             snapshot.text.byteOffset(utf16: origin + limited) == nil
         else {

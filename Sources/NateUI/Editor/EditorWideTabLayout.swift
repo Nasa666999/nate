@@ -120,6 +120,7 @@ extension EditorView {
             else if wrapLines, !printable,
                 snapshot.text.containsOnlyPrintableASCIIAndEmoticons(in: range)
                     || snapshot.text.containsOnlyTabbedEmoticonText(in: range)
+                    || snapshot.text.containsPrintableASCIIAndSkinToneEmoticons(in: range)
             {
                 prepareWideLine(
                     snapshot: snapshot,
@@ -973,11 +974,13 @@ extension EditorView {
         deadline: ContinuousClock.Instant
     ) async throws -> (index: NativeSoftWrapIndex, tabs: HanTabColumns?)? {
         let includesTabs = snapshot.text.containsOnlyTabbedEmoticonText(in: key.range)
+        let includesSkinTones = snapshot.text.containsPrintableASCIIAndSkinToneEmoticons(in: key.range)
         let eligibility = Task.detached(priority: .userInitiated) {
             try NativeSoftWrapIndex.emoticonBoundaries(
                 in: snapshot.text,
                 range: key.range,
                 includesTabs: includesTabs,
+                includesSkinTones: includesSkinTones,
                 deadline: deadline
             )
         }
@@ -1002,13 +1005,19 @@ extension EditorView {
             language: language,
             adjustment: zoom
         )
+        let emoticons: NativeEmoticonGeometry.Source = includesSkinTones ? .mixedSkinTones : .independent
         guard let ascii = NativeMonospaceGeometry.uniformAdvance(actual, appearance: appearance),
-            let face = NativeEmoticonGeometry.advance(font: actual, appearance: appearance),
+            let face = NativeEmoticonGeometry.advance(
+                font: actual,
+                appearance: appearance,
+                source: emoticons
+            ),
             NativeEmoticonGeometry.provesPrintableASCIIMixture(
                 font: actual,
                 appearance: appearance,
                 asciiAdvance: ascii,
-                emoticonAdvance: face
+                emoticonAdvance: face,
+                source: emoticons
             )
         else {
             return nil
@@ -1059,6 +1068,7 @@ extension EditorView {
             containerWidth: width,
             rightToLeft: false,
             tabWidth: includesTabs ? tabWidth : nil,
+            skinToneMetrics: includesSkinTones ? (Double(ascii), Double(face)) : nil,
             deadline: deadline
         ) { range in
             LineLayout(
