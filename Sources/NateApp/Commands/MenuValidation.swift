@@ -356,13 +356,13 @@ extension ApplicationController {
             if command.lineEndingTarget != nil {
                 return textTools.task == nil && active?.buffer.isReadOnly == false
             }
-            if command.isTabConversion {
+            if command.requiresTextPreparation {
                 guard textTools.task == nil, let (document, _, _) = quickFindContext(),
                     !document.buffer.isReadOnly
                 else {
                     return false
                 }
-                return document.buffer.selectionState?.tabConversionRange != nil
+                return document.buffer.selectionState?.singleStreamRange != nil
             }
             if command.isSelectionMask {
                 guard let (document, _, _) = quickFindContext(), !document.buffer.isReadOnly else {

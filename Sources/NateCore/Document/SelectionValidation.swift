@@ -1,6 +1,16 @@
 import Foundation
 
 extension SelectionState {
+    /// 业务作用：只能读取一份连续正文的命令沿明确普通选区工作，空光标的范围由具体命令决定。
+    /// 参数说明: 无。
+    /// 返回：单个普通选区的原字节范围；多项、矩形或虚拟光标不提供范围。
+    public var singleStreamRange: ByteRange? {
+        guard case .stream = shape, entries.count == 1, primary.selection.virtualColumn == 0 else {
+            return nil
+        }
+        return primary.selection.range
+    }
+
     /// 业务作用：将选择几何与实际正文完整复验，虚拟起点不能借普通范围进入行内或跨行矩形。
     /// 参数说明:
     /// - text: 当前不可变正文。

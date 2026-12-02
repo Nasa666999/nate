@@ -143,7 +143,9 @@ extension ApplicationController: NSMenuItemValidation {
         let whitespace = NSMenu(title: "空白与缩进")
         for (title, command) in [
             ("删除行首空白", TextCommand.trimLeading), ("删除行尾空白", .trimTrailing),
-            ("两端裁剪", .trimBoth), ("删除空行", .removeEmpty), ("删除仅含空白的行", .removeBlank),
+            ("两端裁剪", .trimBoth), ("换行转空格", .eolToSpaces),
+            ("裁剪两端并将换行转空格", .trimAndEOLToSpaces),
+            ("删除空行", .removeEmpty), ("删除仅含空白的行", .removeBlank),
             ("Tab 转空格", .tabsToSpaces), ("行首空格转 Tab", .leadingSpacesToTabs),
             ("全部空格转 Tab", .spacesToTabs), ("增加缩进", .indent),
             ("减少缩进", .outdent),

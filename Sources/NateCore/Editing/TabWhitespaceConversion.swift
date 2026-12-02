@@ -1,17 +1,5 @@
 import Foundation
 
-extension SelectionState {
-    /// 业务作用：需要整行范围的空白转换只接受一个普通正文光标或连续选区。
-    /// 参数说明: 无。
-    /// 返回：实际字节范围；多项、矩形或虚拟光标不能授权全文转换。
-    public var tabConversionRange: ByteRange? {
-        guard case .stream = shape, entries.count == 1, primary.selection.virtualColumn == 0 else {
-            return nil
-        }
-        return primary.selection.range
-    }
-}
-
 extension PreparedTransaction {
     /// 业务作用：沿当前语言逻辑制表网格准备空白替换，原正文、物理行尾和位置继续可追溯。
     /// 参数说明:
@@ -22,7 +10,7 @@ extension PreparedTransaction {
     public init(convertingTabsIn snapshot: DocumentSnapshot, command: TextCommand, tabWidth: Int) throws {
         // 只有一个真实普通来源允许在空光标时使用全文，矩形和多选不会被推测为普通选区。
         guard command.isTabConversion, (1...32).contains(tabWidth),
-            let range = snapshot.selectionState?.tabConversionRange,
+            let range = snapshot.selectionState?.singleStreamRange,
             snapshot.text.isBoundary(range.lower), snapshot.text.isBoundary(range.upper)
         else {
             throw NateError.message("制表转换需要单个普通光标或连续选区，以及 1 到 32 的 Tab 宽度。")

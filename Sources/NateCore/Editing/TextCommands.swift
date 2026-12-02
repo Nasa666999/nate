@@ -3,6 +3,7 @@ import Foundation
 public enum TextCommand: String, Sendable, CaseIterable {
     case uppercase, lowercase, titlecase, sentencecase, invertCase, randomCase
     case trimLeading, trimTrailing, trimBoth, removeEmpty, removeBlank, joinLines
+    case eolToSpaces, trimAndEOLToSpaces
     case tabsToSpaces, spacesToTabs, leadingSpacesToTabs
     case sortAscending, sortDescending, sortIgnoringCase, sortNumeric, sortLength
     case reverseLines, shuffleLines, uniqueLines, uniqueAdjacent
@@ -21,6 +22,25 @@ public enum TextCommand: String, Sendable, CaseIterable {
     /// 返回：命令需要按当前语言制表位替换空白时为真。
     public var isTabConversion: Bool {
         self == .tabsToSpaces || self == .spacesToTabs || self == .leadingSpacesToTabs
+    }
+
+    /// 业务作用：识别只在明确物理行或完整行尾范围工作的裁剪和空白转换。
+    /// 参数说明: 无。
+    /// 返回：实际空白转换命令使用单个普通选择入口时为真。
+    public var isLineWhitespaceConversion: Bool {
+        switch self {
+        case .trimLeading, .trimTrailing, .trimBoth, .eolToSpaces, .trimAndEOLToSpaces:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 业务作用：后台准备可能跨多物理行的实际转换，只有完整事务可进入主执行域。
+    /// 参数说明: 无。
+    /// 返回：行尾格式、制表或行空白命令需要后台准备时为真。
+    public var requiresTextPreparation: Bool {
+        lineEndingTarget != nil || isTabConversion || isLineWhitespaceConversion
     }
 
     /// 业务作用：选择可按当前文件格式保存的掩盖符，正文格式与 BOM 随文档保留。
@@ -132,31 +152,22 @@ extension DocumentBuffer {
             try maskSelection(command)
             return
         }
-        if command.isTabConversion {
-            // 保护期间不为过期来源准备整份正文的空白替换。
+        if command.requiresTextPreparation {
+            // 保护期间不为过期来源准备整份正文的转换。
             guard !isReadOnly else {
                 throw NateError.readOnly
             }
             guard !isEditingSuspended else {
-                throw NateError.message("当前文档无法发布制表转换。")
+                throw NateError.message("当前文档无法发布正文转换。")
             }
             let transaction = try PreparedTransaction(
-                convertingTabsIn: snapshot,
+                convertingTextIn: snapshot,
                 command: command,
                 tabWidth: tabWidth
             )
-            if transaction.hasTextEdits {
+            if command.lineEndingTarget != nil || transaction.hasTextEdits {
                 try commit(transaction)
             }
-            return
-        }
-        if let target = command.lineEndingTarget {
-            let transaction = try PreparedTransaction(
-                convertingLineEndingsIn: snapshot,
-                to: target,
-                name: command.rawValue
-            )
-            try commit(transaction)
             return
         }
         if let options = command.lineSortOptions {
@@ -173,7 +184,7 @@ extension DocumentBuffer {
         let selections = normalizedSelections()
         let width = max(1, tabWidth)
         let lineCommands: Set<TextCommand> = [
-            .trimLeading, .trimTrailing, .trimBoth, .removeEmpty, .removeBlank,
+            .removeEmpty, .removeBlank,
             .joinLines, .sortAscending, .sortDescending, .sortIgnoringCase, .sortNumeric, .sortLength,
             .reverseLines, .shuffleLines, .uniqueLines, .uniqueAdjacent, .deleteLines, .indent, .outdent,
         ]
@@ -266,7 +277,7 @@ public enum TextTransforms {
                 $0.body + ($0.ending.isEmpty ? "" : target.text)
             }.joined()
         }
-        if command.isTabConversion {
+        if command.requiresTextPreparation {
             let selection = try SelectionState(selections: [TextSelection(anchor: 0, head: 0)])
             let snapshot = DocumentSnapshot(
                 id: UUID(),
@@ -275,7 +286,7 @@ public enum TextTransforms {
                 selectionState: selection,
                 selectionGeneration: UUID()
             )
-            return try PreparedTransaction(convertingTabsIn: snapshot, command: command, tabWidth: tabWidth)
+            return try PreparedTransaction(convertingTextIn: snapshot, command: command, tabWidth: tabWidth)
                 .resultingText.text()
         }
         if let options = command.lineSortOptions {
@@ -354,25 +365,6 @@ public enum TextTransforms {
                 row in
                 var body = row.body
                 switch command {
-                case .trimLeading, .trimBoth:
-                    body = String(
-                        body.drop(while: {
-                            $0 == " " || $0 == "\t"
-                        })
-                    )
-                    if command == .trimBoth {
-                        body = String(
-                            body.reversed().drop(while: {
-                                $0 == " " || $0 == "\t"
-                            }).reversed()
-                        )
-                    }
-                case .trimTrailing:
-                    body = String(
-                        body.reversed().drop(while: {
-                            $0 == " " || $0 == "\t"
-                        }).reversed()
-                    )
                 case .indent: body = (indentWithTabs ? "\t" : String(repeating: " ", count: tabWidth)) + body
                 case .outdent:
                     if body.first == "\t" {
