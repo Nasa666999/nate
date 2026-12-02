@@ -97,7 +97,7 @@ extension ApplicationController {
         let runtime = textTools
         let request = runtime.generation
         let snapshot = document.buffer.snapshot
-        let bookmarks = deleting ? document.buffer.bookmarkSnapshot : nil
+        let bookmarks = command.removesPhysicalRows ? document.buffer.bookmarkSnapshot : nil
         let tabWidth = editor.tabSettings.width
         let tabGeneration = tabPreferences.generation
         let language = document.language

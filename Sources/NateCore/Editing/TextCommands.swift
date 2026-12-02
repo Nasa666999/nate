@@ -44,12 +44,19 @@ public enum TextCommand: String, Sendable, CaseIterable {
         }
     }
 
+    /// 业务作用：确定需要把删除的物理行及其书签一起提交的正文命令。
+    /// 参数说明: 无。
+    /// 返回：操作需要同一原文的书签证据时为真。
+    public var removesPhysicalRows: Bool {
+        self == .deleteLines || self == .removeEmpty || self == .removeBlank
+    }
+
     /// 业务作用：后台准备可能跨多物理行的实际转换，只有完整事务可进入主执行域。
     /// 参数说明: 无。
     /// 返回：行尾格式、制表、行空白、词句大小写或正文行操作需要后台准备时为真。
     public var requiresTextPreparation: Bool {
         lineEndingTarget != nil || isTabConversion || isLineWhitespaceConversion || isWordSentenceCase
-            || self == .duplicate || self == .deleteLines
+            || self == .duplicate || removesPhysicalRows
     }
 
     /// 业务作用：选择可按当前文件格式保存的掩盖符，正文格式与 BOM 随文档保留。
@@ -175,7 +182,7 @@ extension DocumentBuffer {
                 convertingTextIn: snapshot,
                 command: command,
                 tabWidth: tabWidth,
-                bookmarks: command == .deleteLines ? bookmarkSnapshot : nil
+                bookmarks: command.removesPhysicalRows ? bookmarkSnapshot : nil
             )
             if command.lineEndingTarget != nil || transaction.hasTextEdits {
                 try commit(transaction)
@@ -196,7 +203,6 @@ extension DocumentBuffer {
         let selections = normalizedSelections()
         let width = max(1, tabWidth)
         let lineCommands: Set<TextCommand> = [
-            .removeEmpty, .removeBlank,
             .sortAscending, .sortDescending, .sortIgnoringCase, .sortNumeric, .sortLength,
             .reverseLines, .shuffleLines, .uniqueLines, .uniqueAdjacent, .indent, .outdent,
         ]
@@ -310,8 +316,15 @@ public enum TextTransforms {
                 selectionState: selection,
                 selectionGeneration: UUID()
             )
-            return try PreparedTransaction(convertingTextIn: snapshot, command: command, tabWidth: tabWidth)
-                .resultingText.text()
+            let bookmarks =
+                command.removesPhysicalRows
+                ? DocumentBookmarkSnapshot(document: snapshot, generation: UUID(), lines: []) : nil
+            return try PreparedTransaction(
+                convertingTextIn: snapshot,
+                command: command,
+                tabWidth: tabWidth,
+                bookmarks: bookmarks
+            ).resultingText.text()
         }
         if let options = command.lineSortOptions {
             let snapshot = DocumentSnapshot(id: UUID(), revision: 0, text: PieceTree(text))
@@ -350,16 +363,6 @@ public enum TextTransforms {
                     previous = bytes
                 }
                 return command == .uniqueLines ? seen.insert(bytes).inserted : previous != bytes
-            }
-        case .removeEmpty:
-            rows.removeAll {
-                $0.body.isEmpty
-            }
-        case .removeBlank:
-            rows.removeAll {
-                $0.body.allSatisfy {
-                    $0 == " " || $0 == "\t"
-                }
             }
         default:
             rows = rows.map {

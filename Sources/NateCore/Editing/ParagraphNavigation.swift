@@ -59,23 +59,12 @@ public struct ParagraphNavigation {
             try Task.checkCancellation()
         }
         remainingLines -= 1
-        let range = text.lineRange(line, includeEnding: false)
-        var offset = range.lower
-        while offset < range.upper {
+        return try text.isASCIIHorizontalBlank(
+            in: text.lineRange(line, includeEnding: false),
+            remainingBytes: &remainingBytes,
+            exhausted: "按段落导航超过空白扫描预算，原选择保持不变。"
+        ) {
             try Task.checkCancellation()
-            guard remainingBytes > 0 else {
-                throw NateError.message("按段落导航超过空白扫描预算，原选择保持不变。")
-            }
-            let page = offset == range.lower ? 64 : 4096
-            let end = min(range.upper, offset + min(page, remainingBytes))
-            let prefix = text.bytes(in: ByteRange(offset, end))
-            if let index = prefix.firstIndex(where: { $0 != 9 && $0 != 32 }) {
-                remainingBytes -= index + 1
-                return false
-            }
-            remainingBytes -= prefix.count
-            offset = end
         }
-        return true
     }
 }

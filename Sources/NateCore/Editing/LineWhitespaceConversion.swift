@@ -43,12 +43,17 @@ extension PreparedTransaction {
         else if command == .duplicate {
             try self.init(duplicatingTextIn: snapshot)
         }
-        else if command == .deleteLines {
+        else if command.removesPhysicalRows {
             // 删除行和书签必须同一提交，缺少当前书签证据不能只准备正文。
             guard let bookmarks else {
                 throw NateError.message("删除行需要同一正文的书签状态。")
             }
-            try self.init(deletingPhysicalLinesIn: snapshot, bookmarks: bookmarks)
+            if command == .deleteLines {
+                try self.init(deletingPhysicalLinesIn: snapshot, bookmarks: bookmarks)
+            }
+            else {
+                try self.init(removingBlankLinesIn: snapshot, command: command, bookmarks: bookmarks)
+            }
         }
         else {
             try self.init(convertingLineWhitespaceIn: snapshot, command: command)
