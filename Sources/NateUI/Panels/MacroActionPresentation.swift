@@ -35,7 +35,7 @@ public enum MacroActionPresentation {
             let preview = String(String.UnicodeScalarView(text.unicodeScalars.prefix(60)))
             return "输入 " + visible(preview)
         case .command(let name):
-            if let command = LineEditCommand(rawValue: name) {
+            if let command = LineEditCommand(archiveName: name) {
                 return command.title
             }
             if let command = CommentEditCommand(rawValue: name) {
@@ -157,7 +157,7 @@ public enum MacroActionPresentation {
         case .input(let text):
             return "输入 · \(text.utf8.count) 字节\n\n" + visible(text)
         case .command(let name):
-            if let command = LineEditCommand(rawValue: name) {
+            if let command = LineEditCommand(archiveName: name) {
                 return command.title + "\n使用播放时的主选区与物理行，实际提交后继续。"
             }
             if let command = CommentEditCommand(rawValue: name) {
@@ -370,8 +370,7 @@ public enum MacroActionPresentation {
         "sortDescending": "降序排序", "sortIgnoringCase": "忽略大小写排序", "sortNumeric": "整数片段排序",
         "sortLength": "按行长度排序", "reverseLines": "反转行序", "shuffleLines": "随机行序",
         "uniqueLines": "去除重复行", "uniqueAdjacent": "去除相邻重复行", "duplicate": "复制选择或整行",
-        "deleteLines": "删除整行", "moveUp": "上移行", "moveDown": "下移行", "insertAbove": "上方插入行",
-        "insertBelow": "下方插入行", "indent": "增加缩进", "outdent": "减少缩进", "eolLF": "转换为 LF",
+        "deleteLines": "删除整行", "indent": "增加缩进", "outdent": "减少缩进", "eolLF": "转换为 LF",
         "eolCRLF": "转换为 CRLF", "eolCR": "转换为 CR", "maskBlocks": "掩盖为块字符", "maskDots": "掩盖为圆点",
     ]
 }

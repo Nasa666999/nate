@@ -9,6 +9,9 @@ extension ApplicationController {
     /// 返回：同步命令完整成功或后台准备已受理时为真，失败保留正文并显示原因。
     @discardableResult
     func edit(_ command: TextCommand) -> Bool {
+        if let lineEdit = LineEditCommand(archiveName: command.rawValue) {
+            return lineCommand(lineEdit)
+        }
         if let options = command.lineSortOptions {
             return performLineSort(options) != nil
         }

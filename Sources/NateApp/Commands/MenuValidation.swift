@@ -19,7 +19,8 @@ extension ApplicationController {
         if id == "previousEditLocation" || id == "nextEditLocation" {
             return quickFindContext(allowingStaleRectangle: true) != nil
         }
-        if let command = LineEditCommand(rawValue: id) {
+        let legacyLineCommand = id.hasPrefix("edit:") ? TextCommand(rawValue: String(id.dropFirst(5))) : nil
+        if let command = LineEditCommand(archiveName: legacyLineCommand?.rawValue ?? id) {
             guard let (source, _, _) = quickFindContext(), !source.buffer.isReadOnly else {
                 return false
             }

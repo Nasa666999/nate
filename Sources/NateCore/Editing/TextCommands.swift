@@ -107,6 +107,25 @@ public enum LineEditCommand: String, Sendable, CaseIterable {
     case blankBelow
     case splitPhysicalLines
 
+    /// 业务作用：旧宏和现行菜单的行操作使用同一实际物理行语义，归档仍可保存原标识。
+    /// 参数说明:
+    /// - archiveName: 当前归档或旧绑定中的完整文本标识。
+    /// 返回：对应的物理行命令，未知标识为空。
+    public init?(archiveName: String) {
+        switch archiveName {
+        case TextCommand.moveUp.rawValue:
+            self = .moveLineUp
+        case TextCommand.moveDown.rawValue:
+            self = .moveLineDown
+        case TextCommand.insertAbove.rawValue:
+            self = .blankAbove
+        case TextCommand.insertBelow.rawValue:
+            self = .blankBelow
+        default:
+            self.init(rawValue: archiveName)
+        }
+    }
+
     /// 业务作用：菜单与宏详情以同一名称解释针对主选区物理行的操作。
     /// 参数说明: 无。
     /// 返回：对应的显示名称，归档仍使用稳定命令标识。

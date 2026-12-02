@@ -69,7 +69,7 @@ public enum MacroAction: Codable, Sendable {
                     || BracketNavigation(rawValue: name) != nil || QuickFindAction(rawValue: name) != nil
                     || ModificationNavigation(rawValue: name) != nil
                     || EditLocationDirection(rawValue: name) != nil
-                    || LineEditCommand(rawValue: name) != nil || CommentEditCommand(rawValue: name) != nil
+                    || LineEditCommand(archiveName: name) != nil || CommentEditCommand(rawValue: name) != nil
                     || MatchSelectionCommand(rawValue: name) != nil
                     || DocumentMarkCopyCommand(rawValue: name) != nil
                     || DocumentMarkClearCommand(rawValue: name) != nil

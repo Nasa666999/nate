@@ -263,7 +263,13 @@ extension ApplicationController {
                     }
                 case .command(let name):
                     searchContinuation = nil
-                    if let command = TextCommand(rawValue: name) {
+                    // 旧行命令也必须先进入物理行提交入口，动作失败后不能授权下一步。
+                    if let command = LineEditCommand(archiveName: name) {
+                        guard lineCommand(command) else {
+                            return
+                        }
+                    }
+                    else if let command = TextCommand(rawValue: name) {
                         if let options = command.lineSortOptions {
                             guard await playLineSort(options) else {
                                 return
@@ -278,11 +284,6 @@ extension ApplicationController {
                             guard edit(command) else {
                                 return
                             }
-                        }
-                    }
-                    else if let command = LineEditCommand(rawValue: name) {
-                        guard lineCommand(command) else {
-                            return
                         }
                     }
                     else if let command = CommentEditCommand(rawValue: name) {
