@@ -3,6 +3,10 @@ import NateCore
 import NatePlatform
 import NateUI
 
+enum CLIControl: Error {
+    case help
+}
+
 struct CLIArguments: Codable, Sendable {
     var files: [URL] = []
     var language: String?
@@ -36,7 +40,7 @@ struct CLIArguments: Codable, Sendable {
     /// 业务作用：将路径和启动开关分开解析，未知开关不静默忽略。
     /// 参数说明:
     /// - arguments: 不含主程序名的命令行参数。
-    /// 返回：明确的启动请求；缺少参数或非法位置时失败。
+    /// 返回：明确的启动请求；显式帮助转交主入口，缺少参数或非法位置时失败。
     init(_ arguments: [String]) throws {
         var i = 0
         var literal = false
@@ -74,6 +78,7 @@ struct CLIArguments: Codable, Sendable {
                 continue
             }
             switch value {
+            case "--help": throw CLIControl.help
             case "-ro", "--read-only": readOnly = true
             case "--monitor":
                 monitor = true
@@ -109,10 +114,13 @@ struct CLIArguments: Codable, Sendable {
                 default: session = URL(fileURLWithPath: parameter)
                 }
             case "-openFoldersAsWorkspace":
-                folders = arguments[i...].map {
+                let paths = arguments[i...].prefix {
+                    $0 != "--" && $0 != "--help"
+                }
+                folders = paths.map {
                     URL(fileURLWithPath: $0)
                 }
-                i = arguments.count
+                i += paths.count
             default:
                 if value.hasPrefix("-psn_") {
                     continue
