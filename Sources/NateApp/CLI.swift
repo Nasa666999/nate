@@ -204,15 +204,20 @@ extension ApplicationController {
                 registry?.languages.filter {
                     $0.id.hasPrefix("udl:")
                 } ?? []
-            let exact = definitions.first {
-                $0.id.utf8.elementsEqual(language.utf8) || $0.name.utf8.elementsEqual(language.utf8)
+            let exactID = definitions.first {
+                $0.id.utf8.elementsEqual(language.utf8)
             }
-            let matches = definitions.filter {
-                $0.id.caseInsensitiveCompare(language) == .orderedSame
-                    || $0.name.caseInsensitiveCompare(language) == .orderedSame
+            let exactNames = definitions.filter {
+                $0.name.utf8.elementsEqual(language.utf8)
             }
-            // 显式 UDL 优先，找不到或大小写匹配不唯一时不能回退到同名内置语法。
-            guard let selected = exact ?? (matches.count == 1 ? matches.first : nil) else {
+            let matches =
+                exactNames.isEmpty
+                ? definitions.filter {
+                    $0.id.caseInsensitiveCompare(language) == .orderedSame
+                        || $0.name.caseInsensitiveCompare(language) == .orderedSame
+                } : exactNames
+            // 精确 ID 是稳定入口，同字面显示名或注册顺序不能改变其归属。
+            guard let selected = exactID ?? (matches.count == 1 ? matches.first : nil) else {
                 throw NateError.message(matches.isEmpty ? "未知 UDL：\(language)" : "UDL 名称不唯一：\(language)")
             }
             document.language = selected.id
