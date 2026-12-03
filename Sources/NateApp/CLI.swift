@@ -10,6 +10,7 @@ enum CLIControl: Error {
 struct CLIArguments: Codable, Sendable {
     var files: [URL] = []
     var language: String?
+    var userLanguage: String?
     var line = 1
     var column = 1
     var position: Int?
@@ -22,7 +23,8 @@ struct CLIArguments: Codable, Sendable {
     static let help = """
         Nate — 原生 macOS 文本与代码编辑器
         用法：nate [选项] [--] 文件…
-          -l 名称 / -udl 名称     显式选择语言
+          -l 名称                显式选择语言
+          -udl 名称 / -udl=名称  选择已加载的 UDL，优先于 -l
           -n 行号 -c 列号        从 1 开始的逻辑行与字形列
           -p UTF8字节位置        从 0 开始，必须位于标量边界；优先于行列
           -ro                    编辑器只读
@@ -77,6 +79,14 @@ struct CLIArguments: Codable, Sendable {
                 language = String(value.dropFirst(2))
                 continue
             }
+            if value.hasPrefix("-udl=") {
+                let name = String(value.dropFirst("-udl=".count))
+                guard !name.isEmpty else {
+                    throw NateError.message("-udl 缺少参数。")
+                }
+                userLanguage = name
+                continue
+            }
             switch value {
             case "--help": throw CLIControl.help
             case "-ro", "--read-only": readOnly = true
@@ -97,7 +107,8 @@ struct CLIArguments: Codable, Sendable {
                 let parameter = arguments[i]
                 i += 1
                 switch value {
-                case "-l", "-udl": language = parameter
+                case "-l": language = parameter
+                case "-udl": userLanguage = parameter
                 case "-n", "-c", "-p":
                     guard let number = Int(parameter), number >= (value == "-p" ? 0 : 1) else {
                         throw NateError.message("\(value) 的位置参数无效：\(parameter)")
@@ -156,7 +167,8 @@ extension ApplicationController {
                 try await applyCLISelection(arguments, to: document, in: placement.window)
             }
             if arguments.files.isEmpty, arguments.session == nil, arguments.folders.isEmpty,
-                arguments.language != nil, let active, mainWindow === placement.window
+                (arguments.language != nil || arguments.userLanguage != nil),
+                let active, mainWindow === placement.window
             {
                 try await applyCLISelection(arguments, to: active, in: placement.window)
             }
@@ -187,7 +199,26 @@ extension ApplicationController {
         to document: WorkspaceDocument,
         in window: EditorWindow?
     ) async throws {
-        if let language = arguments.language {
+        if let language = arguments.userLanguage {
+            let definitions =
+                registry?.languages.filter {
+                    $0.id.hasPrefix("udl:")
+                } ?? []
+            let exact = definitions.first {
+                $0.id.utf8.elementsEqual(language.utf8) || $0.name.utf8.elementsEqual(language.utf8)
+            }
+            let matches = definitions.filter {
+                $0.id.caseInsensitiveCompare(language) == .orderedSame
+                    || $0.name.caseInsensitiveCompare(language) == .orderedSame
+            }
+            // 显式 UDL 优先，找不到或大小写匹配不唯一时不能回退到同名内置语法。
+            guard let selected = exact ?? (matches.count == 1 ? matches.first : nil) else {
+                throw NateError.message(matches.isEmpty ? "未知 UDL：\(language)" : "UDL 名称不唯一：\(language)")
+            }
+            document.language = selected.id
+            document.languageExplicit = true
+        }
+        else if let language = arguments.language {
             let id =
                 registry?.language(language)?.id
                 ?? registry?.languages.first(where: {
