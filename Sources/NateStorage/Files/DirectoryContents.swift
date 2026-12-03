@@ -35,6 +35,26 @@ public struct DirectoryContents: Sendable {
             true
         }
     ) throws -> DirectoryContents {
+        try readFiltered(root: root, directory: directory, limit: limit, permit: permit) { _, _ in
+            true
+        }
+    }
+
+    /// 业务作用：专用库存先过滤无关目录项再计入容量，仍沿用原目录身份和完整枚举门禁。
+    /// 参数说明:
+    /// - root: 本次允许读取的根目录。
+    /// - directory: 实际枚举的目录。
+    /// - limit: 通过筛选的条目上限。
+    /// - permit: 本次整个读取期间继续有效的资格。
+    /// - includes: 按稳定目录项及其大小筛选的同步判断。
+    /// 返回：当前稳定目录内完整的匹配项；失权、竞争或容量不足时拒绝部分结果。
+    static func readFiltered(
+        root: URL,
+        directory: URL,
+        limit: Int,
+        permit: @Sendable () -> Bool,
+        includes: (DirectoryEntry, Int64) throws -> Bool
+    ) throws -> DirectoryContents {
         guard limit > 0, limit <= 20_000 else {
             throw NateError.message("目录条目上限必须介于 1 与 20000。")
         }
@@ -84,12 +104,14 @@ public struct DirectoryContents: Sendable {
             if isDirectory, try url.resourceValues(forKeys: [.isPackageKey]).isPackage == true {
                 continue
             }
-            entries.append(
-                DirectoryEntry(
-                    url: url,
-                    isDirectory: isDirectory
-                )
+            let candidate = DirectoryEntry(
+                url: url,
+                isDirectory: isDirectory
             )
+            guard try includes(candidate, metadata.st_size) else {
+                continue
+            }
+            entries.append(candidate)
             guard entries.count <= limit else {
                 throw NateError.message("目录单层超过 \(limit) 项，未发布部分清单。")
             }

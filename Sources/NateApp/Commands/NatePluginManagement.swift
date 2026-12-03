@@ -215,15 +215,16 @@ extension ApplicationController {
             }
             try token.check()
             try NatePluginExecutable.validate(selected.package.executable)
-            let prior = try store.installed(selected.package.manifest.id) {
+            let target = try store.installation(selected.package.manifest.id) {
                 !token.isCancelled
             }
-            guard prior?.digest != selected.digest else {
+            guard target.installed?.digest != selected.digest else {
                 throw NateError.message("已安装同一原包。")
             }
-            return (selected, prior)
+            return (selected, target)
         } done: { [weak self] pair in
-            let (selected, prior) = pair
+            let (selected, target) = pair
+            let prior = target.installed
             let manifest = selected.package.manifest
             let verb = prior == nil ? "安装" : "更新"
             let versions = prior.map { $0.manifest.version + " → " + manifest.version } ?? manifest.version
@@ -243,7 +244,7 @@ extension ApplicationController {
                 button: verb
             ) {
                 [weak self] in
-                self?.publishNativePlugin(selected, replacing: prior, in: panel)
+                self?.publishNativePlugin(selected, approved: target, in: panel)
             }
         }
     }
@@ -251,19 +252,19 @@ extension ApplicationController {
     /// 业务作用：将已确认的原字节原子发布，后续刷新失败不能掩盖真实写盘状态。
     /// 参数说明:
     /// - selected: 已固定和验证的完整原包。
-    /// - prior: 用户同意替换的原安装。
+    /// - target: 用户确认时固定的原目标，包括空位置的证据。
     /// - panel: 用户确认所属的窗口。
     /// 返回：成功后重新读取真实库存，失败保持可行动的说明。
     func publishNativePlugin(
         _ selected: NatePluginImport,
-        replacing prior: NateInstalledPlugin?,
+        approved target: NatePluginInstallation,
         in panel: NatePluginWindow
     ) {
         guard let store = nativePluginStore(in: panel) else {
             return
         }
         performNativePluginWork(in: panel, message: "正在保存已确认的插件包。") { token in
-            try store.install(selected, replacing: prior) {
+            try store.install(selected, approved: target) {
                 !token.isCancelled
             }
         } done: { [weak self] installed in

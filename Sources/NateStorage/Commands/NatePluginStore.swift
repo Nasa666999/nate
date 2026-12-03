@@ -20,7 +20,16 @@ public struct NatePluginInventory: Sendable {
     public let warnings: [String]
 }
 
+public struct NatePluginInstallation: Sendable, Equatable {
+    public let installed: NateInstalledPlugin?
+    fileprivate let directory: URL
+    fileprivate let id: String
+    fileprivate let baseline: DiskBaseline?
+    fileprivate let absence: DirectoryStamp?
+}
+
 public struct NatePluginStore: Sendable {
+    private static let maximumInstalled = 512
     private static let marker = Data("NATEINST1".utf8)
     private static let archivePrefixBytes = marker.count + 64
     private let storage: RecoveryStore
@@ -62,15 +71,49 @@ public struct NatePluginStore: Sendable {
     /// - permit: 本次库存刷新资格。
     /// 返回：可识别的安装列表和逐项警告，目录级错误或取消整体拒绝。
     public func inventory(permit: @escaping @Sendable () -> Bool) throws -> NatePluginInventory {
+        let lease = try inventoryLease(permit: permit)
+        defer {
+            lease.release()
+        }
+        return try readInventory(permit: permit)
+    }
+
+    /// 业务作用：在同一个库存资格内列出活动安装，旧卸载记录和目录杂项不占用管理额度。
+    /// 参数说明:
+    /// - permit: 查询、安装或刷新本轮仍有效的资格。
+    /// 返回：可运行的安装和逐项警告，目录变化导致整体拒绝。
+    private func readInventory(permit: @escaping @Sendable () -> Bool) throws -> NatePluginInventory {
         guard try openRoot(create: false, permit: permit) else {
             return NatePluginInventory(plugins: [], warnings: [])
         }
-        let contents = try DirectoryContents.read(
+        let contents = try DirectoryContents.readFiltered(
             root: directory,
             directory: directory,
-            limit: 512,
+            limit: 20_000,
             permit: permit
-        )
+        ) { entry, size in
+            guard !entry.isDirectory, entry.url.pathExtension == "installed" else {
+                return false
+            }
+            guard size == Self.marker.count else {
+                return true
+            }
+            do {
+                // 只有精确卸载标记才可略过；同长度的损坏登记仍须在管理器反馈。
+                return try storage.readRecoveryFile(
+                    entry.url,
+                    maximumBytes: Self.marker.count,
+                    permit: permit
+                )
+                .data != Self.marker
+            }
+            catch is CancellationError {
+                throw CancellationError()
+            }
+            catch {
+                return true
+            }
+        }
         var plugins: [NateInstalledPlugin] = []
         var warnings: [String] = []
         for entry in contents.entries where entry.url.pathExtension == "installed" {
@@ -109,28 +152,107 @@ public struct NatePluginStore: Sendable {
         return try readSlot(id, permit: permit)?.plugin
     }
 
-    /// 业务作用：以同一文件原子发布新安装或更新，完整替换前始终保有上一份安装。
+    /// 业务作用：固定用户确认看到的目标，即使尚未安装也要记录卸载标记或目录状态。
+    /// 参数说明:
+    /// - id: 待确认的插件全局标识。
+    /// - permit: 当前核对安装目标的权限。
+    /// 返回：当前安装及原状态凭据，卸载或清理后的空位置不会继承此前的确认。
+    public func installation(
+        _ id: String,
+        permit: @escaping @Sendable () -> Bool
+    ) throws -> NatePluginInstallation {
+        let lease = try inventoryLease(permit: permit)
+        defer {
+            lease.release()
+        }
+        return try readInstallation(id, permit: permit)
+    }
+
+    /// 业务作用：在安装资格内核对当前目标文件或确认缺失时的目录身份。
+    /// 参数说明:
+    /// - id: 待读取的插件全局标识。
+    /// - permit: 本次读取仍有效的权限。
+    /// 返回：完整目标凭据，目录在检查期间发生变化时拒绝。
+    private func readInstallation(
+        _ id: String,
+        permit: @escaping @Sendable () -> Bool
+    ) throws -> NatePluginInstallation {
+        guard NatePluginPackage.isManifestIdentifier(id) else {
+            throw NateError.message("插件全局标识无效。")
+        }
+        let parent = directory.deletingLastPathComponent()
+        let parentStamp = try DirectoryContents.observe(root: parent, directory: parent, permit: permit)
+        let exists = try openRoot(create: false, permit: permit)
+        let scope = exists ? directory : parent
+        let before =
+            exists
+            ? try DirectoryContents.observe(root: scope, directory: scope, permit: permit) : parentStamp
+        let slot = exists ? try readSlot(id, permit: permit) : nil
+        guard before == (try DirectoryContents.observe(root: scope, directory: scope, permit: permit)) else {
+            throw NateError.message("插件目录在读取期间改变，请刷新。")
+        }
+        return NatePluginInstallation(
+            installed: slot?.plugin,
+            directory: directory,
+            id: id,
+            baseline: slot?.baseline,
+            absence: slot == nil ? before : nil
+        )
+    }
+
+    /// 业务作用：立即安装的调用者先固定当前目标，既有已安装凭据仍需相符。
     /// 参数说明:
     /// - selected: 用户确认且已校验签名的原包。
-    /// - replacing: 用户确认覆盖的原安装，首次安装为空。
+    /// - replacing: 当前操作要求覆盖的原安装，首次安装为空。
     /// - permit: 原操作在落盘前仍有效的权限。
-    /// 返回：同步后的新安装证据；原记录已变、同包重复或写入未获确认时失败。
+    /// 返回：同步后的安装记录；原目标变化或容量不足时拒绝。
     public func install(
         _ selected: NatePluginImport,
         replacing: NateInstalledPlugin?,
         permit: @escaping @Sendable () -> Bool
     ) throws -> NateInstalledPlugin {
+        let target = try installation(selected.package.manifest.id, permit: permit)
+        guard target.installed == replacing else {
+            throw NateError.message("插件安装已改变，请刷新后重试。")
+        }
+        return try install(selected, approved: target, permit: permit)
+    }
+
+    /// 业务作用：保留审批时的原目标，以同一次库存资格核对容量并原子发布。
+    /// 参数说明:
+    /// - selected: 用户确认且已校验签名的原包。
+    /// - approved: 用户确认时固定的安装目标凭据。
+    /// - permit: 原操作在落盘前仍有效的权限。
+    /// 返回：同步后的新安装证据；原记录已变、同包重复或写入未获确认时失败。
+    public func install(
+        _ selected: NatePluginImport,
+        approved: NatePluginInstallation,
+        permit: @escaping @Sendable () -> Bool
+    ) throws -> NateInstalledPlugin {
         let id = selected.package.manifest.id
-        _ = try openRoot(create: true, permit: permit)
-        let current = try readSlot(id, permit: permit)
-        // 对已经更新、重新安装或被外部替换的文件，旧确认不能覆盖新的安装。
-        guard current?.plugin == replacing, current?.plugin?.digest != selected.digest else {
+        let lease = try inventoryLease(permit: permit)
+        defer {
+            lease.release()
+        }
+        // 先取得库存资格再复验，其他安装和卸载不能在确认容量后抢先消费同一名额。
+        guard try readInstallation(id, permit: permit) == approved,
+            approved.installed?.digest != selected.digest
+        else {
             throw NateError.message("插件安装已改变或已安装同一原包，请刷新后重试。")
         }
+        if approved.installed == nil, try readInventory(permit: permit).plugins.count >= Self.maximumInstalled
+        {
+            throw NateError.message("最多可安装 \(Self.maximumInstalled) 个活动插件，请先卸载不再使用的插件。")
+        }
+        // 统计期间外部清理可能回收卸载记录，空位置也不能让旧审批重新生效。
+        guard try readInstallation(id, permit: permit) == approved else {
+            throw NateError.message("插件安装已改变，请刷新后重试。")
+        }
+        _ = try openRoot(create: true, permit: permit)
         var archive = Self.marker
         archive.append(contentsOf: selected.digest.utf8)
         archive.append(selected.bytes)
-        let baseline = try publish(archive, id: id, expected: current?.baseline, permit: permit)
+        let baseline = try publish(archive, id: id, expected: approved.baseline, permit: permit)
         return NateInstalledPlugin(
             manifest: selected.package.manifest,
             digest: selected.digest,
@@ -145,11 +267,27 @@ public struct NatePluginStore: Sendable {
     /// 返回：同步完成后该位置不再有可执行内容，原证据改变时拒绝。
     public func uninstall(_ plugin: NateInstalledPlugin, permit: @escaping @Sendable () -> Bool) throws {
         let id = plugin.manifest.id
+        let lease = try inventoryLease(permit: permit)
+        defer {
+            lease.release()
+        }
         guard try installed(id, permit: permit) == plugin else {
             throw NateError.message("插件安装已改变，请刷新后再卸载。")
         }
         // 保留只有格式标记的卸载状态可复用原子写盘流程，任何中间失败都不会开启另一份程序。
         _ = try publish(Self.marker, id: id, expected: plugin.baseline, permit: permit)
+    }
+
+    /// 业务作用：同一应用实例内串行化插件库存和写盘，刷新只读取前一笔或后一笔的完整状态。
+    /// 参数说明:
+    /// - permit: 等待资格期间的取消条件。
+    /// 返回：具有三十秒等待预算的独占目录资格；取消或超时时失败。
+    private func inventoryLease(permit: @Sendable () -> Bool) throws -> RecoveryStorageLease {
+        try RecoveryStorageLease(
+            directory: directory,
+            deadline: .now.advanced(by: .seconds(30)),
+            permit: permit
+        )
     }
 
     /// 业务作用：运行权限仅来自原批准的当前磁盘记录，外部改写、更新和卸载不继承旧选择。
