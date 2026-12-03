@@ -141,10 +141,10 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：以磁盘为准刷新可运行库存，不能把既有内存清单作为新的安装证据。
+    /// 业务作用：以磁盘为准刷新可运行库存，读取未完成时提供继续入口并保留已有完整清单。
     /// 参数说明:
     /// - completed: 已经确认完成的管理动作，刷新失败时仍保留该状态。
-    /// 返回：有效条目与问题状态显示在当前管理窗口，旧预览失效。
+    /// 返回：显示完整库存或本轮回收进展，旧预览失效，超时后的既有选择仍须通过原运行复验。
     func refreshNativePlugins(completed: String? = nil) {
         guard let panel = nativePlugins.panel, let store = nativePluginStore(in: panel) else {
             return
@@ -153,18 +153,29 @@ extension ApplicationController {
         panel.showResult("", replacement: false)
         performNativePluginWork(
             in: panel,
-            message: [completed, "正在读取已安装插件。"].compactMap(\.self).joined(separator: " ")
-        ) {
-            token in
-            try store.inventory {
-                !token.isCancelled
+            message: [completed, "正在读取已安装插件。"].compactMap(\.self).joined(separator: " "),
+            work: { token -> Result<NatePluginInventory, NatePluginInventoryTimeout> in
+                do {
+                    return .success(try store.inventory { !token.isCancelled })
+                }
+                catch let timeout as NatePluginInventoryTimeout {
+                    return .failure(timeout)
+                }
             }
-        } done: { value in
-            let summary = value.plugins.isEmpty ? "尚未安装插件。" : "已安装 \(value.plugins.count) 个插件。"
-            panel.show(
-                value.plugins,
-                message: ([completed ?? summary] + value.warnings).joined(separator: "\n")
-            )
+        ) { result in
+            switch result {
+            case .success(let value):
+                let summary = value.plugins.isEmpty ? "尚未安装插件。" : "已安装 \(value.plugins.count) 个插件。"
+                var messages = [completed ?? summary]
+                if value.reclaimedHistory > 0 {
+                    messages.append("已清理 \(value.reclaimedHistory) 条旧卸载记录。")
+                }
+                panel.show(value.plugins, message: (messages + value.warnings).joined(separator: "\n"))
+            case .failure(let timeout):
+                // 超时只报告已经完成的维护，原列表和运行入口保留，实际执行仍须重新核对磁盘证据。
+                panel.status.stringValue = [completed, timeout.localizedDescription].compactMap(\.self)
+                    .joined(separator: " ")
+            }
         }
     }
 

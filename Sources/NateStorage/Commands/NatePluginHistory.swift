@@ -46,22 +46,22 @@ enum NatePluginHistory {
     /// - entries: 已完整核对标记字节的登记及其原状态。
     /// - directory: 当前复验后仍属于原插件仓库的目录描述符。
     /// - permit: 本次清理仍获准的条件。
-    /// 返回：尽量释放历史文件；取消、目录内容改变或失败时可由下次库存读取继续。
+    /// 返回：本轮已移除的历史文件数，剩余条目可由下次库存读取继续回收。
     static func compact(
         _ entries: [NatePluginHistoryEntry],
         in directory: Int32,
         permit: @Sendable () -> Bool
-    ) {
+    ) -> Int {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        var removed = false
+        var removed = 0
         defer {
-            if removed {
+            if removed > 0 {
                 _ = fsync(directory)
             }
         }
         for entry in entries {
             guard permit(), ContinuousClock.now < deadline else {
-                return
+                break
             }
             var current = stat()
             // 发布后的卸载标记本身已持久化；只有同一普通文件仍在原处时才尝试回收，重试也不触及活动记录。
@@ -72,8 +72,9 @@ enum NatePluginHistory {
                 continue
             }
             if unlinkat(directory, entry.name, 0) == 0 {
-                removed = true
+                removed += 1
             }
         }
+        return removed
     }
 }

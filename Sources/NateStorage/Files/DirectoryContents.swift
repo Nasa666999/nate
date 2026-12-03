@@ -28,6 +28,10 @@ public struct DirectoryContents: Sendable {
     public let entries: [DirectoryEntry]
     public let stamp: DirectoryStamp
 
+    struct EnumerationTimeout: Error {
+        let seconds: Int
+    }
+
     /// 业务作用：按需读取目录树的一层，不展开子目录、符号链接、隐藏项或应用包。
     /// 参数说明:
     /// - root: 用户明确选择的工作区根目录。
@@ -43,8 +47,16 @@ public struct DirectoryContents: Sendable {
             true
         }
     ) throws -> DirectoryContents {
-        try readFiltered(root: root, directory: directory, limit: limit, permit: permit) { _, _, _ in
-            true
+        do {
+            return try readFiltered(root: root, directory: directory, limit: limit, permit: permit) {
+                _,
+                _,
+                _ in
+                true
+            }
+        }
+        catch let timeout as EnumerationTimeout {
+            throw NateError.message("目录单层枚举与排序超过 \(timeout.seconds) 秒，请缩小目录范围。")
         }
     }
 
@@ -56,7 +68,7 @@ public struct DirectoryContents: Sendable {
     /// - maximumSeconds: 完整枚举与排序共用的秒数预算。
     /// - permit: 本次整个读取期间继续有效的资格。
     /// - includes: 在打开的父目录内按条目名称与原元数据筛选的同步判断。
-    /// 返回：当前稳定目录内完整的匹配项；失权、竞争或容量不足时拒绝部分结果。
+    /// 返回：当前稳定目录内完整的匹配项，失权、竞争或容量不足时拒绝部分结果，超时由调用方按业务反馈。
     static func readFiltered(
         root: URL,
         directory: URL,
@@ -266,7 +278,7 @@ public struct DirectoryContents: Sendable {
     /// 参数说明:
     /// - permit: 当前请求许可。
     /// - deadline: 本层计算的共同截止时刻。
-    /// - maximumSeconds: 用户可见的本次枚举预算。
+    /// - maximumSeconds: 失败时交给调用方的本次枚举预算。
     /// 返回：仍获准且未超时则继续，否则明确取消或失败，不发布部分条目。
     private static func checkpoint(
         _ permit: @Sendable () -> Bool,
@@ -275,7 +287,7 @@ public struct DirectoryContents: Sendable {
     ) throws {
         try check(permit)
         guard ContinuousClock.now < deadline else {
-            throw NateError.message("目录单层枚举与排序超过 \(maximumSeconds) 秒，请缩小目录范围。")
+            throw EnumerationTimeout(seconds: maximumSeconds)
         }
     }
 

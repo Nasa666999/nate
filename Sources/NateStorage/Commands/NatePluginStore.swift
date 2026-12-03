@@ -18,6 +18,23 @@ public struct NateInstalledPlugin: Sendable, Equatable {
 public struct NatePluginInventory: Sendable {
     public let plugins: [NateInstalledPlugin]
     public let warnings: [String]
+    public let reclaimedHistory: Int
+}
+
+public struct NatePluginInventoryTimeout: LocalizedError, Sendable {
+    public let seconds: Int
+    public let reclaimedHistory: Int
+
+    /// 业务作用：固定插件库存达到本轮读取时限时，反馈本轮确实完成的维护及可继续的入口。
+    /// 参数说明: 无。
+    /// 返回：包含实际回收数量和刷新动作的错误提示，普通超时不宣称已经回收。
+    public var errorDescription: String? {
+        let retry = "请在插件管理器点击“刷新”继续读取。"
+        if reclaimedHistory > 0 {
+            return "本次读取超过 \(seconds) 秒，已清理 \(reclaimedHistory) 条旧卸载记录。" + retry
+        }
+        return "插件库存读取超过 \(seconds) 秒。" + retry
+    }
 }
 
 public struct NatePluginInstallation: Sendable, Equatable {
@@ -69,7 +86,7 @@ public struct NatePluginStore: Sendable {
     /// 业务作用：以受保护的固定路径读取真实已安装命令，损坏的记录逐项停用。
     /// 参数说明:
     /// - permit: 本次库存刷新资格。
-    /// 返回：可识别的安装列表和逐项警告，目录级错误或取消整体拒绝。
+    /// 返回：完整安装列表、逐项警告与实际历史回收数量。超时报告已回收数量，不返回部分安装列表。
     public func inventory(permit: @escaping @Sendable () -> Bool) throws -> NatePluginInventory {
         let lease = try inventoryLease(permit: permit)
         defer {
@@ -82,24 +99,58 @@ public struct NatePluginStore: Sendable {
     /// 参数说明:
     /// - compactingHistory: 刷新库存时允许回收已验证的历史标记，安装的容量检查保持原审批证据。
     /// - permit: 查询、安装或刷新本轮仍有效的资格。
-    /// 返回：可运行的安装和逐项警告，目录变化导致整体拒绝。
+    /// 返回：完整安装结果及已回收的历史数量。超时携带当轮进展，目录变化或取消拒绝发布。
     private func readInventory(
         compactingHistory: Bool = false,
         permit: @escaping @Sendable () -> Bool
     ) throws -> NatePluginInventory {
         guard try openRoot(create: false, permit: permit) else {
-            return NatePluginInventory(plugins: [], warnings: [])
+            return NatePluginInventory(plugins: [], warnings: [], reclaimedHistory: 0)
         }
         let original =
             compactingHistory
             ? try DirectoryContents.observe(root: directory, directory: directory, permit: permit) : nil
         var history: [NatePluginHistoryEntry] = []
-        defer {
-            if let original, !history.isEmpty {
-                // 即使目录扫描未完成，已核对的历史条目也能分批回收，下次读取从较小的目录继续。
-                compactHistory(history, original: original, permit: permit)
+        let result = Result {
+            try scanInventory(permit: permit) { entry in
+                if original != nil, history.count < NatePluginHistory.maximumCompactionEntries {
+                    history.append(entry)
+                }
             }
         }
+        // 完整性复验先于回收，避免清理自身使扫描失效。未读完时只回收已核对的历史，不发布部分清单。
+        let reclaimedHistory: Int
+        if let original, !history.isEmpty {
+            reclaimedHistory = compactHistory(history, original: original, permit: permit)
+        }
+        else {
+            reclaimedHistory = 0
+        }
+        guard permit() else {
+            throw CancellationError()
+        }
+        do {
+            let (plugins, warnings) = try result.get()
+            return NatePluginInventory(
+                plugins: plugins,
+                warnings: warnings,
+                reclaimedHistory: reclaimedHistory
+            )
+        }
+        catch let timeout as DirectoryContents.EnumerationTimeout {
+            throw NatePluginInventoryTimeout(seconds: timeout.seconds, reclaimedHistory: reclaimedHistory)
+        }
+    }
+
+    /// 业务作用：在清理前完整验证活动安装，区分可回收的旧标记和须反馈的损坏登记。
+    /// 参数说明:
+    /// - permit: 本轮读取仍有效的资格。
+    /// - rememberHistory: 记录已完整核对的历史标记，由调用方决定是否收集。
+    /// 返回：稳定目录中的活动安装与逐项告警，扫描或复验失败时整体拒绝。
+    private func scanInventory(
+        permit: @escaping @Sendable () -> Bool,
+        rememberHistory: (NatePluginHistoryEntry) -> Void
+    ) throws -> ([NateInstalledPlugin], [String]) {
         let contents = try DirectoryContents.readFiltered(
             root: directory,
             directory: directory,
@@ -118,9 +169,7 @@ public struct NatePluginStore: Sendable {
                 // 同长度的损坏登记仍交给常规校验，用户能看到具体告警。
                 return true
             }
-            if compactingHistory, history.count < NatePluginHistory.maximumCompactionEntries {
-                history.append(NatePluginHistoryEntry(name: name, metadata: metadata))
-            }
+            rememberHistory(NatePluginHistoryEntry(name: name, metadata: metadata))
             return false
         }
         var plugins: [NateInstalledPlugin] = []
@@ -145,7 +194,7 @@ public struct NatePluginStore: Sendable {
         else {
             throw NateError.message("插件目录在读取期间改变，请刷新。")
         }
-        return NatePluginInventory(plugins: plugins, warnings: warnings)
+        return (plugins, warnings)
     }
 
     /// 业务作用：获取确认时实际安装的原记录，避免同标识更新借用过期界面授权。
@@ -299,7 +348,7 @@ public struct NatePluginStore: Sendable {
         else {
             return
         }
-        NatePluginHistory.compact(
+        _ = NatePluginHistory.compact(
             [NatePluginHistoryEntry(name: name, metadata: metadata)],
             in: descriptor,
             permit: permit
@@ -311,14 +360,14 @@ public struct NatePluginStore: Sendable {
     /// - entries: 本轮已核对的卸载标记与文件状态。
     /// - original: 本轮读取前的原目录身份。
     /// - permit: 本轮操作仍有清理资格的条件。
-    /// 返回：可以重试的历史清理，活动登记仍按其独立基线管理。
+    /// 返回：回收了多少原标记。目录改向或失去资格时不继续回收，活动登记仍按其独立基线管理。
     private func compactHistory(
         _ entries: [NatePluginHistoryEntry],
         original: DirectoryStamp,
         permit: @Sendable () -> Bool
-    ) {
+    ) -> Int {
         guard let descriptor = try? openRootDescriptor(create: false, permit: permit) else {
-            return
+            return 0
         }
         defer {
             Darwin.close(descriptor)
@@ -326,9 +375,9 @@ public struct NatePluginStore: Sendable {
         guard let current = try? DirectoryContents.stamp(descriptor),
             current.identifiesSameDirectory(as: original)
         else {
-            return
+            return 0
         }
-        NatePluginHistory.compact(entries, in: descriptor, permit: permit)
+        return NatePluginHistory.compact(entries, in: descriptor, permit: permit)
     }
 
     /// 业务作用：同一应用实例内串行化插件库存和写盘，刷新只读取前一笔或后一笔的完整状态。
