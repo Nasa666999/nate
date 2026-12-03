@@ -38,6 +38,7 @@ final class DirectoryWorkspaceController {
     private var generation = UUID()
     private var records: [Data: WorkspaceDirectoryRecord] = [:]
     private var requests: [Data: WorkspaceDirectoryRead] = [:]
+    private var refreshTask: Task<Void, Never>?
     private var monitor: Task<Void, Never>?
     private var automaticMonitoring: Bool
     private(set) var openTask: Task<Void, Never>?
@@ -400,16 +401,58 @@ final class DirectoryWorkspaceController {
         }
     }
 
-    /// 业务作用：显式刷新当前已读取目录，不递归发现尚未展开的子目录。
-    /// 参数说明: 无。
-    /// 返回：现有节点分别排队复验，目录未选择时无副作用。
-    func refresh() {
+    /// 业务作用：复验已读取目录，手动刷新还会在名额释放后重试仍展开的节点。
+    /// 参数说明:
+    /// - retryExpanded: 用户明确刷新时允许重试已展开但尚未获得读取名额的目录。
+    /// 返回：现有节点分别排队复验，当次展开意图可在容量内继续，未展开的新节点不读取。
+    func refresh(retryExpanded: Bool = true) {
         if awaitingConnection {
             connectRestoredSidebar()
             return
         }
+        guard let window, application?.closing == false else {
+            return
+        }
+        refreshTask?.cancel()
+        refreshTask = nil
         for record in Array(records.values) {
             load(record.url.path)
+        }
+        guard retryExpanded else {
+            return
+        }
+        let pending = window.directoryPanel.expandedDirectories.filter {
+            records[Data($0.utf8)] == nil && window.directoryPanel.isVisibleExpandedDirectory($0)
+        }
+        guard !pending.isEmpty else {
+            return
+        }
+        let reads = requests.values.map(\.task)
+        let generation = generation
+        refreshTask = Task { [weak self, weak window] in
+            // 让本轮原目录先更新并释放已移出的记录，再用释放的名额响应同次手动刷新。
+            for read in reads {
+                await read.value
+                guard !Task.isCancelled else {
+                    return
+                }
+            }
+            // 换根、关闭或收起节点会撤回原展开意图，等待结束后只重试两次都处于展开状态的节点。
+            guard !Task.isCancelled, let self, let window, self.generation == generation,
+                self.application?.closing == false
+            else {
+                return
+            }
+            self.refreshTask = nil
+            let available =
+                SidebarDirectorySnapshot.maximumDescendants
+                - self.records.values.lazy.filter({ !$0.isRoot }).count
+            let retry = pending.lazy.filter {
+                self.records[Data($0.utf8)] == nil && window.directoryPanel.isVisibleExpandedDirectory($0)
+            }
+            for path in Array(retry.prefix(available)) {
+                self.load(path)
+            }
         }
     }
 
@@ -536,6 +579,8 @@ final class DirectoryWorkspaceController {
         // 请求身份先失效，随后才取消线程等待，已返回但等待主执行域的清单同样不能发布。
         generation = UUID()
         cancelOpen()
+        refreshTask?.cancel()
+        refreshTask = nil
         monitor?.cancel()
         monitor = nil
         for request in requests.values {
@@ -553,7 +598,7 @@ final class DirectoryWorkspaceController {
         guard automaticMonitoring, root != nil, !awaitingConnection, application?.closing == false else {
             return
         }
-        refresh()
+        refresh(retryExpanded: false)
         beginMonitoring()
     }
 

@@ -195,6 +195,17 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
         }
     }
 
+    /// 业务作用：刷新重试只承接仍显示为展开的目录，收起祖先后隐藏的后代不重新申请读取名额。
+    /// 参数说明:
+    /// - path: 本轮手动刷新准备重试的原路径。
+    /// 返回：节点仍在可达树行且处于展开状态时为真。
+    public func isVisibleExpandedDirectory(_ path: String) -> Bool {
+        guard let node = nodes[Data(path.utf8)], node.isDirectory else {
+            return false
+        }
+        return outline.isItemExpanded(node) && outline.row(forItem: node) >= 0
+    }
+
     /// 业务作用：为侧栏恢复捕获当前实际选择，不读取文件内容或取得打开权。
     /// 参数说明: 无。
     /// 返回：当前选中条目的完整原路径，没有有效选择时为空。
