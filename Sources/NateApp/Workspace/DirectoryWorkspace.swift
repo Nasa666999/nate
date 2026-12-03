@@ -7,6 +7,7 @@ import NateUI
 private struct WorkspaceDirectoryRecord {
     let url: URL
     let root: URL
+    let isRoot: Bool
     var stamp: DirectoryStamp?
 }
 
@@ -18,7 +19,7 @@ private struct WorkspaceDirectoryRead {
 
 @MainActor
 final class DirectoryWorkspaceController {
-    static let maximumRoots = 64
+    static let maximumRoots = SidebarDirectorySnapshot.maximumRoots
     weak var application: ApplicationController?
     weak var window: EditorWindow?
     private let io = IOExecutor(
@@ -64,7 +65,9 @@ final class DirectoryWorkspaceController {
         return SidebarDirectorySnapshot(
             root: root.path,
             additionalRoots: roots.count > 1 ? roots.dropFirst().map(\.path) : nil,
-            expanded: window.directoryPanel.expandedDirectories,
+            expanded: window.directoryPanel.expandedDirectories.filter {
+                records[Data($0.utf8)] != nil
+            },
             selected: window.directoryPanel.selectedPath
         )
     }
@@ -294,9 +297,14 @@ final class DirectoryWorkspaceController {
             }
             return
         }
-        // 展开目录数同时限制观察与队列占用，不能让巨大目录树持续增加后台任务。
-        guard records[key] != nil || records.count < 64 else {
-            window.directoryPanel.fail(path, message: "最多同时读取并观察 64 个目录，请重新选择较小根目录。")
+        let isRoot = path.utf8.elementsEqual(root.path.utf8)
+        // 根的首层读取与下级展开各有额度，全部根已连接时仍可浏览子树。
+        guard
+            isRoot || records[key] != nil
+                || records.values.lazy.filter({ !$0.isRoot }).count
+                    < SidebarDirectorySnapshot.maximumDescendants
+        else {
+            window.directoryPanel.fail(path, message: "最多同时读取并观察 64 个下级目录，请重新选择较小目录范围。")
             return
         }
         let url = URL(
@@ -308,6 +316,7 @@ final class DirectoryWorkspaceController {
             ?? WorkspaceDirectoryRecord(
                 url: url,
                 root: root,
+                isRoot: isRoot,
                 stamp: nil
             )
         let generation = generation

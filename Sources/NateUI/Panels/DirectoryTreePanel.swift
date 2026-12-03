@@ -1,4 +1,5 @@
 import AppKit
+import NateStorage
 
 public struct DirectoryTreeEntry: Sendable {
     public let path: String
@@ -203,11 +204,11 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
 
     /// 业务作用：用户继续读取后逐层还原已有目录节点，缺席路径等待其父清单而不从归档直接创建磁盘条目。
     /// 参数说明:
-    /// - expanded: 已验证属于原根的至多 64 个待展开路径。
+    /// - expanded: 已验证的根行与至多 64 个待展开下级目录。
     /// - selected: 原根内待选择条目的完整原路径。
     /// 返回：所有意图均已有真实节点时为真；缺席节点保持未应用，原生展开仍经统一异步读取入口。
     @discardableResult public func restoreTreeState(expanded: [String], selected: String?) -> Bool {
-        guard expanded.count <= 64 else {
+        guard expanded.count <= roots.count + SidebarDirectorySnapshot.maximumDescendants else {
             return false
         }
         var complete = true

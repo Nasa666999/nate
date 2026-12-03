@@ -95,6 +95,9 @@ public struct SidebarProjectSnapshot: Codable, Sendable, Equatable {
 }
 
 public struct SidebarDirectorySnapshot: Codable, Sendable, Equatable {
+    public static let maximumRoots = 64
+    public static let maximumDescendants = 64
+
     public var root: String
     public var additionalRoots: [String]?
     public var expanded: [String]
@@ -111,7 +114,7 @@ public struct SidebarDirectorySnapshot: Codable, Sendable, Equatable {
     /// 参数说明:
     /// - root: 原目录工作区的第一个绝对根路径。
     /// - additionalRoots: 原顺序的其它绝对根路径。
-    /// - expanded: 任一原根内已展开的至多 64 个目录。
+    /// - expanded: 已展开的根行及至多 64 个下级目录。
     /// - selected: 任一原根内当前选中的目录或文件。
     /// 返回：没有文件描述符和观察任务的纯路径快照。
     public init(
@@ -150,17 +153,27 @@ public struct SidebarDirectorySnapshot: Codable, Sendable, Equatable {
     /// 返回：根、选择、展开数量及原字节层级均合法时通过，否则整份侧栏归档失败。
     public func validate() throws {
         let roots = roots
-        guard roots.count <= 64, Set(roots.map({ Data($0.utf8) })).count == roots.count else {
+        let rootPaths = Set(
+            roots.map {
+                Data($0.utf8)
+            }
+        )
+        guard roots.count <= Self.maximumRoots, rootPaths.count == roots.count else {
             throw NateError.message("目录恢复根重复或超过 64 项。")
         }
-        guard expanded.count <= 64,
-            Set(
-                expanded.map {
-                    Data($0.utf8)
-                }
-            ).count == expanded.count
+        guard expanded.count <= roots.count + Self.maximumDescendants else {
+            throw NateError.message("目录恢复展开状态超过根行及下级目录的总额度。")
+        }
+        let expandedPaths = Set(
+            expanded.map {
+                Data($0.utf8)
+            }
+        )
+        // 根行与下级目录使用独立额度，满根工作区仍须保留子树的真实展开状态。
+        guard expandedPaths.count == expanded.count,
+            expandedPaths.subtracting(rootPaths).count <= Self.maximumDescendants
         else {
-            throw NateError.message("目录恢复展开状态重复或超过 64 项。")
+            throw NateError.message("目录恢复展开状态重复，或下级目录超过 64 项。")
         }
         for root in roots {
             try SidebarRecoveryState.validatePath(root)
@@ -172,11 +185,6 @@ public struct SidebarDirectorySnapshot: Codable, Sendable, Equatable {
         let prefixes = roots.map {
             Data(($0 == "/" ? $0 : $0 + "/").utf8)
         }
-        let rootPaths = Set(
-            roots.map {
-                Data($0.utf8)
-            }
-        )
         for path in expanded
             + (selected.map {
                 [$0]
