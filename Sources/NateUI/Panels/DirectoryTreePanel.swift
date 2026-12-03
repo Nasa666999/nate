@@ -71,7 +71,7 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
     public var onUserInteraction: (() -> Void)?
     private let outline = DirectoryOutlineView()
     private let state = NSTextField(labelWithString: "请选择目录工作区。")
-    private var root: DirectoryTreeNode?
+    private var roots: [DirectoryTreeNode] = []
     private var nodes: [Data: DirectoryTreeNode] = [:]
 
     /// 业务作用：建立独立目录侧栏，树表仅发出读取和打开意图，结果面板继续保留原有内容。
@@ -157,15 +157,28 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
     /// - restored: 是否只恢复待连接展示，不暗示已经开始读取。
     /// 返回：只显示一个待展开根节点，恢复状态提示由用户继续读取，不移动正文焦点或清除结果面板。
     public func setRoot(_ path: String, restored: Bool = false) {
-        let node = DirectoryTreeNode(
-            path: path,
-            isDirectory: true
-        )
-        root = node
-        nodes = [Data(path.utf8): node]
+        setRoots([path], restored: restored)
+    }
+
+    /// 业务作用：用请求顺序展示每个独立根，先清除上一次工作区的全部节点。
+    /// 参数说明:
+    /// - paths: 本次工作区的有序绝对根路径。
+    /// - restored: 恢复时只显示待连接的根。
+    /// 返回：每个原字节路径只有一个根节点，清单和错误由各根实际读取决定。
+    public func setRoots(_ paths: [String], restored: Bool = false) {
+        nodes.removeAll()
+        roots = paths.compactMap { path in
+            let key = Data(path.utf8)
+            guard nodes[key] == nil else {
+                return nil
+            }
+            let node = DirectoryTreeNode(path: path, isDirectory: true)
+            nodes[key] = node
+            return node
+        }
         outline.reloadData()
         state.stringValue = restored ? "目录已恢复；点击刷新或展开后读取原目录。" : "正在读取目录…"
-        state.toolTip = path
+        state.toolTip = paths.joined(separator: "\n")
     }
 
     /// 业务作用：目录展开状态以原路径字节保存，恢复不把某个旧行号误当成新文件。
@@ -241,7 +254,7 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
     /// 参数说明: 无。
     /// 返回：根与所有行对象释放，侧栏回到未选择目录的状态。
     public func clear() {
-        root = nil
+        roots.removeAll()
         nodes.removeAll()
         outline.reloadData()
         state.stringValue = "请选择目录工作区。"
@@ -280,8 +293,14 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
         }
         let clip = outline.enclosingScrollView?.contentView
         let viewport = clip?.bounds
+        let rootPaths = Set(
+            roots.map {
+                Data($0.path.utf8)
+            }
+        )
         var next: [DirectoryTreeNode] = []
-        for entry in entries {
+        // 同时请求祖先和后代时，后代显式根只在根层出现，避免一个节点同时归属两个父行。
+        for entry in entries where !rootPaths.contains(Data(entry.path.utf8)) {
             if let existing = nodes[Data(entry.path.utf8)], existing.isDirectory == entry.isDirectory {
                 next.append(existing)
             }
@@ -305,7 +324,7 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
                 collect(child)
             }
         }
-        if let root {
+        for root in roots {
             collect(root)
         }
         // 先验证整个候选集合，再发布节点与展开状态，容量不足不能留下部分目录树。
@@ -322,7 +341,7 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
         parent.failureMessage = nil
         nodes = rebuilt
         outline.reloadItem(parent, reloadChildren: true)
-        if parent === root && firstLoad {
+        if rootPaths.contains(parentKey) && firstLoad {
             outline.expandItem(parent)
         }
         // 原生 reload 会保留行号而不保证条目身份，按仍存活的原对象恢复选择，不能选中插入到旧行号的新文件。
@@ -366,12 +385,12 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
     private func updateStatus() {
         let failures = nodes.values.compactMap(\.failureMessage)
         if let first = failures.first {
-            state.stringValue = "\(nodes.count - 1) 项 · \(failures.count) 个目录读取失败"
+            state.stringValue = "\(nodes.count - roots.count) 项 · \(failures.count) 个目录读取失败"
             state.toolTip = first
         }
         else {
-            state.stringValue = "\(nodes.count - 1) 项 · 按需展开 · 自动观察变化"
-            state.toolTip = root?.path
+            state.stringValue = "\(nodes.count - roots.count) 项 · 按需展开 · 自动观察变化"
+            state.toolTip = roots.map(\.path).joined(separator: "\n")
         }
     }
 
@@ -379,9 +398,9 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
     /// 参数说明:
     /// - outlineView: 当前目录树。
     /// - item: 父行对象，空值表示根层。
-    /// 返回：根行或当前已读取的子行数量。
+    /// 返回：根层数量或当前已读取的子行数量。
     public func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        (item as? DirectoryTreeNode)?.children.count ?? (root == nil ? 0 : 1)
+        (item as? DirectoryTreeNode)?.children.count ?? roots.count
     }
 
     /// 业务作用：把原生子行索引映射到稳定展示节点。
@@ -394,10 +413,10 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
         if let item = item as? DirectoryTreeNode {
             return item.children[index]
         }
-        guard let root else {
+        guard roots.indices.contains(index) else {
             return NSNull()
         }
-        return root
+        return roots[index]
     }
 
     /// 业务作用：真实目录在尚未读取时也保留展开箭头，普通文件不显示虚假后代。

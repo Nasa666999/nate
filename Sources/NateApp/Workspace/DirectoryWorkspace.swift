@@ -6,6 +6,7 @@ import NateUI
 
 private struct WorkspaceDirectoryRecord {
     let url: URL
+    let root: URL
     var stamp: DirectoryStamp?
 }
 
@@ -17,6 +18,7 @@ private struct WorkspaceDirectoryRead {
 
 @MainActor
 final class DirectoryWorkspaceController {
+    static let maximumRoots = 64
     weak var application: ApplicationController?
     weak var window: EditorWindow?
     private let io = IOExecutor(
@@ -24,7 +26,14 @@ final class DirectoryWorkspaceController {
         concurrency: 1,
         maximumStalled: 0
     )
-    private(set) var root: URL?
+    private(set) var roots: [URL] = []
+
+    /// 业务作用：原单根入口和有序多根工作区共享首个根的查询语义。
+    /// 参数说明: 无。
+    /// 返回：工作区的首个根，无目录工作区时为空。
+    var root: URL? {
+        roots.first
+    }
     private var generation = UUID()
     private var records: [Data: WorkspaceDirectoryRecord] = [:]
     private var requests: [Data: WorkspaceDirectoryRead] = [:]
@@ -54,6 +63,7 @@ final class DirectoryWorkspaceController {
         }
         return SidebarDirectorySnapshot(
             root: root.path,
+            additionalRoots: roots.count > 1 ? roots.dropFirst().map(\.path) : nil,
             expanded: window.directoryPanel.expandedDirectories,
             selected: window.directoryPanel.selectedPath
         )
@@ -101,10 +111,12 @@ final class DirectoryWorkspaceController {
         }
         pause()
         records.removeAll()
-        root = URL(fileURLWithPath: snapshot.root, isDirectory: true)
+        roots = snapshot.roots.map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        }
         restoredTree = snapshot
         awaitingConnection = true
-        window.directoryPanel.setRoot(snapshot.root, restored: true)
+        window.directoryPanel.setRoots(snapshot.roots, restored: true)
         window.setDirectoryVisible(true, selecting: false)
     }
 
@@ -207,7 +219,23 @@ final class DirectoryWorkspaceController {
     /// - url: 用户明确选择的原始目录 URL。
     /// 返回：合法 URL 成为新根，实际读取失败单独显示；非法 URL 不改变原树。
     func start(_ url: URL) throws {
-        try FileStorage.validateFileURL(url)
+        try start([url])
+    }
+
+    /// 业务作用：一次发布完整有序目录工作区，各根分别读取，单项失败仍保留其余根。
+    /// 参数说明:
+    /// - urls: 用户同批明确请求并按实际身份去重的目录路径。
+    /// 返回：有效请求建立全部根，个别读盘失败由各节点反馈。
+    func start(_ urls: [URL]) throws {
+        guard (1...Self.maximumRoots).contains(urls.count) else {
+            throw NateError.message("目录工作区一次支持 1 至 \(Self.maximumRoots) 个根目录。")
+        }
+        var paths: Set<Data> = []
+        let roots = try urls.compactMap { url -> URL? in
+            try FileStorage.validateFileURL(url)
+            let fixed = url.standardizedFileURL
+            return paths.insert(Data(fixed.path.utf8)).inserted ? fixed : nil
+        }
         guard application?.closing == false, let window else {
             return
         }
@@ -216,12 +244,27 @@ final class DirectoryWorkspaceController {
         records.removeAll()
         restoredTree = nil
         awaitingConnection = false
-        let root = url.standardizedFileURL
-        self.root = root
-        window.directoryPanel.setRoot(root.path)
+        self.roots = roots
+        window.directoryPanel.setRoots(roots.map(\.path))
         window.setDirectoryVisible(true)
-        load(root.path)
+        for root in roots {
+            load(root.path)
+        }
         beginMonitoring()
+    }
+
+    /// 业务作用：每条路径只沿请求中最具体的根获得读取边界，重叠根按各自授权独立读取。
+    /// 参数说明:
+    /// - path: 当前树内的目录路径。
+    /// 返回：匹配的最长原字节根，根之外的路径没有读取资格。
+    private func root(for path: String) -> URL? {
+        roots.filter { root in
+            let rootPath = root.path
+            return path.utf8.elementsEqual(rootPath.utf8)
+                || path.utf8.starts(with: (rootPath == "/" ? rootPath : rootPath + "/").utf8)
+        }.max {
+            $0.path.utf8.count < $1.path.utf8.count
+        }
     }
 
     /// 业务作用：同一目录只保留一个当前读取请求，后台完整清单在复验根、节点和请求后整体发布。
@@ -235,7 +278,7 @@ final class DirectoryWorkspaceController {
             return
         }
         // 目录节点、原根和活动窗口必须仍然存在，移出的路径不能重新排队获取展示权。
-        guard let root, let window, application?.closing == false,
+        guard let root = root(for: path), let window, application?.closing == false,
             window.directoryPanel.containsDirectory(path)
         else {
             return
@@ -264,6 +307,7 @@ final class DirectoryWorkspaceController {
             records[key]
             ?? WorkspaceDirectoryRecord(
                 url: url,
+                root: root,
                 stamp: nil
             )
         let generation = generation
@@ -364,12 +408,14 @@ final class DirectoryWorkspaceController {
     /// 参数说明: 无。
     /// 返回：仍有效的根进入首层读取并建立新观察，退出或缺席窗口时保持待连接状态。
     private func connectRestoredSidebar() {
-        guard awaitingConnection, let root, application?.closing == false, window != nil else {
+        guard awaitingConnection, !roots.isEmpty, application?.closing == false, window != nil else {
             return
         }
         // 继续读取是新的显式用户动作，不能恢复此前已撤销任务的发布身份。
         awaitingConnection = false
-        load(root.path)
+        for root in roots {
+            load(root.path)
+        }
         beginMonitoring()
     }
 
@@ -426,9 +472,6 @@ final class DirectoryWorkspaceController {
     /// - generation: 观察启动时的根请求身份。
     /// 返回：仍有效的变化节点进入读取，迟到观察不重建已关闭目录。
     private func observe(generation: UUID) async {
-        guard let root else {
-            return
-        }
         for (key, record) in Array(records) {
             // 观察跨越了等待边界，退出、换根或取消后不能继续为旧树发起读取。
             guard !Task.isCancelled, automaticMonitoring, self.generation == generation,
@@ -447,7 +490,7 @@ final class DirectoryWorkspaceController {
                 let stamp = try await io.readCancellable {
                     token in
                     try DirectoryContents.observe(
-                        root: root,
+                        root: record.root,
                         directory: record.url,
                         permit: {
                             !token.isCancelled
@@ -511,7 +554,7 @@ final class DirectoryWorkspaceController {
     func stop() {
         // 先撤销所有发布资格，再释放根与行对象，关闭后的异步返回不能重建不可见侧栏。
         pause()
-        root = nil
+        roots.removeAll()
         restoredTree = nil
         awaitingConnection = false
         records.removeAll()

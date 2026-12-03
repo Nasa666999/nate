@@ -96,17 +96,32 @@ public struct SidebarProjectSnapshot: Codable, Sendable, Equatable {
 
 public struct SidebarDirectorySnapshot: Codable, Sendable, Equatable {
     public var root: String
+    public var additionalRoots: [String]?
     public var expanded: [String]
     public var selected: String?
 
+    /// 业务作用：旧单根归档与多根工作区共用有序的恢复入口。
+    /// 参数说明: 无。
+    /// 返回：原顺序的根路径，旧归档只有首个根。
+    public var roots: [String] {
+        [root] + (additionalRoots ?? [])
+    }
+
     /// 业务作用：保留目录根和显示意图，启动恢复只还原待连接树，不自动遍历原目录或挂载网络位置。
     /// 参数说明:
-    /// - root: 原目录工作区的绝对根路径。
-    /// - expanded: 原根内已展开的至多 64 个目录。
-    /// - selected: 原根内当前选中的目录或文件。
+    /// - root: 原目录工作区的第一个绝对根路径。
+    /// - additionalRoots: 原顺序的其它绝对根路径。
+    /// - expanded: 任一原根内已展开的至多 64 个目录。
+    /// - selected: 任一原根内当前选中的目录或文件。
     /// 返回：没有文件描述符和观察任务的纯路径快照。
-    public init(root: String, expanded: [String] = [], selected: String? = nil) {
+    public init(
+        root: String,
+        additionalRoots: [String]? = nil,
+        expanded: [String] = [],
+        selected: String? = nil
+    ) {
         self.root = root
+        self.additionalRoots = additionalRoots
         self.expanded = expanded
         self.selected = selected
     }
@@ -115,9 +130,9 @@ public struct SidebarDirectorySnapshot: Codable, Sendable, Equatable {
     /// 参数说明:
     /// - lhs: 原目录快照。
     /// - rhs: 当前目录快照。
-    /// 返回：根、全部展开路径及可选选择字节一致时为真。
+    /// 返回：有序根、全部展开路径及可选选择字节一致时为真。
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.root.utf8.elementsEqual(rhs.root.utf8)
+        lhs.roots.map { Data($0.utf8) } == rhs.roots.map { Data($0.utf8) }
             && lhs.expanded.count == rhs.expanded.count
             && zip(lhs.expanded, rhs.expanded).allSatisfy {
                 $0.utf8.elementsEqual($1.utf8)
@@ -130,11 +145,14 @@ public struct SidebarDirectorySnapshot: Codable, Sendable, Equatable {
                 }
     }
 
-    /// 业务作用：所有恢复目录意图限制在原根之内，只验证路径数据，不触碰磁盘或解析符号链接。
+    /// 业务作用：所有恢复目录意图限制在请求的原根内，只验证路径数据，不触碰磁盘或解析符号链接。
     /// 参数说明: 无。
     /// 返回：根、选择、展开数量及原字节层级均合法时通过，否则整份侧栏归档失败。
     public func validate() throws {
-        try SidebarRecoveryState.validatePath(root)
+        let roots = roots
+        guard roots.count <= 64, Set(roots.map({ Data($0.utf8) })).count == roots.count else {
+            throw NateError.message("目录恢复根重复或超过 64 项。")
+        }
         guard expanded.count <= 64,
             Set(
                 expanded.map {
@@ -144,19 +162,30 @@ public struct SidebarDirectorySnapshot: Codable, Sendable, Equatable {
         else {
             throw NateError.message("目录恢复展开状态重复或超过 64 项。")
         }
-        let canonicalRoot = URL(fileURLWithPath: root).standardizedFileURL.path
-        guard canonicalRoot.utf8.elementsEqual(root.utf8) else {
-            throw NateError.message("目录恢复根不是规范绝对路径。")
+        for root in roots {
+            try SidebarRecoveryState.validatePath(root)
+            let canonicalRoot = URL(fileURLWithPath: root).standardizedFileURL.path
+            guard canonicalRoot.utf8.elementsEqual(root.utf8) else {
+                throw NateError.message("目录恢复根不是规范绝对路径。")
+            }
         }
-        let prefix = Data((root == "/" ? root : root + "/").utf8)
+        let prefixes = roots.map {
+            Data(($0 == "/" ? $0 : $0 + "/").utf8)
+        }
+        let rootPaths = Set(
+            roots.map {
+                Data($0.utf8)
+            }
+        )
         for path in expanded
             + (selected.map {
                 [$0]
             } ?? [])
         {
             try SidebarRecoveryState.validatePath(path)
+            let bytes = Data(path.utf8)
             guard URL(fileURLWithPath: path).standardizedFileURL.path.utf8.elementsEqual(path.utf8),
-                path.utf8.elementsEqual(root.utf8) || Data(path.utf8).starts(with: prefix)
+                rootPaths.contains(bytes) || prefixes.contains(where: { bytes.starts(with: $0) })
             else {
                 throw NateError.message("目录恢复路径超出原根或含有未消解的层级。")
             }

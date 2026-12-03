@@ -180,20 +180,77 @@ extension ApplicationController {
     /// - targetWindow: 发起目录打开的原窗口，省略时使用当前窗口。
     /// 返回：新根取得目录树展示权，非法 URL 保留原树；文件仅在用户激活时进入统一打开流程。
     func showFolder(_ url: URL, in targetWindow: EditorWindow? = nil) async {
-        let window = targetWindow ?? mainWindow
+        await showFolders([url], in: targetWindow)
+    }
+
+    /// 业务作用：启动目录列表在原选定窗口一次呈现，合法目录按身份去重，保留不可读的各项反馈。
+    /// 参数说明:
+    /// - urls: 用户明确请求的目录，按参数顺序解释。
+    /// - targetWindow: 启动请求原选定的窗口，省略时使用当前编辑窗口。
+    /// 返回：仍有效的请求发布整批目录根，读取期间失权时保留用户后续选择。
+    func showFolders(_ urls: [URL], in targetWindow: EditorWindow? = nil) async {
+        // 退出或被关闭的原窗口没有新目录读取权；后续显式选择会取代等待中的旧请求。
+        guard !closing, let window = targetWindow ?? mainWindow, isWorkspaceWindowAvailable(window) else {
+            return
+        }
+        let request = UUID()
+        directoryWorkspaceRequest = request
+        let previous = directoryWorkspace?.sidebarGeneration
         do {
-            // 退出已固定工作区，不能再建立会打开文件或改变焦点的新目录入口。
-            guard !closing, let window, isWorkspaceWindowAvailable(window) else {
+            let maximum = DirectoryWorkspaceController.maximumRoots
+            let roots = try await readIO.readCancellable { token in
+                var paths: Set<Data> = []
+                var identities: [DirectoryStamp] = []
+                var roots: [URL] = []
+                for url in urls {
+                    try token.check()
+                    try FileStorage.validateFileURL(url)
+                    let original = url.standardizedFileURL
+                    let resolved = original.resolvingSymlinksInPath()
+                    let permit: @Sendable () -> Bool = {
+                        !token.isCancelled
+                    }
+                    let observed = try? DirectoryContents.observe(
+                        root: resolved,
+                        directory: resolved,
+                        permit: permit
+                    )
+                    try token.check()
+                    if let observed {
+                        guard !identities.contains(where: { $0.identifiesSameDirectory(as: observed) }) else {
+                            continue
+                        }
+                        identities.append(observed)
+                    }
+                    let root = observed == nil ? original : resolved
+                    if paths.insert(Data(root.path.utf8)).inserted {
+                        roots.append(root)
+                    }
+                    guard roots.count <= maximum else {
+                        throw NateError.message("目录工作区一次最多显示 \(maximum) 个不同的根目录。")
+                    }
+                }
+                return roots
+            }
+            // 原目录、请求与窗口均须保持有效，后台完成的路径预检不能夺回后来选择的侧栏。
+            guard !closing, !Task.isCancelled, directoryWorkspaceRequest == request,
+                directoryWorkspace?.sidebarGeneration == previous, isWorkspaceWindowAvailable(window)
+            else {
                 return
             }
             if directoryWorkspace?.window !== window {
                 directoryWorkspace?.stop()
                 directoryWorkspace = DirectoryWorkspaceController(application: self, window: window)
             }
-            try directoryWorkspace?.start(url)
+            try directoryWorkspace?.start(roots)
+        }
+        catch is CancellationError {
+            return
         }
         catch {
-            SystemIntegration.alert("目录工作区", error.localizedDescription)
+            if !closing, directoryWorkspaceRequest == request, isWorkspaceWindowAvailable(window) {
+                SystemIntegration.alert("目录工作区", error.localizedDescription)
+            }
         }
     }
 }

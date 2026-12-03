@@ -39,6 +39,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
     }
     var structureTask: Task<Void, Never>?
     var directoryWorkspace: DirectoryWorkspaceController?
+    var directoryWorkspaceRequest = UUID()
     let sidebarRecovery = SidebarRecoveryRuntime()
     let pausedWorkspace = PausedWorkspaceRuntime()
     let multipleSelection = MultipleSelectionRuntime()

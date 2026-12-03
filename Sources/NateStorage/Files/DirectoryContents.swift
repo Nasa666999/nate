@@ -14,6 +14,14 @@ public struct DirectoryStamp: Sendable, Equatable {
     let modifiedNanos: Int
     let changedSeconds: Int
     let changedNanos: Int
+
+    /// 业务作用：同批目录选择按文件系统身份去重，保留首次请求的顺序。
+    /// 参数说明:
+    /// - other: 同批另一条目录路径的实际观察。
+    /// 返回：两个观察指向同一设备和目录节点时为真，目录时间变化不影响身份。
+    public func identifiesSameDirectory(as other: Self) -> Bool {
+        device == other.device && inode == other.inode
+    }
 }
 
 public struct DirectoryContents: Sendable {

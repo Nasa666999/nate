@@ -175,8 +175,8 @@ extension ApplicationController {
             if let session = arguments.session {
                 await loadSession(session, placement: placement)
             }
-            if let folder = arguments.folders.first, let window = placement.prepareWindow(using: self) {
-                await showFolder(folder, in: window)
+            if !arguments.folders.isEmpty, let window = placement.prepareWindow(using: self) {
+                await showFolders(arguments.folders, in: window)
             }
             refreshUI()
             return !placement.needsWindow && isWorkspaceWindowAvailable(placement.window)
