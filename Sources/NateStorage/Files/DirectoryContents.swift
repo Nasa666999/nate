@@ -43,7 +43,7 @@ public struct DirectoryContents: Sendable {
             true
         }
     ) throws -> DirectoryContents {
-        try readFiltered(root: root, directory: directory, limit: limit, permit: permit) { _, _ in
+        try readFiltered(root: root, directory: directory, limit: limit, permit: permit) { _, _, _ in
             true
         }
     }
@@ -53,15 +53,17 @@ public struct DirectoryContents: Sendable {
     /// - root: 本次允许读取的根目录。
     /// - directory: 实际枚举的目录。
     /// - limit: 通过筛选的条目上限。
+    /// - maximumSeconds: 完整枚举与排序共用的秒数预算。
     /// - permit: 本次整个读取期间继续有效的资格。
-    /// - includes: 按稳定目录项及其大小筛选的同步判断。
+    /// - includes: 在打开的父目录内按条目名称与原元数据筛选的同步判断。
     /// 返回：当前稳定目录内完整的匹配项；失权、竞争或容量不足时拒绝部分结果。
     static func readFiltered(
         root: URL,
         directory: URL,
         limit: Int,
+        maximumSeconds: Int = 5,
         permit: @Sendable () -> Bool,
-        includes: (DirectoryEntry, Int64) throws -> Bool
+        includes: (Int32, String, stat) throws -> Bool
     ) throws -> DirectoryContents {
         guard limit > 0, limit <= 20_000 else {
             throw NateError.message("目录条目上限必须介于 1 与 20000。")
@@ -76,10 +78,11 @@ public struct DirectoryContents: Sendable {
             closedir(stream)
         }
         let initial = try stamp(descriptor)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(maximumSeconds))
+        let base = directory.standardizedFileURL
         var entries: [DirectoryEntry] = []
         while true {
-            try checkpoint(permit, deadline: deadline)
+            try checkpoint(permit, deadline: deadline, maximumSeconds: maximumSeconds)
             errno = 0
             guard let entry = readdir(stream) else {
                 guard errno == 0 else {
@@ -107,8 +110,11 @@ public struct DirectoryContents: Sendable {
             if kind != S_IFREG && kind != S_IFDIR || metadata.st_flags & UInt32(UF_HIDDEN) != 0 {
                 continue
             }
+            guard try includes(descriptor, name, metadata) else {
+                continue
+            }
             let isDirectory = kind == S_IFDIR
-            let url = directory.standardizedFileURL.appendingPathComponent(name, isDirectory: isDirectory)
+            let url = base.appendingPathComponent(name, isDirectory: isDirectory)
             if isDirectory, try url.resourceValues(forKeys: [.isPackageKey]).isPackage == true {
                 continue
             }
@@ -116,9 +122,6 @@ public struct DirectoryContents: Sendable {
                 url: url,
                 isDirectory: isDirectory
             )
-            guard try includes(candidate, metadata.st_size) else {
-                continue
-            }
             entries.append(candidate)
             guard entries.count <= limit else {
                 throw NateError.message("目录单层超过 \(limit) 项，未发布部分清单。")
@@ -132,14 +135,14 @@ public struct DirectoryContents: Sendable {
             throw NateError.message("目录在读取期间发生变化，请刷新。")
         }
         let sorted = try entries.sorted {
-            try checkpoint(permit, deadline: deadline)
+            try checkpoint(permit, deadline: deadline, maximumSeconds: maximumSeconds)
             if $0.isDirectory != $1.isDirectory {
                 return $0.isDirectory
             }
             return $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent)
                 == .orderedAscending
         }
-        try checkpoint(permit, deadline: deadline)
+        try checkpoint(permit, deadline: deadline, maximumSeconds: maximumSeconds)
         // 自然排序也跨越了计算时间，发布前再次核对路径身份，不能显示排序期间被替换的旧目录。
         guard initial == (try observe(root: root, directory: directory, permit: permit)) else {
             throw NateError.message("目录在读取期间发生变化，请刷新。")
@@ -263,11 +266,16 @@ public struct DirectoryContents: Sendable {
     /// 参数说明:
     /// - permit: 当前请求许可。
     /// - deadline: 本层计算的共同截止时刻。
+    /// - maximumSeconds: 用户可见的本次枚举预算。
     /// 返回：仍获准且未超时则继续，否则明确取消或失败，不发布部分条目。
-    private static func checkpoint(_ permit: @Sendable () -> Bool, deadline: ContinuousClock.Instant) throws {
+    private static func checkpoint(
+        _ permit: @Sendable () -> Bool,
+        deadline: ContinuousClock.Instant,
+        maximumSeconds: Int
+    ) throws {
         try check(permit)
         guard ContinuousClock.now < deadline else {
-            throw NateError.message("目录单层枚举与排序超过 5 秒，请缩小目录范围。")
+            throw NateError.message("目录单层枚举与排序超过 \(maximumSeconds) 秒，请缩小目录范围。")
         }
     }
 

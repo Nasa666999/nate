@@ -30,7 +30,7 @@ public struct NatePluginInstallation: Sendable, Equatable {
 
 public struct NatePluginStore: Sendable {
     private static let maximumInstalled = 512
-    private static let marker = Data("NATEINST1".utf8)
+    private static let marker = NatePluginHistory.marker
     private static let archivePrefixBytes = marker.count + 64
     private let storage: RecoveryStore
     private let directory: URL
@@ -75,44 +75,53 @@ public struct NatePluginStore: Sendable {
         defer {
             lease.release()
         }
-        return try readInventory(permit: permit)
+        return try readInventory(compactingHistory: true, permit: permit)
     }
 
     /// 业务作用：在同一个库存资格内列出活动安装，旧卸载记录和目录杂项不占用管理额度。
     /// 参数说明:
+    /// - compactingHistory: 刷新库存时允许回收已验证的历史标记，安装的容量检查保持原审批证据。
     /// - permit: 查询、安装或刷新本轮仍有效的资格。
     /// 返回：可运行的安装和逐项警告，目录变化导致整体拒绝。
-    private func readInventory(permit: @escaping @Sendable () -> Bool) throws -> NatePluginInventory {
+    private func readInventory(
+        compactingHistory: Bool = false,
+        permit: @escaping @Sendable () -> Bool
+    ) throws -> NatePluginInventory {
         guard try openRoot(create: false, permit: permit) else {
             return NatePluginInventory(plugins: [], warnings: [])
+        }
+        let original =
+            compactingHistory
+            ? try DirectoryContents.observe(root: directory, directory: directory, permit: permit) : nil
+        var history: [NatePluginHistoryEntry] = []
+        defer {
+            if let original, !history.isEmpty {
+                // 即使目录扫描未完成，已核对的历史条目也能分批回收，下次读取从较小的目录继续。
+                compactHistory(history, original: original, permit: permit)
+            }
         }
         let contents = try DirectoryContents.readFiltered(
             root: directory,
             directory: directory,
             limit: 20_000,
+            maximumSeconds: 15,
             permit: permit
-        ) { entry, size in
-            guard !entry.isDirectory, entry.url.pathExtension == "installed" else {
+        ) { descriptor, name, metadata in
+            let suffix = ".installed"
+            guard metadata.st_mode & S_IFMT == S_IFREG, name.hasSuffix(suffix) else {
                 return false
             }
-            guard size == Self.marker.count else {
+            guard metadata.st_size == Self.marker.count,
+                NatePluginPackage.isManifestIdentifier(String(name.dropLast(suffix.count))),
+                NatePluginHistory.isMarker(name, in: descriptor, observed: metadata)
+            else {
+                // 同长度的损坏登记仍交给常规校验，用户能看到具体告警。
                 return true
             }
-            do {
-                // 只有精确卸载标记才可略过；同长度的损坏登记仍须在管理器反馈。
-                return try storage.readRecoveryFile(
-                    entry.url,
-                    maximumBytes: Self.marker.count,
-                    permit: permit
-                )
-                .data != Self.marker
+            if compactingHistory, history.count < NatePluginHistory.maximumCompactionEntries {
+                history.append(NatePluginHistoryEntry(name: name, metadata: metadata))
             }
-            catch is CancellationError {
-                throw CancellationError()
-            }
-            catch {
-                return true
-            }
+            return false
         }
         var plugins: [NateInstalledPlugin] = []
         var warnings: [String] = []
@@ -274,8 +283,52 @@ public struct NatePluginStore: Sendable {
         guard try installed(id, permit: permit) == plugin else {
             throw NateError.message("插件安装已改变，请刷新后再卸载。")
         }
-        // 保留只有格式标记的卸载状态可复用原子写盘流程，任何中间失败都不会开启另一份程序。
-        _ = try publish(Self.marker, id: id, expected: plugin.baseline, permit: permit)
+        // 先原子发布并同步卸载标记，再尝试移除；崩溃留下的标记没有运行权，后续刷新可继续回收。
+        let marker = try publish(Self.marker, id: id, expected: plugin.baseline, permit: permit)
+        guard let descriptor = try? openRootDescriptor(create: false, permit: permit) else {
+            return
+        }
+        defer {
+            Darwin.close(descriptor)
+        }
+        let name = id + ".installed"
+        var metadata = stat()
+        guard fstatat(descriptor, name, &metadata, AT_SYMLINK_NOFOLLOW) == 0,
+            marker.device == UInt64(bitPattern: Int64(metadata.st_dev)), marker.inode == metadata.st_ino,
+            NatePluginHistory.isMarker(name, in: descriptor, observed: metadata)
+        else {
+            return
+        }
+        NatePluginHistory.compact(
+            [NatePluginHistoryEntry(name: name, metadata: metadata)],
+            in: descriptor,
+            permit: permit
+        )
+    }
+
+    /// 业务作用：在同一库存资格内回收已经读完的旧标记，目录改向时撤销清理资格。
+    /// 参数说明:
+    /// - entries: 本轮已核对的卸载标记与文件状态。
+    /// - original: 本轮读取前的原目录身份。
+    /// - permit: 本轮操作仍有清理资格的条件。
+    /// 返回：可以重试的历史清理，活动登记仍按其独立基线管理。
+    private func compactHistory(
+        _ entries: [NatePluginHistoryEntry],
+        original: DirectoryStamp,
+        permit: @Sendable () -> Bool
+    ) {
+        guard let descriptor = try? openRootDescriptor(create: false, permit: permit) else {
+            return
+        }
+        defer {
+            Darwin.close(descriptor)
+        }
+        guard let current = try? DirectoryContents.stamp(descriptor),
+            current.identifiesSameDirectory(as: original)
+        else {
+            return
+        }
+        NatePluginHistory.compact(entries, in: descriptor, permit: permit)
     }
 
     /// 业务作用：同一应用实例内串行化插件库存和写盘，刷新只读取前一笔或后一笔的完整状态。
@@ -378,6 +431,19 @@ public struct NatePluginStore: Sendable {
     /// - permit: 本次目录操作继续权限。
     /// 返回：具有可信目录时为真，真实不存在时为假，其它情况失败。
     private func openRoot(create: Bool, permit: @Sendable () -> Bool) throws -> Bool {
+        guard let descriptor = try openRootDescriptor(create: create, permit: permit) else {
+            return false
+        }
+        Darwin.close(descriptor)
+        return true
+    }
+
+    /// 业务作用：在真实父目录内打开当前账户的插件目录，为回收操作保留已验证的目录描述符。
+    /// 参数说明:
+    /// - create: 用户批准的安装可建立尚不存在的目录。
+    /// - permit: 本次访问的继续资格。
+    /// 返回：调用者负责关闭的可信目录描述符；仅在确实缺失时返回空。
+    private func openRootDescriptor(create: Bool, permit: @Sendable () -> Bool) throws -> Int32? {
         let parent = try DirectoryContents.openDirectory(
             root: URL(fileURLWithPath: "/", isDirectory: true),
             directory: directory.deletingLastPathComponent(),
@@ -396,19 +462,17 @@ public struct NatePluginStore: Sendable {
         }
         let descriptor = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         if descriptor < 0, !create, errno == ENOENT {
-            return false
+            return nil
         }
         guard descriptor >= 0 else {
             throw NateError.message("插件目录不是可信的本机目录。")
         }
-        defer {
-            Darwin.close(descriptor)
-        }
         var metadata = stat()
         guard fstat(descriptor, &metadata) == 0, metadata.st_uid == geteuid(), metadata.st_mode & 0o077 == 0
         else {
+            Darwin.close(descriptor)
             throw NateError.message("插件目录必须只供当前账户访问。")
         }
-        return true
+        return descriptor
     }
 }
