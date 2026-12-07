@@ -17,7 +17,9 @@ extension TabStrip {
         // 布局改变后旧命中位置不再代表当前目标，原顺序计划不能继续取得界面发布权。
         orderIdentity = UUID()
         for group in stack.arrangedSubviews {
-            ((group as? NSStackView)?.arrangedSubviews.first as? TabButton)?.orderIdentity = orderIdentity
+            let title = (group as? NSStackView)?.arrangedSubviews.first as? TabButton
+            title?.orderIdentity = orderIdentity
+            title?.alignment = mode == .vertical ? .left : .center
         }
         autohidesScrollers = true
         scrollerStyle = .overlay

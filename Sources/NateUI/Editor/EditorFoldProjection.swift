@@ -38,8 +38,9 @@ extension EditorView {
     /// 业务作用：投影变化后恢复可追踪的真实顶行，原顶行被收起时定位到最近可见标题。
     /// 参数说明:
     /// - anchor: 变化前的视口证据，没有滚动容器时为空。
+    /// - asNavigation: 本次调整是否由明确定位触发，普通重排只维护原视口。
     /// 返回：只调整滚动原点，不改变正文、选区和焦点。
-    func restoreViewportAnchor(_ anchor: EditorViewportAnchor?) {
+    func restoreViewportAnchor(_ anchor: EditorViewportAnchor?, asNavigation: Bool = false) {
         guard let anchor, let scroll = enclosingScrollView else {
             return
         }
@@ -53,6 +54,12 @@ extension EditorView {
         if abs(scroll.contentView.bounds.minX - point.x) > 0.5
             || abs(scroll.contentView.bounds.minY - point.y) > 0.5
         {
+            // 恢复排版前的锚点只维护原生视口，不能据此覆盖当前阅读段落。
+            let previousAdjustment = isAdjustingViewportAutomatically
+            isAdjustingViewportAutomatically = previousAdjustment || !asNavigation
+            defer {
+                isAdjustingViewportAutomatically = previousAdjustment
+            }
             scroll.contentView.scroll(to: point)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
@@ -86,7 +93,8 @@ extension EditorView {
                 line: hiddenLines.visibleBeforeOrAt(line),
                 offset: -clip.bounds.height / 2,
                 x: clip.bounds.minX
-            )
+            ),
+            asNavigation: true
         )
     }
 

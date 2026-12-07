@@ -3,6 +3,7 @@ import NateCore
 import NatePlatform
 import NateSearch
 import NateStorage
+import NateUI
 
 extension ApplicationController {
     /// 业务作用：为所有 UI 入口提供唯一语义路由，正文写入统一使用内核事务。
@@ -16,6 +17,29 @@ extension ApplicationController {
             !closing
                 || ["fileTasks", "cancelReads", "cancelExternalCommand", "lastExternalOutput"].contains(id)
         else {
+            return
+        }
+        if let mode = MarkdownPreviewMode(command: id) {
+            if let active, let mainWindow {
+                setMarkdownPreviewMode(mode, for: active, in: mainWindow)
+            }
+            return
+        }
+        if id == "markdownScrollSynchronization" {
+            if let active, let mainWindow, active.supportsMarkdownPreview,
+                active.markdownPreviewMode == .split
+            {
+                active.markdownScrollSynchronization.toggle()
+                if active.markdownScrollSynchronization {
+                    markdownTabPreviews[ObjectIdentifier(mainWindow)]?.sourceScrolled(force: true)
+                }
+                else {
+                    // 停用同步同时撤销所有共享该文档视图中尚未执行的滚动意图。
+                    for preview in markdownTabPreviews.values where preview.document === active {
+                        preview.sourceScrolled()
+                    }
+                }
+            }
             return
         }
         if let command = EditorCommand(rawValue: id),

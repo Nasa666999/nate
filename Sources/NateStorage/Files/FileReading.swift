@@ -49,6 +49,38 @@ extension FileStorage {
         return FileByteSnapshot(data: evidence.data, baseline: evidence.baseline)
     }
 
+    /// 业务作用：从已授权目录内读取被动本地资源，逐段拒绝符号链接及目录之外的路径。
+    /// 参数说明:
+    /// - url: 经过调用方资源规则验证的文件路径。
+    /// - root: 用户明确打开的源文档所属目录。
+    /// - maximumBytes: 单个本地资源允许的字节预算。
+    /// - permit: 读取过程中有效的请求权限。
+    /// 返回：稳定普通文件的完整字节，失权、文件变化、链接或超量时拒绝。
+    public static func readData(
+        _ url: URL,
+        within root: URL,
+        maximumBytes: Int,
+        permit: @Sendable () -> Bool
+    ) throws -> Data {
+        let parent = try DirectoryContents.openDirectory(
+            root: root,
+            directory: url.deletingLastPathComponent(),
+            permit: permit
+        )
+        defer {
+            close(parent)
+        }
+        // 读取与身份复验使用同一个父目录描述符，替换同名路径不能把读取引向其他位置。
+        return try readEvidence(
+            url,
+            collectBytes: true,
+            maximumBytes: maximumBytes,
+            resolvingLinks: false,
+            directory: parent,
+            permit: permit
+        ).data
+    }
+
     /// 业务作用：只保留字节预览所需前缀，同时用有界流式读取确认整个原文件未改变。
     /// 参数说明:
     /// - url: 待展示原字节的目标。

@@ -9,6 +9,7 @@ public struct TabPresentation: Equatable {
     public var dirty: Bool
     public var failed: Bool
     public var readOnly: Bool
+    public var markdownMode: MarkdownPreviewMode?
 
     /// 业务作用：将真实文档状态映射为标签呈现，名称、路径和权限各自保留原含义。
     /// 参数说明:
@@ -20,6 +21,7 @@ public struct TabPresentation: Equatable {
     /// - dirty: 是否待保存。
     /// - failed: 是否存在保存或恢复失败。
     /// - readOnly: 当前缓冲区是否只读。
+    /// - markdownMode: 可预览 Markdown 标签的当前模式，其他标签为空。
     /// 返回：不持有磁盘访问或正文修改资格的独立呈现。
     public init(
         id: UUID,
@@ -29,7 +31,8 @@ public struct TabPresentation: Equatable {
         pinned: Bool,
         dirty: Bool,
         failed: Bool,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        markdownMode: MarkdownPreviewMode? = nil
     ) {
         self.id = id
         self.title = title
@@ -39,6 +42,7 @@ public struct TabPresentation: Equatable {
         self.dirty = dirty
         self.failed = failed
         self.readOnly = readOnly
+        self.markdownMode = markdownMode
     }
 
     /// 业务作用：每种保存、固定和只读状态独立可见，不让固定标记遮住未保存或失败状态。
@@ -56,7 +60,7 @@ public struct TabPresentation: Equatable {
     public static func == (lhs: TabPresentation, rhs: TabPresentation) -> Bool {
         guard lhs.id == rhs.id, lhs.title.utf8.elementsEqual(rhs.title.utf8), lhs.selected == rhs.selected,
             lhs.pinned == rhs.pinned, lhs.dirty == rhs.dirty, lhs.failed == rhs.failed,
-            lhs.readOnly == rhs.readOnly
+            lhs.readOnly == rhs.readOnly, lhs.markdownMode == rhs.markdownMode
         else {
             return false
         }

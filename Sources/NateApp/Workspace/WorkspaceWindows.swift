@@ -130,7 +130,9 @@ extension ApplicationController {
             retireWorkspaceTabGroup(window, preservingIn: destination, survivors: others)
         }
         workspaceWindows = others
-        workspaceTabSwitching.visits.removeValue(forKey: ObjectIdentifier(window))
+        let key = ObjectIdentifier(window)
+        workspaceTabSwitching.visits.removeValue(forKey: key)
+        markdownTabPreviews.removeValue(forKey: key)?.stop()
         if directoryWorkspace?.window === window {
             // 窗口退出前撤销关联目录读取与观察权限，迟到结果不能重建已关闭的侧栏。
             directoryWorkspace?.stop()

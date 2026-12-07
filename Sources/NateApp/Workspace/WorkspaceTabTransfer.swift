@@ -7,6 +7,11 @@ extension ApplicationController {
     /// - window: 即将加入工作区的原生窗口。
     /// 返回：只连接该窗口拥有的标签动作，异步回调不借其他窗口获得发布权。
     func connectWorkspaceTabs(_ window: EditorWindow) {
+        window.onDocumentSidebarResize = { [weak self, weak window] width in
+            if let window {
+                self?.resizeDocumentSidebar(to: width, in: window)
+            }
+        }
         window.onSelect = {
             [weak self, weak window] id in
             guard let window else {
@@ -197,6 +202,12 @@ extension ApplicationController {
         // 退出期间允许任务观察，但标签动作不能另建关闭流程或修改已经固定的恢复元数据。
         guard !closing, isWorkspaceWindowAvailable(window), workspaceTabIDs(in: window).contains(id)
         else {
+            return
+        }
+        if let mode = MarkdownPreviewMode(command: action),
+            let document = documents.first(where: { $0.buffer.id == id })
+        {
+            setMarkdownPreviewMode(mode, for: document, in: window)
             return
         }
         switch action {

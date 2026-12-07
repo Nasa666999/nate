@@ -55,6 +55,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
     let webSearch = WebSearchRuntime()
     let userConfiguration = UserConfigurationRuntime()
     let documentComparison = DocumentComparisonRuntime()
+    var markdownTabPreviews: [ObjectIdentifier: MarkdownTabPreview] = [:]
     let directoryComparison = DirectoryComparisonRuntime()
     let projectPanelStates = [
         ProjectPanelState(),

@@ -104,6 +104,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         textLinks.status
     }
     var observedRevision: UInt64 = 0
+    public internal(set) var isAdjustingViewportAutomatically = false
     var projection = VisualLineMap()
     var layoutMetrics: EditorLayoutMetrics?
     let wideTabLayout = EditorWideTabLayout()
@@ -337,6 +338,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// - reveal: 是否显示当前光标；后台更新不抢视口。
     /// 返回：刷新呈现并向系统报告真实正文变化，不制造编辑或保存状态。
     public func refresh(reveal: Bool = false) {
+        let committedTextChanged = observedRevision != document.revision
+        let previousAdjustment = isAdjustingViewportAutomatically
+        // 展示新修订时对齐光标、裁剪范围和重排仅属于该源码视口，不代表用户定位另一阅读区。
+        isAdjustingViewportAutomatically = previousAdjustment || committedTextChanged || !reveal
+        defer {
+            isAdjustingViewportAutomatically = previousAdjustment
+        }
         synchronizeLargeDocumentPresentation()
         synchronizeBracketContext()
         if reveal || (window?.isKeyWindow == true && window?.firstResponder === self) {
@@ -350,7 +358,6 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         else {
             synchronizeViewSelectionRevision()
         }
-        let committedTextChanged = observedRevision != document.revision
         if committedTextChanged {
             // 临时匹配仅属于原正文，不按普通锚点移动后冒充重新搜索的结果。
             textHighlights.removeAll()
@@ -500,15 +507,21 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         )
     }
 
-    /// 业务作用：主动导航时显示当前选区，后台保存不会调用此入口。
+    /// 业务作用：显示当前选区，显式导航与编辑后自动露出光标具有不同的滚动联动权限。
     /// 参数说明:
     /// - selection: 明确需要显示的真实选区，为空时显示当前主选区。
+    /// - asNavigation: 本次定位是否来自用户导航而非正文呈现。
     /// 返回：有效目标展开遮挡范围并滚动视口，不移动正文光标；非法字节位置保持原视口。
-    public func revealSelection(_ selection: TextSelection? = nil) {
+    public func revealSelection(_ selection: TextSelection? = nil, asNavigation: Bool = true) {
         guard let selection = selection ?? primarySelection,
             document.text.isBoundary(selection.anchor), document.text.isBoundary(selection.head)
         else {
             return
+        }
+        let previousAdjustment = isAdjustingViewportAutomatically
+        isAdjustingViewportAutomatically = previousAdjustment || !asNavigation
+        defer {
+            isAdjustingViewportAutomatically = previousAdjustment
         }
         unfoldSelection(selection)
         let line = document.text.lineNumber(at: selection.head)
@@ -519,7 +532,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 key: wideTabKey(layout.range),
                 selection: selectionGeneration,
                 focus: focusGeneration,
-                viewport: visibleRect.origin
+                viewport: visibleRect.origin,
+                asNavigation: !isAdjustingViewportAutomatically
             )
             return
         }

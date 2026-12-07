@@ -1,17 +1,20 @@
 import AppKit
 import NateCore
+import NateUI
 
 struct DocumentTabLayoutPreference {
     private struct Archive: Codable {
         let format: Int
         let layout: DocumentTabLayout
         let showsOnLeft: Bool?
+        let sidebarWidth: CGFloat?
     }
 
     static let initial = Self(display: .multiline, showsOnLeft: false)
 
     let display: DocumentTabLayout
     let showsOnLeft: Bool
+    var sidebarWidth = EditorWindow.defaultDocumentSidebarWidth
 
     /// 业务作用：顶部展示偏好在临时使用左侧标签栏时仍有独立值。
     /// 参数说明: 无。
@@ -40,6 +43,14 @@ struct DocumentTabLayoutPreference {
             if let showsOnLeft = archive.showsOnLeft {
                 return Self(display: archive.layout, showsOnLeft: showsOnLeft)
             }
+        case 3
+        where Set(fields.keys) == ["format", "layout", "showsOnLeft", "sidebarWidth"]
+            && archive.layout != .vertical:
+            if let showsOnLeft = archive.showsOnLeft, let width = archive.sidebarWidth,
+                EditorWindow.documentSidebarWidthRange.contains(width)
+            {
+                return Self(display: archive.layout, showsOnLeft: showsOnLeft, sidebarWidth: width)
+            }
         default:
             break
         }
@@ -50,7 +61,9 @@ struct DocumentTabLayoutPreference {
     /// 参数说明: 无。
     /// 返回：编码后的完整字节；编码失败由调用方保留原设置。
     func encoded() throws -> Data {
-        try JSONEncoder().encode(Archive(format: 2, layout: display, showsOnLeft: showsOnLeft))
+        try JSONEncoder().encode(
+            Archive(format: 3, layout: display, showsOnLeft: showsOnLeft, sidebarWidth: sidebarWidth)
+        )
     }
 
     /// 业务作用：顶部展示命令立即采用所选行数，左侧位置开关保留用户选定的顶部行数。
@@ -59,9 +72,9 @@ struct DocumentTabLayoutPreference {
     /// 返回：本次选择产生的完整布局偏好。
     func choosing(_ command: DocumentTabLayout) -> Self {
         if command == .vertical {
-            return Self(display: display, showsOnLeft: !showsOnLeft)
+            return Self(display: display, showsOnLeft: !showsOnLeft, sidebarWidth: sidebarWidth)
         }
-        return Self(display: command, showsOnLeft: false)
+        return Self(display: command, showsOnLeft: false, sidebarWidth: sidebarWidth)
     }
 
     /// 业务作用：统一菜单选中状态，使顶部展示始终只选中一种方式。
@@ -110,16 +123,44 @@ extension ApplicationController {
         guard !closing, let window = mainWindow else {
             return
         }
+        saveDocumentTabLayout(currentDocumentTabLayoutPreference().choosing(layout), in: window)
+        refreshUI()
+    }
+
+    /// 业务作用：把可见左栏的拖动宽度保存到展示偏好，并同步到其它编辑窗口。
+    /// 参数说明:
+    /// - width: 已按来源窗口的可用空间限定的栏宽。
+    /// - window: 接收拖动的原生窗口。
+    /// 返回：仍在使用左栏且宽度有效时保存，不打断编辑或切换活动文档。
+    func resizeDocumentSidebar(to width: CGFloat, in window: EditorWindow) {
+        var selection = currentDocumentTabLayoutPreference()
+        // 窗口或展示方式已经改变时，旧分隔线不能覆盖新布局偏好。
+        guard !closing, isWorkspaceWindowAvailable(window), selection.showsOnLeft,
+            EditorWindow.documentSidebarWidthRange.contains(width), width != selection.sidebarWidth
+        else {
+            return
+        }
+        selection.sidebarWidth = width
+        saveDocumentTabLayout(selection, in: window)
+    }
+
+    /// 业务作用：让展示方式和最后选择的栏宽作为同一份配置生效。
+    /// 参数说明:
+    /// - selection: 完整的文档导航布局。
+    /// - window: 配置无法保存时接收提示的窗口。
+    /// 返回：编码成功后发布到现有窗口，失败时保留原偏好。
+    private func saveDocumentTabLayout(_ selection: DocumentTabLayoutPreference, in window: EditorWindow) {
         do {
-            let selection = currentDocumentTabLayoutPreference().choosing(layout)
             let data = try selection.encoded()
             // 完整偏好先编码保存，再向各实际窗口发布同一次选择。
             (tabPreferences.defaults ?? .standard).set(data, forKey: "documentTabLayout")
             tabPreferences.layoutWarning = nil
             for editorWindow in editorWindows {
-                editorWindow.setDocumentTabLayout(selection.windowLayout)
+                editorWindow.setDocumentTabLayout(
+                    selection.windowLayout,
+                    sidebarWidth: selection.sidebarWidth
+                )
             }
-            refreshUI()
         }
         catch {
             window.status.stringValue = "标签布局未保存：" + error.localizedDescription

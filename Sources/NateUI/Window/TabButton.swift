@@ -1,6 +1,23 @@
 import AppKit
 
 @MainActor
+final class DocumentTabRow: NSStackView {
+    /// 业务作用：左栏整行都能选择、拖动或打开该文档的菜单，关闭按钮独立接收点击。
+    /// 参数说明:
+    /// - point: 上一级容器中的鼠标位置。
+    /// 返回：左栏行内返回对应文档控件，顶部布局沿用原生按钮命中。
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let title = arrangedSubviews.first as? TabButton, title.owner?.layoutMode == .vertical,
+            !isHidden, frame.contains(point), let close = arrangedSubviews.last as? TabButton
+        else {
+            return super.hitTest(point)
+        }
+        let local = close.convert(point, from: superview)
+        return close.bounds.contains(local) ? close : title
+    }
+}
+
+@MainActor
 final class TabButton: NSButton {
     var documentID: UUID?
     var onAction: ((String) -> Void)?
@@ -69,7 +86,8 @@ final class TabButton: NSButton {
         }
         guard !wasDragging, let pressed, let native = window, native.isVisible,
             pressed.windowNumber == native.windowNumber, event.windowNumber == native.windowNumber,
-            bounds.contains(convert(event.locationInWindow, from: nil))
+            let owner, let container = owner.stack.superview,
+            owner.stack.hitTest(container.convert(event.locationInWindow, from: nil)) === self
         else {
             return
         }
@@ -102,6 +120,24 @@ final class TabButton: NSButton {
             )
             item.target = self
             item.representedObject = id
+            menu.addItem(item)
+        }
+        if let mode = owner?.current.first(where: { $0.id == documentID })?.markdownMode {
+            let submenu = NSMenu(title: "Markdown 预览")
+            for choice in MarkdownPreviewMode.allCases {
+                let item = NSMenuItem(
+                    title: choice.title,
+                    action: #selector(contextAction(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = choice.command
+                item.state = choice == mode ? .on : .off
+                submenu.addItem(item)
+            }
+            let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            menu.addItem(.separator())
             menu.addItem(item)
         }
         return menu

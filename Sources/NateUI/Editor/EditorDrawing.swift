@@ -163,6 +163,12 @@ extension EditorView {
         // 换行容器不会拆开所有尾随空格，画布仍需容纳原生证据给出的容器外插入点。
         let width = contentWidth
         if abs(frame.height - height) > 0.5 || abs(frame.width - width) > 0.5 {
+            // 更新画布范围可能裁剪滚动位置，不能把这一变化转发成用户导航。
+            let previousAdjustment = isAdjustingViewportAutomatically
+            isAdjustingViewportAutomatically = true
+            defer {
+                isAdjustingViewportAutomatically = previousAdjustment
+            }
             setFrameSize(NSSize(width: width, height: height))
             needsDisplay = true
         }

@@ -150,7 +150,8 @@ extension ApplicationController {
                 pinned: $0.pinned,
                 dirty: $0.isDirty,
                 failed: $0.failure != nil || $0.recoveryError != nil,
-                readOnly: $0.buffer.isReadOnly
+                readOnly: $0.buffer.isReadOnly,
+                markdownMode: $0.supportsMarkdownPreview ? $0.markdownPreviewMode : nil
             )
         }
         let byID = Dictionary(uniqueKeysWithValues: presentations.map { ($0.id, $0) })
@@ -160,6 +161,7 @@ extension ApplicationController {
         for window in windows {
             window.applyLargeDocumentPolicy(performance)
             let id = window === mainWindow ? activeID : window.editor.document.id
+            refreshMarkdownTabPreview(in: window, document: id.flatMap { documentsByID[$0] })
             window.setTabTransferAvailable(windows.count > 1)
             window.updateTabs(
                 workspaceTabIDs(in: window).compactMap {

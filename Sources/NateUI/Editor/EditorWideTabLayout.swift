@@ -57,6 +57,7 @@ final class EditorWideTabLayout {
         let selection: UUID
         let focus: UUID
         let viewport: NSPoint
+        let asNavigation: Bool
     }
 
     static let measuring = "正在测量超长逻辑行的可见范围。"
@@ -966,7 +967,7 @@ extension EditorView {
                 self.visibleRect.origin == request.viewport,
                 self.layoutLine(snapshot.text.lineNumber(at: key.range.lower)).unavailableReason == nil
             {
-                self.revealSelection()
+                self.revealSelection(asNavigation: request.asNavigation)
             }
         }
     }

@@ -80,7 +80,9 @@ extension EditorWindow {
             toolbarHeight.constant = showToolbar ? Self.toolbarVisibleHeight : 0
             tabs.isHidden = enabled
             tabHeight?.constant = enabled ? 0 : 33
-            tabWidth?.constant = enabled ? 0 : 240
+            tabWidth?.constant = enabled ? 0 : preferredSidebarWidth
+            sidebarDivider.isHidden = enabled || documentTabLayout != .vertical
+            dividerWidth?.constant = enabled ? 0 : DocumentSidebarDivider.thickness
             panelDock.setFocusSuppressed(enabled)
         }
         if !enabled {

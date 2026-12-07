@@ -398,6 +398,14 @@ extension ApplicationController: NSMenuItemValidation {
         }
         attach(language, to: bar)
         let tools = NSMenu(title: "工具")
+        let markdown = NSMenu(title: "Markdown 预览")
+        for mode in MarkdownPreviewMode.allCases {
+            add(markdown, mode.title, mode.command)
+        }
+        markdown.addItem(.separator())
+        add(markdown, "同步滚动", "markdownScrollSynchronization")
+        add(markdown, "在独立窗口打开快照", "markdownPreview")
+        attach(markdown, to: tools)
         add(tools, "文件写入任务…", "fileTasks")
         add(tools, "重新保存当前侧栏恢复状态", "resetSidebarRecovery")
         add(tools, "取消文件读取", "cancelReads")
@@ -410,7 +418,7 @@ extension ApplicationController: NSMenuItemValidation {
             ("JSON 格式化", "tool:json"), ("XML 格式化", "tool:xml"),
             ("ASCII / UTF-8 转 HEX", "tool:hexEncode"), ("HEX 转文本 / 原字节", "tool:hexDecode"),
             ("HEX 转换格式…", "hexConversionSettings"),
-            ("导出 HTML…", "exportHTML"), ("导出 RTF…", "exportRTF"), ("Markdown 预览", "markdownPreview"),
+            ("导出 HTML…", "exportHTML"), ("导出 RTF…", "exportRTF"),
             ("CSV / TSV 表格预览…", "delimitedPreview"),
             ("文档比较…", "compare"), ("文件比较…", "compareFiles"), ("字符与进制转换…", "characterConverter"),
             ("文件夹比较…", "compareDirectories"),

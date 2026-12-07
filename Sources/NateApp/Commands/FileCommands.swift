@@ -484,7 +484,7 @@ extension ApplicationController {
             if monitoring && document.buffer.primarySelection?.head == document.buffer.text.byteCount
                 && mainWindow?.editor.document.id == document.buffer.id
             {
-                mainWindow?.editor.revealSelection()
+                mainWindow?.editor.revealSelection(asNavigation: false)
             }
             refreshUI()
             scheduleSavedModifications(changeSavePoint, document: document)

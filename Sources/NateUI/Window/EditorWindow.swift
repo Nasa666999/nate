@@ -8,6 +8,7 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     public var onSelect: ((UUID) -> Void)?
     public var onCloseTab: ((UUID) -> Void)?
     public var onTabAction: ((UUID, String) -> Void)?
+    public var onDocumentSidebarResize: ((CGFloat) -> Void)?
     public var onTabDropTarget: ((NSPoint) -> EditorWindow?)?
     public var onTabTransfer: ((WindowTabTransfer, EditorWindow) -> Bool)?
     public var onTabDetach: ((UUID, UUID, NSPoint) -> Bool)?
@@ -58,6 +59,10 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     weak var tabLayoutRoot: NSView?
     var tabHeight: NSLayoutConstraint?
     var tabWidth: NSLayoutConstraint?
+    let sidebarDivider = DocumentSidebarDivider()
+    var preferredSidebarWidth = EditorWindow.defaultDocumentSidebarWidth
+    var dividerWidth: NSLayoutConstraint?
+    var sidebarSearchLeading: NSLayoutConstraint?
     var tabLayoutConstraints: [NSLayoutConstraint] = []
     var scroll = NSScrollView()
     let comparisonDock = NSSplitView()
@@ -71,6 +76,10 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         panelDock.container
     }
     let editorSplit = NSSplitView()
+    let documentPreviewSplit = NSSplitView()
+    weak var documentPreview: NSView?
+    weak var documentPreviewReader: NSView?
+    var previewSourceViewports: [(UUID, EditorViewportAnchor)] = []
     public let structurePanel = StructurePanel(frame: .zero)
     let documentMap = DocumentMapView(frame: .zero)
     public var isStructureVisible: Bool {
@@ -167,6 +176,9 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         tabs.onClose = {
             [weak self] id in self?.onCloseTab?(id)
         }
+        tabs.onNewDocument = {
+            [weak self] in self?.onCommand?("new")
+        }
         tabs.onAction = {
             [weak self] id, action in self?.onTabAction?(id, action)
         }
@@ -219,7 +231,10 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         }
         comparisonDock.isVertical = true
         comparisonDock.dividerStyle = .thin
-        comparisonDock.addArrangedSubview(editorSplit)
+        documentPreviewSplit.isVertical = true
+        documentPreviewSplit.dividerStyle = .thin
+        documentPreviewSplit.addArrangedSubview(editorSplit)
+        comparisonDock.addArrangedSubview(documentPreviewSplit)
         panelDock.connect(
             owner: self,
             editor: comparisonDock,
@@ -360,7 +375,8 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
         }
         documentMap.update(for: editor)
         if focus {
-            window?.makeFirstResponder(editor)
+            // 标签激活只能把键盘交给实际可见的正文视图。
+            window?.makeFirstResponder(editorSplit.isHidden ? documentPreviewReader : editor)
         }
         return true
     }

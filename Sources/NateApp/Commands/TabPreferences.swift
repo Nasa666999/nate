@@ -92,7 +92,7 @@ extension ApplicationController {
     /// 参数说明: 无。
     /// 返回：仅改变新输入及显示规则，既有原文、选择身份、历史与保存点保持原状。
     func applyCurrentTabSettings() {
-        let layout = currentDocumentTabLayout()
+        let layout = currentDocumentTabLayoutPreference()
         let settings = currentTabSettings()
         let perDocument = Dictionary(
             uniqueKeysWithValues: documents.map {
@@ -100,7 +100,7 @@ extension ApplicationController {
             }
         )
         for window in editorWindows {
-            window.setDocumentTabLayout(layout)
+            window.setDocumentTabLayout(layout.windowLayout, sidebarWidth: layout.sidebarWidth)
             window.setTabSettings(perDocument)
         }
     }

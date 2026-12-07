@@ -2,9 +2,10 @@ import AppKit
 import NateCore
 
 @MainActor
-final class TabStrip: NSScrollView {
+final class TabStrip: NSScrollView, NSGestureRecognizerDelegate {
     var onSelect: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
+    var onNewDocument: (() -> Void)?
     var onAction: ((UUID, String) -> Void)?
     var onReorder: ((DocumentOrderMove) -> Bool)?
     var canTransferTabs = false
@@ -28,7 +29,7 @@ final class TabStrip: NSScrollView {
     var dragKeyMonitor: Any?
     let dropIndicator = NSView()
 
-    /// 业务作用：建立可横向滚动的文档标签栏。
+    /// 业务作用：建立顶部标签与左侧文档列表共用的滚动容器。
     /// 参数说明:
     /// - frameRect: 初始区域。
     /// 返回：拥有稳定文档身份的标签容器。
@@ -39,6 +40,14 @@ final class TabStrip: NSScrollView {
         drawsBackground = true
         backgroundColor = .windowBackgroundColor
         documentView = stack
+        let doubleClick = NSClickGestureRecognizer(
+            target: self,
+            action: #selector(newDocumentFromBackground(_:))
+        )
+        doubleClick.numberOfClicksRequired = 2
+        doubleClick.delaysPrimaryMouseButtonEvents = false
+        doubleClick.delegate = self
+        stack.addGestureRecognizer(doubleClick)
         dropIndicator.wantsLayer = true
         dropIndicator.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
         dropIndicator.layer?.zPosition = 100
@@ -53,6 +62,37 @@ final class TabStrip: NSScrollView {
     /// 返回：不支持归档初始化。
     required init?(coder: NSCoder) {
         return nil
+    }
+
+    /// 业务作用：把空白区手势与文档标签的点击、关闭和拖动分开。
+    /// 参数说明:
+    /// - gestureRecognizer: 标签栏背景的双击手势。
+    /// - event: AppKit 正在分派的鼠标事件。
+    /// 返回：事件位于可见空白内且未拖动标签时允许识别。
+    func gestureRecognizer(
+        _ gestureRecognizer: NSGestureRecognizer,
+        shouldAttemptToRecognizeWith event: NSEvent
+    ) -> Bool {
+        acceptsBackgroundClick(at: stack.convert(event.locationInWindow, from: nil))
+    }
+
+    /// 业务作用：在完成双击时复验当前布局，避免窗口或标签重排后把已占用位置当作空白。
+    /// 参数说明:
+    /// - gesture: 已识别的主键双击。
+    /// 返回：命中空白区时通知本窗口新建文档。
+    @objc private func newDocumentFromBackground(_ gesture: NSClickGestureRecognizer) {
+        if acceptsBackgroundClick(at: gesture.location(in: stack)) {
+            onNewDocument?()
+        }
+    }
+
+    /// 业务作用：依据滚动后实际可见的标签容器几何排除标题、关闭按钮及拖动区域。
+    /// 参数说明:
+    /// - point: 标签内容坐标中的点击位置。
+    /// 返回：点击位于可见背景且没有标签手势占用时为真。
+    private func acceptsBackgroundClick(at point: NSPoint) -> Bool {
+        activeDrag == nil && dropIndicator.isHidden && stack.visibleRect.contains(point)
+            && !stack.arrangedSubviews.contains { $0.frame.contains(point) }
     }
 
     /// 业务作用：所属窗口主题改变时同步已有标签及拖动指示颜色，不重新建立控件或撤销正在进行的手势。
@@ -151,7 +191,7 @@ final class TabStrip: NSScrollView {
             view.removeFromSuperview()
         }
         for tab in tabs {
-            let group = NSStackView()
+            let group = DocumentTabRow()
             group.spacing = 2
             group.wantsLayer = true
             group.layer?.backgroundColor =
@@ -179,6 +219,8 @@ final class TabStrip: NSScrollView {
                 [weak self] action in self?.onAction?(tab.id, action)
             }
             button.isBordered = false
+            button.alignment = layoutMode == .vertical ? .left : .center
+            button.setContentHuggingPriority(.defaultLow, for: .horizontal)
             button.cell?.lineBreakMode = .byTruncatingMiddle
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             button.font = NSFont.systemFont(ofSize: 12, weight: tab.selected ? .semibold : .regular)
@@ -190,10 +232,10 @@ final class TabStrip: NSScrollView {
                 action: #selector(closeTab(_:))
             )
             close.documentID = tab.id
-            close.onAction = {
-                [weak self] action in self?.onAction?(tab.id, action)
-            }
+            close.owner = self
+            close.onAction = button.onAction
             close.isBordered = false
+            close.setContentHuggingPriority(.required, for: .horizontal)
             close.toolTip = "关闭此文档"
             group.addArrangedSubview(close)
             stack.addArrangedSubview(group)

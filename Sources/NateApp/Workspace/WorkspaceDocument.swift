@@ -1,6 +1,7 @@
 import Foundation
 import NateCore
 import NateStorage
+import NateUI
 
 struct RecoveryWorkspaceState: Sendable, Equatable {
     let documentIDs: [UUID]
@@ -52,6 +53,8 @@ final class WorkspaceDocument {
     var originalBindingRequest = UUID()
     var savedText: PieceTree
     var language = "normal"
+    var markdownPreviewMode = MarkdownPreviewMode.source
+    var markdownScrollSynchronization = true
     var languageExplicit = false
     var pinned = false
     var targetGeneration: UInt64 = 0

@@ -300,6 +300,18 @@ extension ApplicationController {
         if let enabled = validateConfigurationAndComparisonMenu(id) {
             return enabled
         }
+        if let mode = MarkdownPreviewMode(command: id) {
+            menuItem.state = active?.markdownPreviewMode == mode ? .on : .off
+            guard !closing, let active, active.supportsMarkdownPreview, let mainWindow else {
+                return false
+            }
+            return markdownModePreservesInput(mode, for: active, in: mainWindow)
+        }
+        if id == "markdownScrollSynchronization" {
+            menuItem.state = active?.markdownScrollSynchronization == true ? .on : .off
+            return !closing && active?.supportsMarkdownPreview == true
+                && active?.markdownPreviewMode == .split
+        }
         if let enabled = validateScrollSynchronizationMenu(menuItem, id: id) {
             return enabled
         }
