@@ -4,7 +4,8 @@ import NateCore
 extension EditorWindow {
     nonisolated public static let defaultDocumentSidebarWidth: CGFloat = 240
     nonisolated public static let documentSidebarWidthRange: ClosedRange<CGFloat> = 120...65_536
-    private static let minimumDocumentAreaWidth: CGFloat = 240
+    private static let preferredDocumentAreaWidth: CGFloat = 240
+    private static let minimumDocumentAreaWidth: CGFloat = 120
 
     /// 业务作用：提供当前真实标签布局供菜单和偏好呈现，不以正文语言推断窗口布局。
     /// 参数说明: 无。
@@ -28,7 +29,7 @@ extension EditorWindow {
                 return
             }
             let available =
-                root.bounds.width - self.sidebarDivider.frame.width - Self.minimumDocumentAreaWidth
+                root.bounds.width - self.sidebarDivider.frame.width - Self.preferredDocumentAreaWidth
             let width = max(
                 Self.documentSidebarWidthRange.lowerBound,
                 min(requested.rounded(), available, Self.documentSidebarWidthRange.upperBound)
@@ -80,9 +81,20 @@ extension EditorWindow {
             let width = tabs.widthAnchor.constraint(
                 equalToConstant: isWorkspaceFocusMode ? 0 : preferredSidebarWidth
             )
-            // 较窄窗口临时让出正文所需空间，窗口变宽时继续采用用户保存的宽度。
-            width.priority = NSLayoutConstraint.Priority(490)
+            // 停靠面板按原生分隔线保持宽度，左栏先让出空间，窗口变宽时仍采用保存的宽度。
+            width.priority = NSLayoutConstraint.Priority(255)
             tabWidth = width
+            // 两侧都有工具组时，文档列表也必须保留可点击的行；专注模式主动收起列表。
+            let minimumWidth = tabs.widthAnchor.constraint(
+                greaterThanOrEqualToConstant: isWorkspaceFocusMode
+                    ? 0 : Self.documentSidebarWidthRange.lowerBound
+            )
+            tabMinimumWidth = minimumWidth
+            // 通常留出完整阅读宽度；两侧工具都达到最小宽度时，先压缩正文到仍能输入的范围，再扩大窗口。
+            let readingWidth = documentPreviewSplit.widthAnchor.constraint(
+                greaterThanOrEqualToConstant: Self.preferredDocumentAreaWidth
+            )
+            readingWidth.priority = NSLayoutConstraint.Priority(495)
             // 隐藏的查找栏仍有输入框的固有宽度，不能因此扩大窗口或挤占正文。
             let searchLeading = incrementalSearch.leadingAnchor.constraint(
                 equalTo: sidebarDivider.trailingAnchor
@@ -96,9 +108,11 @@ extension EditorWindow {
             tabLayoutConstraints = [
                 tabs.leadingAnchor.constraint(equalTo: root.leadingAnchor),
                 width,
-                tabs.widthAnchor.constraint(
-                    lessThanOrEqualTo: root.widthAnchor,
-                    constant: -Self.minimumDocumentAreaWidth - DocumentSidebarDivider.thickness
+                minimumWidth,
+                readingWidth,
+                // 目录和比较面板都在正文容器之外，不能消耗留给编辑或阅读的宽度。
+                documentPreviewSplit.widthAnchor.constraint(
+                    greaterThanOrEqualToConstant: Self.minimumDocumentAreaWidth
                 ),
                 tabs.bottomAnchor.constraint(equalTo: status.topAnchor),
                 sidebarDivider.leadingAnchor.constraint(equalTo: tabs.trailingAnchor),
@@ -112,6 +126,7 @@ extension EditorWindow {
         }
         else {
             tabWidth = nil
+            tabMinimumWidth = nil
             dividerWidth = nil
             sidebarSearchLeading = nil
             tabLayoutConstraints = [

@@ -59,6 +59,7 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     weak var tabLayoutRoot: NSView?
     var tabHeight: NSLayoutConstraint?
     var tabWidth: NSLayoutConstraint?
+    var tabMinimumWidth: NSLayoutConstraint?
     let sidebarDivider = DocumentSidebarDivider()
     var preferredSidebarWidth = EditorWindow.defaultDocumentSidebarWidth
     var dividerWidth: NSLayoutConstraint?

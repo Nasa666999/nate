@@ -81,6 +81,7 @@ extension EditorWindow {
             tabs.isHidden = enabled
             tabHeight?.constant = enabled ? 0 : 33
             tabWidth?.constant = enabled ? 0 : preferredSidebarWidth
+            tabMinimumWidth?.constant = enabled ? 0 : Self.documentSidebarWidthRange.lowerBound
             sidebarDivider.isHidden = enabled || documentTabLayout != .vertical
             dividerWidth?.constant = enabled ? 0 : DocumentSidebarDivider.thickness
             panelDock.setFocusSuppressed(enabled)
