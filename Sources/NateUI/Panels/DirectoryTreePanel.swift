@@ -83,6 +83,8 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
         super.init(frame: frameRect)
         let title = NSTextField(labelWithString: "目录工作区")
         title.font = .boldSystemFont(ofSize: 12)
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let refresh = NSButton(
             image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "刷新目录")
                 ?? NSImage(),
@@ -128,8 +130,12 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        // 通常保留完整树宽；双侧停靠时可缩短标题，让每个编辑分栏仍能显示和点击文字。
+        let preferredWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 190)
+        preferredWidth.priority = NSLayoutConstraint.Priority(497)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 190),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            preferredWidth,
             heading.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             heading.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             heading.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),

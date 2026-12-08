@@ -27,6 +27,8 @@ public final class ProjectPanelsView: NSView {
         super.init(frame: frameRect)
         let title = NSTextField(labelWithString: "项目面板")
         title.font = .boldSystemFont(ofSize: 12)
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         selector.controlSize = .small
         selector.segmentDistribution = .fillEqually
         selector.selectedSegment = 0

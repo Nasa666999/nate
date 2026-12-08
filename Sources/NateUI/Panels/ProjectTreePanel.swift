@@ -172,8 +172,12 @@ public final class ProjectTreePanel: NSView, NSOutlineViewDataSource, NSOutlineV
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        // 通常保留完整树宽；双侧停靠时可缩短标题，让每个编辑分栏仍能显示和点击文字。
+        let preferredWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 190)
+        preferredWidth.priority = NSLayoutConstraint.Priority(497)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 190),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            preferredWidth,
             heading.topAnchor.constraint(equalTo: topAnchor, constant: 7),
             heading.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
             heading.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),

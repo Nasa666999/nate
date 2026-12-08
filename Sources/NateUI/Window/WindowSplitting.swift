@@ -159,6 +159,13 @@ extension EditorWindow {
         container.hasHorizontalScroller = true
         container.documentView = clone
         editorSplit.addArrangedSubview(container)
+        if vertical {
+            // 每栏各自保留行号之外可点击的正文，停靠面板才能按两份编辑视口的实际需要让出空间。
+            for view in visibleEditorViews {
+                view.reserveSplitPaneWidth()
+            }
+            window?.contentView?.layoutSubtreeIfNeeded()
+        }
         editorSplit.adjustSubviews()
         let extent = vertical ? editorSplit.bounds.width : editorSplit.bounds.height
         editorSplit.setPosition(max(1, extent / 2), ofDividerAt: 0)
@@ -211,6 +218,10 @@ extension EditorWindow {
         }
         // 所有候选已经安全完成，先撤销旧克隆的滚动资格，再移除其原生视图。
         scrollSynchronization.disconnect()
+        for view in visibleEditorViews {
+            view.splitPaneMinimumWidth?.isActive = false
+            view.splitPaneMinimumWidth = nil
+        }
         for view in editorSplit.arrangedSubviews.dropFirst() {
             if let other = (view as? NSScrollView)?.documentView as? EditorView,
                 let primary = scroll.documentView as? EditorView, other.document !== primary.document
@@ -244,5 +255,43 @@ extension EditorWindow {
             }
         }
         return true
+    }
+}
+
+extension EditorView {
+    /// 业务作用：左右分屏时让每个滚动容器为自己的正文争取可操作的宽度。
+    /// 参数说明: 无。
+    /// 返回：视图已接入滚动容器时启用宽度约束，单视图或上下分屏沿用自身布局。
+    fileprivate func reserveSplitPaneWidth() {
+        guard let viewport = enclosingScrollView else {
+            return
+        }
+        let width = viewport.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        // 高于树面板的理想宽度，但低于窗口自身尺寸的优先级，收窄时不会把工具推到窗口外。
+        width.priority = NSLayoutConstraint.Priority(499)
+        splitPaneMinimumWidth = width
+        updateSplitPaneMinimumWidth()
+        width.isActive = true
+    }
+
+    /// 业务作用：按当前行号位数、字号及系统滚动条计算分栏内可点击文字所需的外部宽度。
+    /// 参数说明: 无。
+    /// 返回：仅在左右分栏的宽度需求变化时更新约束，保留用户已调整的分隔位置。
+    func updateSplitPaneMinimumWidth() {
+        guard let minimum = splitPaneMinimumWidth, let viewport = enclosingScrollView else {
+            return
+        }
+        let contentWidth = ceil(gutterWidth + max(32, font.pointSize * 2))
+        let width = NSScrollView.frameSize(
+            forContentSize: NSSize(width: contentWidth, height: 0),
+            horizontalScrollerClass: nil,
+            verticalScrollerClass: viewport.hasVerticalScroller ? NSScroller.self : nil,
+            borderType: viewport.borderType,
+            controlSize: viewport.verticalScroller?.controlSize ?? .regular,
+            scrollerStyle: viewport.scrollerStyle
+        ).width
+        if minimum.constant != width {
+            minimum.constant = width
+        }
     }
 }
