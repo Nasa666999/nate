@@ -206,6 +206,7 @@ enum MarkdownPreviewPage {
         .align-left{text-align:left}.align-center{text-align:center}.align-right{text-align:right}
         img{max-width:100%;height:auto}
         .reference{text-decoration:underline dotted;text-underline-offset:.18em}
+        @media(max-width:240px){body{margin-inline:0;padding-inline:4vw}blockquote,ul,ol{margin-inline:0;padding-inline-start:8vw}pre{padding-inline:4vw}}
         </style>
         \(body)
         """

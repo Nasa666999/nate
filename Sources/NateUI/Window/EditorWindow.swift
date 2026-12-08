@@ -65,7 +65,7 @@ public final class EditorWindow: NSWindowController, NSWindowDelegate {
     var dividerWidth: NSLayoutConstraint?
     var sidebarSearchLeading: NSLayoutConstraint?
     var tabLayoutConstraints: [NSLayoutConstraint] = []
-    var scroll = NSScrollView()
+    var scroll: NSScrollView = EditorPaneScrollView()
     let comparisonDock = NSSplitView()
     var comparisonSidebar: NSView?
     let scrollSynchronization = WindowScrollSynchronization()

@@ -72,6 +72,7 @@ extension EditorWindow {
                 documentPreview = preview
             }
             editorSplit.isHidden = hideSource
+            updateEditorPaneReservations()
             // 先让新加入或刚显现的视图取得当前窗口的布局，再设置分隔线，避免初次排版覆盖居中位置。
             window?.contentView?.layoutSubtreeIfNeeded()
             documentPreviewSplit.adjustSubviews()

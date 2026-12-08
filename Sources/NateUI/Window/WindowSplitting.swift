@@ -1,6 +1,17 @@
 import AppKit
 import NateCore
 
+final class EditorPaneScrollView: NSScrollView {
+    /// 业务作用：系统切换滚动条样式时同步并排编辑器的可用宽度。
+    /// 参数说明: 无。
+    /// 返回：滚动条开始或停止占用横向空间时，按当前字号和行号重新计算分栏预留。
+    override var scrollerStyle: NSScroller.Style {
+        didSet {
+            (documentView as? EditorView)?.updateSplitPaneMinimumWidth()
+        }
+    }
+}
+
 extension EditorWindow {
     /// 业务作用：命令与会话采用当前原生分屏实际存在的正文编辑器。
     /// 参数说明: 无。
@@ -154,18 +165,13 @@ extension EditorWindow {
             self.editor = clone
             self.onCommand?("selectionChanged")
         }
-        let container = NSScrollView(frame: editorSplit.bounds)
+        let container = EditorPaneScrollView(frame: editorSplit.bounds)
         container.hasVerticalScroller = true
         container.hasHorizontalScroller = true
         container.documentView = clone
         editorSplit.addArrangedSubview(container)
-        if vertical {
-            // 每栏各自保留行号之外可点击的正文，停靠面板才能按两份编辑视口的实际需要让出空间。
-            for view in visibleEditorViews {
-                view.reserveSplitPaneWidth()
-            }
-            window?.contentView?.layoutSubtreeIfNeeded()
-        }
+        updateEditorPaneReservations()
+        window?.contentView?.layoutSubtreeIfNeeded()
         editorSplit.adjustSubviews()
         let extent = vertical ? editorSplit.bounds.width : editorSplit.bounds.height
         editorSplit.setPosition(max(1, extent / 2), ofDividerAt: 0)
@@ -235,7 +241,26 @@ extension EditorWindow {
             editor = primary
             window?.makeFirstResponder(primary)
         }
+        updateEditorPaneReservations()
         return true
+    }
+
+    /// 业务作用：按当前可见的分栏决定哪些编辑视口与其他源码或阅读区共享宽度。
+    /// 参数说明: 无。
+    /// 返回：为每个并排的源码视口预留正文，退出并排或隐藏源码时解除预留。
+    func updateEditorPaneReservations() {
+        let views = visibleEditorViews
+        let shared =
+            !editorSplit.isHidden && (documentPreview != nil || (editorSplit.isVertical && views.count > 1))
+        for view in views {
+            if shared {
+                view.reserveSplitPaneWidth()
+            }
+            else {
+                view.splitPaneMinimumWidth?.isActive = false
+                view.splitPaneMinimumWidth = nil
+            }
+        }
     }
 
     /// 业务作用：关闭、保护和保存固定目标文档在全部可见克隆中的最后候选，不能只检查活动视图。
@@ -259,11 +284,11 @@ extension EditorWindow {
 }
 
 extension EditorView {
-    /// 业务作用：左右分屏时让每个滚动容器为自己的正文争取可操作的宽度。
+    /// 业务作用：源码与预览或另一份源码并排时，为当前编辑器预留可操作的正文宽度。
     /// 参数说明: 无。
-    /// 返回：视图已接入滚动容器时启用宽度约束，单视图或上下分屏沿用自身布局。
+    /// 返回：视图接入滚动容器后启用宽度约束，重复调用保留当前约束和分隔位置。
     fileprivate func reserveSplitPaneWidth() {
-        guard let viewport = enclosingScrollView else {
+        guard splitPaneMinimumWidth == nil, let viewport = enclosingScrollView else {
             return
         }
         let width = viewport.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)

@@ -125,6 +125,7 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
         state.font = .systemFont(ofSize: 10)
         state.textColor = .secondaryLabelColor
         state.lineBreakMode = .byTruncatingTail
+        state.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         state.maximumNumberOfLines = 2
         for view in [heading, scroll, state] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -134,7 +135,7 @@ public final class DirectoryTreePanel: NSView, NSOutlineViewDataSource, NSOutlin
         let preferredWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 190)
         preferredWidth.priority = NSLayoutConstraint.Priority(497)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 100),
             preferredWidth,
             heading.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             heading.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),

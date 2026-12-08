@@ -167,6 +167,7 @@ public final class ProjectTreePanel: NSView, NSOutlineViewDataSource, NSOutlineV
         state.font = .systemFont(ofSize: 10)
         state.maximumNumberOfLines = 2
         state.lineBreakMode = .byTruncatingTail
+        state.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         state.textColor = .secondaryLabelColor
         for view in [heading, scroll, state] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -176,7 +177,7 @@ public final class ProjectTreePanel: NSView, NSOutlineViewDataSource, NSOutlineV
         let preferredWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 190)
         preferredWidth.priority = NSLayoutConstraint.Priority(497)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 100),
             preferredWidth,
             heading.topAnchor.constraint(equalTo: topAnchor, constant: 7),
             heading.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),

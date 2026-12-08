@@ -159,7 +159,15 @@ final class MarkdownTabPreview: NSView {
         stack.alignment = .leading
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        // 两个源码克隆也可能同时可见，阅读区需要独立的文字空间，避免只剩网页边距。
+        let minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 64)
+        minimumWidth.priority = NSLayoutConstraint.Priority(499.5)
+        // 空间恢复时先展开到可连续阅读的宽度，窄窗下仍优先保留各源码栏的可点击文字。
+        let readingWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 128)
+        readingWidth.priority = NSLayoutConstraint.Priority(498)
         NSLayoutConstraint.activate([
+            minimumWidth,
+            readingWidth,
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
