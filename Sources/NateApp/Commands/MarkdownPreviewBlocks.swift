@@ -21,6 +21,7 @@ enum MarkdownPreviewBlocks {
         case unparsedLine(SourceLine)
         case paragraph(Paragraph)
         case heading([SourceLine], level: Int)
+        case outline([String])
         case tableRow([String], [MarkdownPreviewTable.Alignment], String, Int)
     }
 
@@ -240,6 +241,18 @@ enum MarkdownPreviewBlocks {
                     deadline: deadline
                 )
                 blocks.append(.markup("</blockquote>\n"))
+            }
+            else if scope.isEmpty, containerIndentation == 0, row > 0,
+                let declaration = try MarkdownPreviewOutline.declaration(
+                    in: lines,
+                    startingAt: row - 1,
+                    deadline: deadline
+                )
+            {
+                flush(&paragraph, into: &blocks)
+                // 目录与样式提示只作为应用识别的声明，不把作者的标签及属性交给网页执行。
+                blocks.append(.outline(declaration.fragments))
+                row = declaration.nextRow
             }
             else if let opening = MarkdownPreviewLiteralBlock.opening(
                 text,

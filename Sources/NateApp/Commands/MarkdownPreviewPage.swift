@@ -84,6 +84,9 @@ enum MarkdownPreviewPage {
                 html = try MarkdownPreviewParagraph.render(paragraph, context: &context)
             case .heading(let lines, let level):
                 html = try heading(lines, level: level, context: &context)
+            case .outline(let fragments):
+                let entries = fragments.map { "<span data-target=\"\(escape($0))\"></span>" }.joined()
+                html = "<template class=\"markdown-outline-targets\">\(entries)</template>"
             case .tableRow(let cells, let columns, let tag, let line):
                 html = try MarkdownPreviewTable.renderRow(
                     cells,
@@ -147,11 +150,16 @@ enum MarkdownPreviewPage {
         guard let first = lines.first else {
             return ""
         }
-        let title = lines.map(\.text).joined(separator: "\n")
+        let anchor = MarkdownPreviewOutline.headingAnchor(in: first.text)
+        var content = lines
+        if let anchor {
+            content[0].text = anchor.title
+        }
+        let title = content.map(\.text).joined(separator: "\n")
         // 解析结果同时决定可见标题与锚点，链接目的地和行内标记不参与定位。
         let attributed = MarkdownPreviewInline.parse(title, references: context.references)
         let visible = attributed.map { $0.source.visible(String($0.value.characters)) } ?? title
-        let base = MarkdownPreviewInline.headingSlug(visible) ?? "section"
+        let base = anchor?.fragment ?? MarkdownPreviewInline.headingSlug(visible) ?? "section"
         var id = base
         if !context.headingIDs.insert(id).inserted {
             var number = context.headingSuffixes[base, default: 1]
@@ -163,7 +171,7 @@ enum MarkdownPreviewPage {
         }
         let html: String
         if lines.count > 1 {
-            html = try MarkdownPreviewParagraph.renderLines(lines, parsed: attributed, context: &context)
+            html = try MarkdownPreviewParagraph.renderLines(content, parsed: attributed, context: &context)
         }
         else if let attributed {
             html = try MarkdownPreviewInline.render(attributed, context: &context)
@@ -207,8 +215,13 @@ enum MarkdownPreviewPage {
         img{max-width:100%;height:auto}
         .reference{text-decoration:underline dotted;text-underline-offset:.18em}
         @media(max-width:240px){body{margin-inline:0;padding-inline:4vw}blockquote,ul,ol{margin-inline:0;padding-inline-start:8vw}pre{padding-inline:4vw}}
+        \(MarkdownOutlineReading.style)
         </style>
-        \(body)
+        <main>\(body)</main>
+        <details class="markdown-outline" hidden>
+          <summary>本文目录</summary>
+          <nav aria-label="本文目录"></nav>
+        </details>
         """
     }
 }

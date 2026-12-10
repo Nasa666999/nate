@@ -177,7 +177,7 @@ final class MarkdownTabPreview: NSView {
         ])
         web.loadHTMLString(
             MarkdownPreviewPage.document(
-                body: "<main><p>正在准备 Markdown 预览…</p></main>"
+                body: "<p>正在准备 Markdown 预览…</p>"
             ),
             baseURL: nil
         )

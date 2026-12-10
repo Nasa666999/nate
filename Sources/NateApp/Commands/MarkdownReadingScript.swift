@@ -5,7 +5,7 @@ enum MarkdownReadingScript {
     static let world = WKContentWorld.world(name: "NateMarkdown")
     static let channel = "markdownReading"
 
-    /// 业务作用：同窗和快照共用离线网页配置，页内链接只导航到作者实际生成的标题。
+    /// 业务作用：同窗和快照共用离线网页配置，为已渲染的标题提供目录和页内定位。
     /// 参数说明: 无。
     /// 返回：禁用正文脚本和持久存储的配置，缺少标题时保留当前阅读位置。
     static func configuration() -> WKWebViewConfiguration {
@@ -25,6 +25,14 @@ enum MarkdownReadingScript {
             WKUserScript(
                 source: navigation,
                 injectionTime: .atDocumentStart,
+                forMainFrameOnly: true,
+                in: world
+            )
+        )
+        configuration.userContentController.addUserScript(
+            WKUserScript(
+                source: MarkdownOutlineReading.source,
+                injectionTime: .atDocumentEnd,
                 forMainFrameOnly: true,
                 in: world
             )
@@ -153,6 +161,7 @@ enum MarkdownReadingScript {
                 imageActionsAllowed = true;
                 remoteBytes = 0;
                 content.innerHTML = body;
+                globalThis.nateMarkdownOutline.refresh();
                 blocks = Array.from(content.querySelectorAll('[data-line]'));
                 if (wasAtStart || !blocks.length) {
                     scroll(0);
@@ -202,6 +211,16 @@ enum MarkdownReadingScript {
                 if (block) {
                     scroll(line === 0 ? 0 : window.scrollY + block.getBoundingClientRect().top);
                 }
+            }
+
+            // 业务作用：目录跳转优先报告实际选中的标题，即使页尾高度限制了其屏幕位置。
+            // 参数说明:
+            // - heading: 当前页面中目录条目对应的实际标题。
+            // - padding: 窄栏目录入口在阅读区顶部占用的高度。
+            // 返回：定位本页标题，并让原生端按当前修订和同步设置决定是否移动源码。
+            function goToHeading(heading, padding) {
+                scroll(window.scrollY + heading.getBoundingClientRect().top - padding);
+                send({ action: 'scroll', page: generation, line: lineOf(heading) });
             }
 
             // 仅可信点击能授权一次图片读取，节点和页面换代后迟到字节无权写入。
@@ -295,7 +314,7 @@ enum MarkdownReadingScript {
                     }
                 });
             }, { passive: true });
-            globalThis.nateMarkdown = { replace, readingAnchor, goToLine, pauseImageActions, finishImage };
+            globalThis.nateMarkdown = { replace, readingAnchor, goToLine, goToHeading, pauseImageActions, finishImage };
             send({ action: 'ready' });
         })();
         """
