@@ -3,6 +3,46 @@ import NateCore
 import NateSyntax
 
 extension EditorView {
+    /// 业务作用：按并排视口实际分配的宽度收紧行号区，为放大的正文留出可点选的字形。
+    /// 参数说明:
+    /// - viewportWidth: 扣除常显滚动条后正文滚动容器的宽度。
+    /// 返回：通常采用完整边栏。在窄分栏中保留控件及最小字号的完整行号，剩余宽度留给正文。
+    func effectiveGutterWidth(forViewport viewportWidth: CGFloat) -> CGFloat {
+        guard splitPaneMinimumWidth != nil, viewportWidth > 0 else {
+            return preferredGutterWidth
+        }
+        let controls = Self.gutterControlsWidth + comparisonGutterReservation
+        let minimum = controls + CGFloat(gutterDigitCount) * 6
+        let textWidth = max(20, ceil(font.pointSize * 0.65))
+        return min(preferredGutterWidth, max(minimum, floor(viewportWidth - textWidth)))
+    }
+
+    /// 业务作用：行号按有效边栏绘制，避免盖住正文或侵入书签与折叠控件的范围。
+    /// 参数说明: 无。
+    /// 返回：正常时采用随正文缩放的字号，收紧时用仍可容纳完整行号的等宽数字字号。
+    var lineNumberFont: NSFont {
+        let preferredSize = max(9, font.pointSize - 2)
+        let available = gutterWidth - Self.gutterControlsWidth - comparisonGutterReservation
+        let size =
+            gutterWidth >= preferredGutterWidth
+            ? preferredSize : max(9, min(preferredSize, available / (CGFloat(gutterDigitCount) * 0.65)))
+        return NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
+    }
+
+    /// 业务作用：纯视口宽度变化也需要同步行号和正文坐标，原生绘制、鼠标和辅助功能共用同一几何。
+    /// 参数说明: 无。
+    /// 返回：边栏宽度变化时重新建立布局，同时保留逻辑顶行和横向位置。
+    func refreshPaneGutter() {
+        guard let viewport = enclosingScrollView,
+            gutterWidth != effectiveGutterWidth(forViewport: viewport.contentSize.width)
+        else {
+            return
+        }
+        let anchor = viewportAnchor()
+        refresh()
+        restoreViewportAnchor(anchor)
+    }
+
     /// 业务作用：临时几何视图沿来源的真实换行容器宽度，不能因没有滚动容器而使用另一种软换行。
     /// 参数说明: 无。
     /// 返回：来源已确认的宽度或当前真实视口宽度；不换行时采用固定有界容器。

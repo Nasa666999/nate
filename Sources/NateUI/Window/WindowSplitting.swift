@@ -10,6 +10,16 @@ final class EditorPaneScrollView: NSScrollView {
             (documentView as? EditorView)?.updateSplitPaneMinimumWidth()
         }
     }
+
+    /// 业务作用：分隔线或滚动条改变可用宽度时，同步正文和行号的绘制及点击坐标。
+    /// 参数说明: 无。
+    /// 返回：先读取系统分配给正文的实际可用宽度，再在行号宽度变化时重建编辑器排版。
+    override func tile() {
+        super.tile()
+        if let editor = documentView as? EditorView {
+            editor.refreshPaneGutter()
+        }
+    }
 }
 
 extension EditorWindow {
@@ -225,8 +235,7 @@ extension EditorWindow {
         // 所有候选已经安全完成，先撤销旧克隆的滚动资格，再移除其原生视图。
         scrollSynchronization.disconnect()
         for view in visibleEditorViews {
-            view.splitPaneMinimumWidth?.isActive = false
-            view.splitPaneMinimumWidth = nil
+            view.releaseSplitPaneWidth()
         }
         for view in editorSplit.arrangedSubviews.dropFirst() {
             if let other = (view as? NSScrollView)?.documentView as? EditorView,
@@ -257,8 +266,7 @@ extension EditorWindow {
                 view.reserveSplitPaneWidth()
             }
             else {
-                view.splitPaneMinimumWidth?.isActive = false
-                view.splitPaneMinimumWidth = nil
+                view.releaseSplitPaneWidth()
             }
         }
     }
@@ -297,6 +305,16 @@ extension EditorView {
         splitPaneMinimumWidth = width
         updateSplitPaneMinimumWidth()
         width.isActive = true
+        refreshPaneGutter()
+    }
+
+    /// 业务作用：退出共享布局时释放原分栏预留，使用正常行号宽度。
+    /// 参数说明: 无。
+    /// 返回：当前视口不再按并排空间压缩行号。
+    fileprivate func releaseSplitPaneWidth() {
+        splitPaneMinimumWidth?.isActive = false
+        splitPaneMinimumWidth = nil
+        refreshPaneGutter()
     }
 
     /// 业务作用：按当前行号位数、字号及系统滚动条计算分栏内可点击文字所需的外部宽度。
@@ -306,7 +324,8 @@ extension EditorView {
         guard let minimum = splitPaneMinimumWidth, let viewport = enclosingScrollView else {
             return
         }
-        let contentWidth = ceil(gutterWidth + max(32, font.pointSize * 2))
+        // 分栏请求以完整行号区为准，避免临时压缩后降低预留而使窗口放宽时无法恢复。
+        let contentWidth = ceil(preferredGutterWidth + max(32, font.pointSize * 2))
         let width = NSScrollView.frameSize(
             forContentSize: NSSize(width: contentWidth, height: 0),
             horizontalScrollerClass: nil,

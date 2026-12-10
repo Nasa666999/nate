@@ -267,6 +267,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         document.format.lineEnding.text
     }
     public var gutterWidth: CGFloat = 62
+    var preferredGutterWidth: CGFloat = 62
+    var gutterDigitCount = 1
+    static let gutterControlsWidth: CGFloat = 42
     weak var splitPaneMinimumWidth: NSLayoutConstraint?
     var layouts: [Int: LineLayout] = [:]
     var composition: CompositionSession?
@@ -375,13 +378,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         projection.count = displayTree.lineCount
         projection.defaultHeight = lineHeight
         rebuildFoldVisibility()
-        gutterWidth =
-            max(
-                62,
-                CGFloat(String(displayTree.lineCount).count) * max(6, font.pointSize * 0.65) + 42
-            ) + comparisonGutterReservation
+        gutterDigitCount = String(displayTree.lineCount).count
+        preferredGutterWidth =
+            max(62, Self.gutterControlsWidth + CGFloat(gutterDigitCount) * max(6, font.pointSize * 0.65))
+            + comparisonGutterReservation
         updateSplitPaneMinimumWidth()
         let viewport = enclosingScrollView?.contentSize ?? NSSize(width: 900, height: 600)
+        gutterWidth = effectiveGutterWidth(forViewport: viewport.width)
         let metrics = EditorLayoutMetrics(
             font: font,
             width: viewport.width,
