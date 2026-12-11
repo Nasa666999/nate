@@ -45,15 +45,22 @@ extension FindReplaceWindow {
         multiline.state = presentationPreferences.fillMultiline ? .on : .off
         let fillLimit = NSTextField(string: String(presentationPreferences.fillLimit))
         let threshold = NSTextField(string: String(presentationPreferences.selectionThreshold))
+        let single = NSButton(checkboxWithTitle: "只显示当前方向的查找按钮", target: nil, action: nil)
+        let dim = NSButton(checkboxWithTitle: "窗口失去焦点时降低不透明度", target: nil, action: nil)
+        let keep = NSButton(checkboxWithTitle: "发布结果后保持查找窗口打开", target: nil, action: nil)
+        single.state = panelPresentation.singleDirection ? .on : .off
+        dim.state = panelPresentation.dimUnfocused ? .on : .off
+        keep.state = panelPresentation.keepAfterResults ? .on : .off
         let controls = NSStackView(views: [
             fill, word, multiline,
             NSTextField(labelWithString: "自动填入字符上限（1–262144）"), fillLimit,
             NSTextField(labelWithString: "选区内自动勾选字符阈值（0 为手动控制）"), threshold,
+            single, dim, keep,
         ])
         controls.orientation = .vertical
         controls.alignment = .leading
         controls.spacing = 9
-        controls.frame = NSRect(x: 0, y: 0, width: 420, height: 220)
+        controls.frame = NSRect(x: 0, y: 0, width: 420, height: 300)
         alert.accessoryView = controls
         alert.addButton(withTitle: "应用")
         alert.addButton(withTitle: "取消")
@@ -73,6 +80,11 @@ extension FindReplaceWindow {
         preferences.fillMultiline = multiline.state == .on
         preferences.fillLimit = maximum
         preferences.selectionThreshold = selected
+        var panel = panelPresentation
+        panel.singleDirection = single.state == .on
+        panel.dimUnfocused = dim.state == .on
+        panel.keepAfterResults = keep.state == .on
+        preferences.panel = panel
         do {
             try preferences.validate()
             presentationPreferences = preferences

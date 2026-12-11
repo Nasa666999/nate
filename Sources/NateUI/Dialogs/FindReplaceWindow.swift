@@ -7,7 +7,13 @@ public final class FindReplaceWindow: NSWindowController, NSTextFieldDelegate, N
     public var onAction: ((String, SearchOptions, String, String) -> Void)?
     public var onDismiss: (() -> Void)?
     public var onSelectionContextRequest: (() -> Void)?
-    public var presentationPreferences = SearchPresentationPreferences()
+    public var presentationPreferences = SearchPresentationPreferences() {
+        didSet {
+            if oldValue.panel != presentationPreferences.panel {
+                applyPanelPresentation()
+            }
+        }
+    }
     public internal(set) var wordBoundaries = WordBoundarySettings()
     public internal(set) var resultPreferences = SearchResultPreferences()
     public internal(set) var stylePreferences = StyleMarkPreferences()
@@ -46,6 +52,10 @@ public final class FindReplaceWindow: NSWindowController, NSTextFieldDelegate, N
     let includeHidden = NSButton(checkboxWithTitle: "包含隐藏项", target: nil, action: nil)
     let diskBuffers = NSButton(checkboxWithTitle: "文件查找按磁盘内容搜索已打开文件", target: nil, action: nil)
     var previousButton: NSButton?
+    var nextButton: NSButton?
+    let layoutStack = NSStackView()
+    let compactToggle = NSButton(title: "收起", target: nil, action: nil)
+    var expandedPanelHeight: CGFloat?
     let stay = NSButton(checkboxWithTitle: "替换后停留", target: nil, action: nil)
     let confirmOpen = NSButton(checkboxWithTitle: "替换所有打开文档前确认", target: nil, action: nil)
     var queryHistory: [String] = []
@@ -137,7 +147,7 @@ public final class FindReplaceWindow: NSWindowController, NSTextFieldDelegate, N
         window.setFrameAutosaveName("Nate.FindReplace")
         super.init(window: window)
         window.delegate = self
-        let root = NSStackView()
+        let root = layoutStack
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = 12
@@ -281,6 +291,9 @@ public final class FindReplaceWindow: NSWindowController, NSTextFieldDelegate, N
             action: #selector(showInputPreferences)
         )
         inputSettings.controlSize = .small
+        compactToggle.controlSize = .small
+        compactToggle.target = self
+        compactToggle.action = #selector(toggleCompactPanel)
         let fontSettings = NSButton(
             title: "输入字体",
             target: self,
@@ -289,7 +302,7 @@ public final class FindReplaceWindow: NSWindowController, NSTextFieldDelegate, N
         fontSettings.controlSize = .small
         root.addArrangedSubview(
             NSStackView(views: [
-                button("cancel", "取消任务"), swap, inputSettings, fontSettings, resetSavedState,
+                button("cancel", "取消任务"), swap, inputSettings, fontSettings, compactToggle, resetSavedState,
             ])
         )
         feedback.font = NSFont.systemFont(ofSize: 11)
@@ -330,6 +343,9 @@ public final class FindReplaceWindow: NSWindowController, NSTextFieldDelegate, N
     /// - page: 菜单或快捷键请求的实际操作范围。
     /// 返回：对应页签可见，焦点进入查找内容；目录或项目范围不完整时执行入口明确拒绝。
     public func present(selection: String?, page: FindReplacePage) {
+        if recenterIfVisible(page) {
+            return
+        }
         let valid: Bool
         do {
             // 公共窗口入口也先验证配置，不能让无效上限进入字节预算算术或替换当前输入。
@@ -435,6 +451,9 @@ public final class FindReplaceWindow: NSWindowController, NSTextFieldDelegate, N
         if id == "previous" {
             previousButton = button
         }
+        if id == "next" {
+            nextButton = button
+        }
         button.identifier = NSUserInterfaceItemIdentifier(id)
         button.bezelStyle = .rounded
         button.controlSize = .small
@@ -457,6 +476,7 @@ public final class FindReplaceWindow: NSWindowController, NSTextFieldDelegate, N
             wholeWord.state = .off
             backwards.state = .off
         }
+        updateDirectionButtons()
         stateChanged()
     }
 
@@ -468,7 +488,12 @@ public final class FindReplaceWindow: NSWindowController, NSTextFieldDelegate, N
         guard let id = sender.identifier?.rawValue else {
             return
         }
-        submit(id)
+        if id == "next", panelPresentation.singleDirection {
+            submitFromInput(reversing: false)
+        }
+        else {
+            submit(id)
+        }
     }
 
     /// 业务作用：按钮和键盘使用同一请求入口，完整历史更新不改变执行文本，取消、颜色清除和标记复制不增加查找历史。

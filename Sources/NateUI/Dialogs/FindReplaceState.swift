@@ -33,6 +33,10 @@ extension FindReplaceWindow {
     /// - reversing: 是否临时反转已保存的查找方向。
     /// 返回：对应页的主要动作使用完整已确认条件执行；临时反向不改写保存选项。
     func submitFromInput(reversing: Bool) {
+        if page == .files {
+            submit("files")
+            return
+        }
         if page == .projects {
             submit("projects")
             return
@@ -160,6 +164,7 @@ extension FindReplaceWindow {
         configurationGeneration = UUID()
         projectRequestGeneration = UUID()
         onInputBegan?()
+        updateDirectionButtons()
         stateChanged()
     }
 

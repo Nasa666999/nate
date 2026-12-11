@@ -58,12 +58,15 @@ extension ApplicationController {
         guard findWindow?.isEditingInput != true, mainWindow?.hasMarkedEditorInput != true else {
             return
         }
-        _ = ensureFindWindow()
+        let page: FindReplacePage = inProjects ? .projects : inFiles ? .files : replacing ? .replace : .find
+        if ensureFindWindow().recenterIfVisible(page) {
+            return
+        }
         let selection = refreshSearchPresentation(filling: true)
         refreshProjectSearchAvailability()
         findWindow?.present(
             selection: selection,
-            page: inProjects ? .projects : inFiles ? .files : replacing ? .replace : .find
+            page: page
         )
         if let searchSettingsError {
             findWindow?.feedback.stringValue = searchSettingsError

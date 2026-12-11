@@ -110,6 +110,7 @@ extension ApplicationController {
         }.compactMap {
             mapping[$0.id]
         }
+        findWindow?.dismissAfterResults()
         return removed
     }
 

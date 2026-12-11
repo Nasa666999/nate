@@ -57,16 +57,20 @@ extension FindReplaceWindow {
         guard let window else {
             return
         }
+        if panelPresentation.compact {
+            let metrics = NSWindow.frameRect(forContentRect: .zero, styleMask: window.styleMask)
+            let height = ceil(layoutStack.fittingSize.height + metrics.height)
+            window.minSize = NSSize(width: 750, height: height)
+            setPanelHeight(height)
+            return
+        }
         let rows: CGFloat = page == .files ? 4 : page == .projects ? 3 : 2
         let height =
             400 + rows * max(0, query.intrinsicContentSize.height - 28)
             + (page == .projects ? 28 : 0)
-        var frame = window.frame
         window.minSize = NSSize(width: 750, height: height)
-        if frame.height < height {
-            frame.origin.y -= height - frame.height
-            frame.size.height = height
-            window.setFrame(frame, display: true)
+        if window.frame.height < height {
+            setPanelHeight(height)
         }
     }
 

@@ -1,12 +1,25 @@
 import Foundation
 import NateCore
 
+public struct SearchPanelPresentation: Codable, Equatable, Sendable {
+    public var compact = false
+    public var singleDirection = false
+    public var dimUnfocused = false
+    public var keepAfterResults = true
+
+    /// 业务作用：旧归档和新建查找窗口沿用完整布局、双方向按钮和结果发布后的窗口状态。
+    /// 参数说明: 无。
+    /// 返回：可独立调整的默认窗口偏好。
+    public init() {}
+}
+
 public struct SearchPresentationPreferences: Codable, Sendable {
     public var fillFromSelection = true
     public var fillFromWord = true
     public var fillMultiline = true
     public var fillLimit = 1024
     public var selectionThreshold = 1024
+    public var panel: SearchPanelPresentation? = nil
 
     /// 业务作用：把自动填入与选区内自动勾选分开保存，默认阈值均按标量字符计量。
     /// 参数说明: 无。
