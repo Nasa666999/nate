@@ -7,7 +7,7 @@ extension EditorView {
     /// - point: 当前正文视图坐标。
     /// 返回：开启且完整验证的真实链接；边栏、候选输入、保护态或陈旧页均为空。
     func textLink(at point: NSPoint) -> EditorTextLinkHover? {
-        guard textLinkSettings.mode != .disabled, composition == nil, !document.isEditingSuspended,
+        guard recognizesTextLinks, composition == nil, !document.isEditingSuspended,
             textLinkBodyRect().contains(point)
         else {
             return nil
@@ -116,7 +116,7 @@ extension EditorView {
         if !body.isEmpty {
             addCursorRect(body, cursor: .iBeam)
         }
-        guard textLinkSettings.mode != .disabled, composition == nil, !document.isEditingSuspended else {
+        guard recognizesTextLinks, composition == nil, !document.isEditingSuspended else {
             return
         }
         let snapshot = document.snapshot

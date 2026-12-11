@@ -9,6 +9,8 @@ struct LargeDocumentSettings: Codable, Equatable {
     var pauseHighlights = true
     var pauseAutomaticCompletion = true
     var pauseDocumentMap = true
+    var pauseBracketMatching: Bool? = nil
+    var pauseTextLinks: Bool? = nil
 
     /// 业务作用：偏好、配置导入与运行时使用同一个明确阈值范围。
     /// 参数说明: 无。
@@ -32,6 +34,12 @@ struct LargeDocumentSettings: Codable, Equatable {
         }
         if pauseDocumentMap {
             options.insert(.documentMap)
+        }
+        if pauseBracketMatching == true {
+            options.insert(.bracketMatching)
+        }
+        if pauseTextLinks == true {
+            options.insert(.textLinks)
         }
         return LargeDocumentPresentationPolicy(threshold: thresholdMiB * 1_048_576, features: options)
     }
@@ -84,18 +92,22 @@ extension ApplicationController {
         let highlights = NSButton(checkboxWithTitle: "暂停语法和选中文本高亮", target: nil, action: nil)
         let completion = NSButton(checkboxWithTitle: "暂停自动补全和参数提示", target: nil, action: nil)
         let map = NSButton(checkboxWithTitle: "暂停文档地图", target: nil, action: nil)
+        let brackets = NSButton(checkboxWithTitle: "暂停自动括号匹配", target: nil, action: nil)
+        let links = NSButton(checkboxWithTitle: "暂停链接识别", target: nil, action: nil)
         highlights.state = current.pauseHighlights ? .on : .off
         completion.state = current.pauseAutomaticCompletion ? .on : .off
         map.state = current.pauseDocumentMap ? .on : .off
+        brackets.state = current.pauseBracketMatching == true ? .on : .off
+        links.state = current.pauseTextLinks == true ? .on : .off
         let row = NSStackView(views: [
             NSTextField(labelWithString: "当前正文达到"), threshold, NSTextField(labelWithString: "MiB"),
         ])
         row.spacing = 8
-        let controls = NSStackView(views: [row, highlights, completion, map])
+        let controls = NSStackView(views: [row, highlights, completion, map, brackets, links])
         controls.orientation = .vertical
         controls.alignment = .leading
         controls.spacing = 8
-        controls.frame = NSRect(x: 0, y: 0, width: 355, height: 105)
+        controls.frame = NSRect(x: 0, y: 0, width: 355, height: 155)
         let alert = NSAlert()
         alert.messageText = "性能与大文件"
         alert.informativeText = "按当前文档的 UTF-8 字节判断。设为 0 可关闭。正文编辑、搜索和保存仍可使用。"
@@ -122,7 +134,9 @@ extension ApplicationController {
                     thresholdMiB: value,
                     pauseHighlights: highlights.state == .on,
                     pauseAutomaticCompletion: completion.state == .on,
-                    pauseDocumentMap: map.state == .on
+                    pauseDocumentMap: map.state == .on,
+                    pauseBracketMatching: brackets.state == .on,
+                    pauseTextLinks: links.state == .on
                 )
             )
         }

@@ -8,6 +8,13 @@ private struct EditorTextLinkResponse: Sendable {
 }
 
 extension EditorView {
+    /// 业务作用：链接任务、绘制和鼠标使用同一按文档的识别权限。
+    /// 参数说明: 无。
+    /// 返回：链接配置启用且当前文档没有暂停识别时为真。
+    var recognizesTextLinks: Bool {
+        textLinkSettings.mode != .disabled && !largeDocumentSuspensions.contains(.textLinks)
+    }
+
     /// 业务作用：视口链接分析只沿本视图可见物理行请求，不枚举折叠正文或复制大文档。
     /// 参数说明: 无。
     /// 返回：当前视口前 256 个可见逻辑行，纵向读取范围最多 8192 像素。
@@ -25,7 +32,16 @@ extension EditorView {
     /// 参数说明: 无。
     /// 返回：安排至多 128 行及 256 KiB 的后台准备；失败行明确记忆，同一视口重绘不反复计算。
     func prepareTextLinks() {
-        guard textLinkSettings.mode != .disabled, composition == nil else {
+        guard recognizesTextLinks else {
+            if textLinks.source != nil {
+                // 大文件阈值跨越后，旧页和任务立即失去发布与点击资格。
+                textLinks.reset()
+                toolTip = nil
+                window?.invalidateCursorRects(for: self)
+            }
+            return
+        }
+        guard composition == nil else {
             textLinks.hovered = nil
             toolTip = nil
             return
@@ -173,7 +189,7 @@ extension EditorView {
                     state.source == key, ObjectIdentifier(self.document) == key.document,
                     self.document.id == snapshot.id, self.document.revision == snapshot.revision,
                     self.document.text.sourceIdentity == snapshot.text.sourceIdentity,
-                    self.textLinkSettings == settings
+                    self.recognizesTextLinks, self.textLinkSettings == settings
                 else {
                     return
                 }

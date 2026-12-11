@@ -14,7 +14,7 @@ extension EditorView {
     /// 参数说明: 无。
     /// 返回：开启且来源完整时的共同预算，尚无完整页或候选输入期间为空。
     func textLinkFrame() -> EditorTextLinkFrame? {
-        guard textLinkSettings.mode != .disabled, composition == nil, !textLinks.pages.isEmpty else {
+        guard recognizesTextLinks, composition == nil, !textLinks.pages.isEmpty else {
             return nil
         }
         return EditorTextLinkFrame(snapshot: document.snapshot, settings: textLinkSettings)

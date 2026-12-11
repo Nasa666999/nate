@@ -117,7 +117,11 @@ extension ApplicationController {
         let inputMode = window.editor.overwrite ? "OVR" : "INS"
         let pausedOptions = window.editor.largeDocumentSuspensions
         let featureNames: [(LargeDocumentSuspensions, String)] = [
-            (.highlights, "高亮"), (.automaticCompletion, "自动补全"), (.documentMap, "文档地图"),
+            (.highlights, "高亮"),
+            (.automaticCompletion, "自动补全"),
+            (.documentMap, "文档地图"),
+            (.bracketMatching, "自动括号匹配"),
+            (.textLinks, "链接识别"),
         ]
         let paused =
             pausedOptions.isEmpty

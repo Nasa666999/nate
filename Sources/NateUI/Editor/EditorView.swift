@@ -101,7 +101,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// 参数说明: 无。
     /// 返回：当前链接识别或绘制的说明，为空表示没有需要反馈的链接状态。
     public var textLinkStatus: String? {
-        textLinks.status
+        recognizesTextLinks ? textLinks.status : nil
     }
     var observedRevision: UInt64 = 0
     public internal(set) var isAdjustingViewportAutomatically = false

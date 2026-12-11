@@ -82,7 +82,10 @@ extension EditorView {
     /// 返回：当前文档仍适用的分析说明，无等待或失败时为空。
     public var bracketAnalysisStatus: String? {
         synchronizeBracketContext()
-        guard composition == nil else {
+        guard composition == nil,
+            !largeDocumentSuspensions.contains(.bracketMatching)
+                || brackets.pending != nil || folds.pending != nil
+        else {
             return nil
         }
         if let failure = brackets.failure {
@@ -179,9 +182,16 @@ extension EditorView {
     func prepareBracketAnalysis() {
         synchronizeBracketContext()
         let needsFolds = FoldIndex.supports(language: language, udl: userLanguage) && folds.index == nil
+        let paused = largeDocumentSuspensions.contains(.bracketMatching)
+        let explicitlyNeeded = brackets.pending != nil || folds.pending != nil
+        if paused, !explicitlyNeeded, !needsFolds {
+            // 自动匹配暂停后，停止仅由光标邻接触发的工作。折叠和明确导航仍可使用共享结构索引。
+            brackets.task?.cancel()
+            return
+        }
         guard composition == nil, window != nil, brackets.index == nil, brackets.task == nil,
             !brackets.attempted,
-            hasAdjacentBracket || brackets.pending != nil || needsFolds || folds.pending != nil,
+            (!paused && hasAdjacentBracket) || explicitlyNeeded || needsFolds,
             let context = brackets.context
         else {
             return
@@ -465,7 +475,8 @@ extension EditorView {
     /// - y: 该行在视图投影中的纵坐标。
     /// 返回：只绘制匹配边框和背景，不改变语法色、选区或正文。
     func drawBracketMatch(in layout: LineLayout, y: CGFloat) {
-        guard composition == nil, window?.firstResponder === self,
+        guard !largeDocumentSuspensions.contains(.bracketMatching), composition == nil,
+            window?.firstResponder === self,
             let index = brackets.index, index.documentID == document.id, index.revision == document.revision,
             let caret = primarySelection?.head, let match = index.match(at: caret)
         else {

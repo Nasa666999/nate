@@ -6,6 +6,8 @@ public struct LargeDocumentSuspensions: OptionSet, Sendable {
     public static let highlights = Self(rawValue: 1 << 0)
     public static let automaticCompletion = Self(rawValue: 1 << 1)
     public static let documentMap = Self(rawValue: 1 << 2)
+    public static let bracketMatching = Self(rawValue: 1 << 3)
+    public static let textLinks = Self(rawValue: 1 << 4)
 
     /// 业务作用：表示正文达到阈值时用户实际暂停的呈现能力。
     /// 参数说明:
@@ -56,10 +58,18 @@ extension EditorView {
         guard largeDocumentPolicy != policy else {
             return
         }
+        let hadLinks = recognizesTextLinks
         largeDocumentPolicy = policy
+        if hadLinks, !recognizesTextLinks {
+            // 偏好往返也会撤销旧识别任务，即使期间没有窗口重绘。
+            textLinks.reset()
+            toolTip = nil
+            window?.invalidateCursorRects(for: self)
+        }
         if largeDocumentSuspensions.contains(.automaticCompletion) {
             dismissCompletion()
         }
+        needsDisplay = true
     }
 
     /// 业务作用：真实正文跨过阈值或偏好改变时，让呈现、矩形编辑和视口排版使用同一字形样式证据。
