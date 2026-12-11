@@ -248,7 +248,13 @@ extension ApplicationController {
                         return
                     }
                 case .search(let search):
-                    guard await playMacroSearch(search, continuation: &searchContinuation) else {
+                    if let scope = search.fileScope {
+                        searchContinuation = nil
+                        guard await playFileSearchMacro(search, scope: scope, proof: proof) else {
+                            return
+                        }
+                    }
+                    else if !(await playMacroSearch(search, continuation: &searchContinuation)) {
                         return
                     }
                 case .editor(let command):

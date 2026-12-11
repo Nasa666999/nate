@@ -142,9 +142,9 @@ extension ApplicationController {
         if macroRecording, !macroPlaying, !afterReplacement,
             MacroSearchCommand(rawValue: action) == nil
         {
-            macroRecorder.noteSkipped("search:" + action, title: "跨范围搜索、计数或标记")
+            macroRecorder.noteSkipped("search:" + action, title: "计数、结果列表或标记")
             refreshMacroLibraryPresentation()
-            mainWindow?.status.stringValue = "此搜索动作不进入宏；可录制当前文档的前后查找、单次替换和全部替换。"
+            mainWindow?.status.stringValue = "此搜索动作未录制。"
         }
         if action == "files" || action == "replaceFiles" {
             searchDirectory(

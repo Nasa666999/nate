@@ -98,6 +98,19 @@ struct MacroPlaybackProof {
             && hasCurrentTabOrder
     }
 
+    /// 业务作用：文件宏允许正常确认面板暂时持有焦点，原编辑对象、路径、权限、选区与输入仍须持续有效。
+    /// 参数说明:
+    /// - application: 当前实际文件搜索的工作区。
+    /// 返回：原文档及视图仍与本次文件动作相符时可继续逐文件执行。
+    func matchesFileSearch(_ application: ApplicationController) -> Bool {
+        application.active === document && application.mainWindow === window && window.editor === editor
+            && !window.hasMarkedEditorInput && !document.buffer.isReadOnly
+            && document.targetGeneration == target && document.buffer.editingAuthorityGeneration == editing
+            && document.buffer.revision == revision && document.buffer.selectionGeneration == documentSelection
+            && editor.selectionGeneration == viewSelection && document.buffer.bookmarkGeneration == bookmarks
+            && editor.clipboardOperationGeneration == clipboard
+    }
+
     /// 业务作用：检验原分屏及同步开关在其它异步步骤执行期间仍有当前权限。
     /// 参数说明: 无。
     /// 返回：正在跟踪的窗口同步代次仍然一致，或当前宏无需同步证据时为真。

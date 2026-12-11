@@ -1,4 +1,5 @@
 import Foundation
+import NateCore
 import NateSearch
 
 extension ApplicationController {
@@ -20,11 +21,13 @@ extension ApplicationController {
             return
         }
         let input = SearchRequestInput(findWindow)
+        let url = URL(fileURLWithPath: directory, isDirectory: true)
         searchFiles(
-            source: .directory(URL(fileURLWithPath: directory, isDirectory: true)),
+            source: .directory(url),
             filters: filters,
             options: options,
             replacing: replacing,
+            recordingScope: MacroFileSearchScope(directory: url.path, filters: filters),
             current: {
                 [weak self] in
                 guard let self, input.matches(self.findWindow) else {

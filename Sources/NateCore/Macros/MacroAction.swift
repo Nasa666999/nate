@@ -29,6 +29,14 @@ public enum MacroAction: Codable, Sendable {
         case .editor, .clipboardCopy, .jump: break
         case .search(let action):
             bytes += action.options.query.utf8.count + action.options.replacement.utf8.count
+            if let scope = action.fileScope {
+                bytes += (scope.directory?.utf8.count ?? 0) + scope.filters.utf8.count
+                for project in scope.projects {
+                    bytes +=
+                        MemoryLayout<MacroFileSearchScope.Project>.stride
+                        + (project.path?.utf8.count ?? 0)
+                }
+            }
         case .lineSort(let options): bytes += options.localeIdentifier.utf8.count
         case .clipboard(let payload, _):
             bytes +=

@@ -25,7 +25,8 @@ extension ApplicationController {
     /// 返回：仍属同一录制时追加完整动作；过期或不支持的范围不追加。
     func recordMacroSearch(_ action: String, options: SearchOptions, staying: Bool, generation: UUID) {
         guard macroRecording, !macroPlaying, macroRecordingGeneration == generation,
-            let command = MacroSearchCommand(rawValue: action)
+            let command = MacroSearchCommand(rawValue: action),
+            [.next, .previous, .replaceOne, .replaceAll].contains(command)
         else {
             return
         }

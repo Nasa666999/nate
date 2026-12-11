@@ -92,6 +92,16 @@ extension ApplicationController {
             filters: filters,
             options: options,
             replacing: replacing,
+            recordingScope: MacroFileSearchScope(
+                projects: captures.map {
+                    MacroFileSearchScope.Project(
+                        index: $0.index,
+                        path: $0.definitionPath,
+                        unsavedIdentity: $0.definitionPath == nil ? projectPanelStates[$0.index].generation : nil
+                    )
+                },
+                filters: filters
+            ),
             current: current
         )
     }

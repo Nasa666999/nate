@@ -146,6 +146,17 @@ public enum MacroActionPresentation {
                 + "\n成功写入系统剪贴板后才" + (cutting ? "提交删除事务并继续。" : "继续后续动作。")
         case .search(let search):
             let options = search.options
+            if let scope = search.fileScope {
+                let source =
+                    scope.directory.map(visible)
+                    ?? scope.projects.map { "面板 \($0.index + 1) · " + visible($0.path ?? "当前未命名项目") }
+                    .joined(separator: "\n")
+                return searchName(search.command) + "\n" + source + "\n过滤：" + visible(scope.filters)
+                    + "\n模式：" + options.mode.rawValue
+                    + "\n区分大小写：\(options.caseSensitive)\n全词：\(options.wholeWord)\n点匹配换行：\(options.dotMatchesNewline)"
+                    + "\n递归：\(options.recursive)\n隐藏项：\(options.includeHidden)\n按磁盘搜索：\(options.ignoreOpenBuffers)"
+                    + "\n\n查找原文：\n" + visible(options.query) + "\n\n替换原文：\n" + visible(options.replacement)
+            }
             return searchName(search.command) + "\n模式：" + options.mode.rawValue
                 + "\n区分大小写：\(options.caseSensitive)\n全词：\(options.wholeWord)\n点匹配换行：\(options.dotMatchesNewline)"
                 + "\n循环：\(options.wrap)\n反向：\(options.backwards)\n仅选区：\(options.selectionOnly)\n替换后停留：\(search.stayAfterReplace)"
@@ -356,6 +367,10 @@ public enum MacroActionPresentation {
         case .previous: return "查找上一处"
         case .replaceOne: return "替换当前完整匹配"
         case .replaceAll: return "替换当前文档全部适用匹配"
+        case .files: return "在目录中查找"
+        case .replaceFiles: return "在目录中替换"
+        case .projects: return "在项目中查找"
+        case .replaceProjects: return "在项目中替换"
         }
     }
 

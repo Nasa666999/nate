@@ -12,6 +12,9 @@ extension ApplicationController {
     /// - filters: 实际文件名的包含与排除条件。
     /// - options: 本次完整搜索与替换条件。
     /// - replacing: 是否在预览确认后执行文件修改。
+    /// - recordingScope: 原入口可供录制的完整文件集合说明。
+    /// - didEdit: 播放者可接收成功发布的缓冲区事务，继续复验下一目标。
+    /// - completion: 请求真实结束时返回是否完整执行。
     /// - current: 当前输入和来源定义是否仍拥有本次发布与后续文件执行权限。
     /// 返回：完整搜索结果或逐文件真实完成清单，失效范围不能继续发布新结果或开始后续文件。
     func searchFiles(
@@ -19,6 +22,9 @@ extension ApplicationController {
         filters: String,
         options: SearchOptions,
         replacing: Bool,
+        recordingScope: MacroFileSearchScope? = nil,
+        didEdit: (@MainActor (WorkspaceDocument) -> Void)? = nil,
+        completion: (@MainActor (Bool) -> Void)? = nil,
         current: @escaping @MainActor () -> Bool
     ) {
         var normalized = options
@@ -27,6 +33,8 @@ extension ApplicationController {
         normalized.wrap = true
         let options = normalized
         let generation = queryGeneration
+        let recording =
+            recordingScope != nil && macroRecording && !macroPlaying ? macroRecordingGeneration : nil
         switch source {
         case .directory:
             projectSearchScope = nil
@@ -58,14 +66,17 @@ extension ApplicationController {
         searchTask = Task {
             [weak self] in
             guard let self else {
+                completion?(false)
                 return
             }
+            var complete = false
             // 只收回本请求的句柄，迟到完成不能清除新查询仍在使用的取消入口。
             defer {
                 if generation == self.queryGeneration {
                     self.searchTask = nil
                     self.projectSearchScope = nil
                 }
+                completion?(complete)
             }
             do {
                 let source = try await self.authorizeFileSearchSource(
@@ -164,6 +175,7 @@ extension ApplicationController {
                                 }
                                 if try document.buffer.commit(prepared) {
                                     document.dirtyHint = true
+                                    didEdit?(document)
                                 }
                             }
                             else {
@@ -290,6 +302,18 @@ extension ApplicationController {
                 }
                 self.mainWindow?.editor.refresh()
                 self.refreshUI()
+                complete =
+                    !Task.isCancelled && current() && failures.isEmpty && unmapped == 0
+                    && (replacing
+                        ? completedFiles == plans.count && unconfirmedFiles == 0 : files.count == plans.count)
+                if complete, let recording, let recordingScope {
+                    self.recordFileSearch(
+                        recordingScope,
+                        options: options,
+                        replacing: replacing,
+                        generation: recording
+                    )
+                }
             }
             catch {
                 // 枚举或编译失败也不能把旧范围的错误发布到新请求上。
