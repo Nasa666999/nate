@@ -562,7 +562,7 @@
     },
     {
       "path" : "languages\/registry.json",
-      "sha256" : "46e2814704e492c5f1d8d2101db6a4875416f80782e61d81633bda722bd64fdb"
+      "sha256" : "f51a1c49fc4be91ab5d360ebda955388d10f823487c031d609c385f9f4c336a0"
     },
     {
       "path" : "licenses\/ASM-NOTICE.txt",
@@ -659,6 +659,10 @@
     {
       "path" : "licenses\/Script-NOTICE.txt",
       "sha256" : "a12cd16a77f122f7203ec28bd967046cf797a56449c8d9e97879d07f1ee37825"
+    },
+    {
+      "path" : "licenses\/StructuredText-NOTICE.txt",
+      "sha256" : "6bef0191f59b93192e696c93318ba8151c7a499b055c37e2db93f03ade10900b"
     },
     {
       "path" : "licenses\/TOML-NOTICE.txt",

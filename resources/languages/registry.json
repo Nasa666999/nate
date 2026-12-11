@@ -86722,7 +86722,271 @@
       "word",
       "wstring",
       "xor"
-    ]
+    ],
+    "keywordGroups": {
+      "instre1": [
+        "action",
+        "and",
+        "array",
+        "at",
+        "by",
+        "case",
+        "configuration",
+        "constant",
+        "continue",
+        "do",
+        "else",
+        "elsif",
+        "end_action",
+        "end_case",
+        "end_configuration",
+        "end_for",
+        "end_function",
+        "end_function_block",
+        "end_if",
+        "end_program",
+        "end_repeat",
+        "end_resource",
+        "end_struct",
+        "end_type",
+        "end_var",
+        "end_while",
+        "exit",
+        "false",
+        "for",
+        "from",
+        "function",
+        "function_block",
+        "if",
+        "initial_step",
+        "mod",
+        "not",
+        "of",
+        "or",
+        "program",
+        "repeat",
+        "resource",
+        "return",
+        "step",
+        "struct",
+        "then",
+        "to",
+        "transition",
+        "true",
+        "type",
+        "until",
+        "var",
+        "var_access",
+        "var_config",
+        "var_external",
+        "var_global",
+        "var_in_out",
+        "var_input",
+        "var_output",
+        "var_temp",
+        "while",
+        "with",
+        "xor"
+      ],
+      "instre2": [
+        "bool",
+        "byte",
+        "word",
+        "dword",
+        "lword",
+        "s_int",
+        "int",
+        "dint",
+        "lint",
+        "usint",
+        "uint",
+        "udint",
+        "ulint",
+        "real",
+        "lreal",
+        "time",
+        "ltime",
+        "date",
+        "time_of_day",
+        "tod",
+        "date_and_time",
+        "dt",
+        "string",
+        "wstring",
+        "char",
+        "wchar",
+        "any",
+        "any_bit",
+        "any_date",
+        "any_derived",
+        "any_elementary",
+        "any_int",
+        "any_mag",
+        "any_num",
+        "any_real",
+        "any_signed",
+        "any_string",
+        "any_unsigned"
+      ],
+      "type1": [
+        "abs",
+        "acos",
+        "add",
+        "and",
+        "atan",
+        "ceil",
+        "cos",
+        "div",
+        "exp",
+        "expt",
+        "ln",
+        "log",
+        "max",
+        "min",
+        "mod",
+        "mul",
+        "not",
+        "or",
+        "sel",
+        "sin",
+        "sqrt",
+        "sub",
+        "tan",
+        "xor",
+        "trunc",
+        "move",
+        "shl",
+        "shr",
+        "rol",
+        "ror",
+        "adr",
+        "sizeof",
+        "lower_bound",
+        "upper_bound",
+        "limit",
+        "mux",
+        "demux",
+        "concat",
+        "delete",
+        "find",
+        "insert",
+        "left",
+        "len",
+        "mid",
+        "replace",
+        "right"
+      ],
+      "type2": [
+        "ctd",
+        "ctu",
+        "ctud",
+        "rs",
+        "r_trig",
+        "f_trig",
+        "tp",
+        "ton",
+        "tof"
+      ],
+      "type3": [],
+      "type4": []
+    },
+    "lexicalStyles": {
+      "0": {
+        "foreground": "#000000",
+        "background": null,
+        "fontStyle": 0
+      },
+      "1": {
+        "foreground": "#008000",
+        "background": null,
+        "fontStyle": 0
+      },
+      "2": {
+        "foreground": "#008000",
+        "background": null,
+        "fontStyle": 0
+      },
+      "3": {
+        "foreground": "#0000FF",
+        "background": null,
+        "fontStyle": 1
+      },
+      "4": {
+        "foreground": "#8000FF",
+        "background": null,
+        "fontStyle": 0
+      },
+      "5": {
+        "foreground": "#0080C0",
+        "background": null,
+        "fontStyle": 0
+      },
+      "6": {
+        "foreground": "#0080C0",
+        "background": null,
+        "fontStyle": 1
+      },
+      "7": {
+        "foreground": "#FF0000",
+        "background": null,
+        "fontStyle": 0
+      },
+      "8": {
+        "foreground": "#FF0000",
+        "background": null,
+        "fontStyle": 0
+      },
+      "9": {
+        "foreground": "#804000",
+        "background": null,
+        "fontStyle": 0
+      },
+      "10": {
+        "foreground": "#000080",
+        "background": null,
+        "fontStyle": 1
+      },
+      "11": {
+        "foreground": "#808000",
+        "background": null,
+        "fontStyle": 0
+      },
+      "12": {
+        "foreground": "#808080",
+        "background": null,
+        "fontStyle": 0
+      },
+      "13": {
+        "foreground": "#808080",
+        "background": null,
+        "fontStyle": 0
+      },
+      "14": {
+        "foreground": "#880088",
+        "background": null,
+        "fontStyle": 1
+      },
+      "15": {
+        "foreground": "#000000",
+        "background": null,
+        "fontStyle": 0
+      },
+      "16": {
+        "foreground": "#FF8040",
+        "background": null,
+        "fontStyle": 0
+      },
+      "17": {
+        "foreground": "#004080",
+        "background": null,
+        "fontStyle": 0
+      },
+      "18": {
+        "foreground": "#804000",
+        "background": null,
+        "fontStyle": 0
+      }
+    }
   },
   {
     "id": "spice",

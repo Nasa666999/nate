@@ -9,6 +9,20 @@ extension SyntaxScanner {
     /// - state: 本次调用流程独立持有的完整连续状态。
     /// 返回：适用词法器的完整结果，拒绝时返回空数组及诊断；其它语言返回空值交由通用入口处理。
     func nativeHighlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken]? {
+        if language.id == StructuredTextScanner.identifier {
+            return rowHighlight(
+                text,
+                base: base,
+                rules: structuredTextRules,
+                cache: \.structuredText,
+                state: &state
+            )
+        }
+        // 块注释的连续范围只在当前 Structured Text 定义下有意义。
+        guard state.structuredText.rules == nil else {
+            state.diagnostic = "词法语言已改变，不能继续 Structured Text 的原状态。"
+            return []
+        }
         // 声明作用域和物理指示列必须与固定 COBOL 源一致，不能跨语言续接。
         guard state.cobol.rules == nil || language.id == "cobol" else {
             state.diagnostic = "词法语言已改变，不能继续 COBOL 的原状态。"

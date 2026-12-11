@@ -164,6 +164,7 @@ public struct SyntaxState: Sendable, Equatable {
     var oscript = NativeRowCache<OScriptScanner>()
     var cobol = NativeRowCache<COBOLScanner>()
     var visualBasic = NativeRowCache<VisualBasicScanner>()
+    var structuredText = NativeRowCache<StructuredTextScanner>()
     var mmixal = MMIXALLexicalCache()
     var rebol = RebolLexicalCache()
 
@@ -231,6 +232,7 @@ public struct SyntaxScanner: Sendable {
     let oscriptRules: NativeOrderedWordRules?
     let cobolRules: NativeOrderedWordRules?
     let visualBasicRules: NativeOrderedWordRules?
+    let structuredTextRules: NativeOrderedWordRules?
     let mmixalRules: NativeOrderedWordRules?
     let rebolRules: NativeOrderedWordRules?
 
@@ -324,6 +326,7 @@ public struct SyntaxScanner: Sendable {
         oscriptRules = OScriptScanner.configured(language, deadline: self.deadline)
         cobolRules = COBOLScanner.configured(language, deadline: self.deadline)
         visualBasicRules = VisualBasicScanner.configured(language, deadline: self.deadline)
+        structuredTextRules = StructuredTextScanner.configured(language, deadline: self.deadline)
         smalltalkRules =
             language.id == "smalltalk"
             ? NativeOrderedWordRules(
@@ -356,6 +359,7 @@ public struct SyntaxScanner: Sendable {
                 "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound", "hollywood",
                 "matlab", "inno", "nsis", "nim", "vhdl", "tcl", "verilog", "erlang", "caml", "sas",
                 "postscript", "haskell", "gdscript", "visualprolog", "baanc", "oscript", "cobol", "vb",
+                "fcST",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer || NativeBasicLanguage(rawValue: language.id) != nil
@@ -366,7 +370,7 @@ public struct SyntaxScanner: Sendable {
             "fortran77", "ada", "asn1", "autoit", "bash", "ruby", "spice", "escript", "forth", "kix", "avs",
             "smalltalk", "gui4cli", "csound", "hollywood", "matlab", "inno", "nsis", "nim", "vhdl", "tcl",
             "verilog", "erlang", "caml", "sas", "postscript", "haskell", "gdscript", "visualprolog", "baanc",
-            "oscript", "cobol", "vb",
+            "oscript", "cobol", "vb", "fcST",
         ]
         .contains(language.id) || NativeBasicLanguage(rawValue: language.id) != nil {
             // 独立扫描器已经有界复验有效词表，不能再为未使用的聚合字段建立额外集合。
