@@ -18,6 +18,14 @@ jobs:
           dist/Nate.app/Contents/Resources/nate --help
       - name: Archive application
         run: ditto -c -k --sequesterRsrc --keepParent dist/Nate.app dist/Nate-macOS.zip
+      - name: Verify archived documentation and metadata
+        shell: bash
+        run: |
+          unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/README.md | cmp - README.md
+          unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/docs/ARCHITECTURE.md | cmp - docs/ARCHITECTURE.md
+          unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/licenses/Nate-GPL.txt | cmp - LICENSE
+          unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/manifest.json | cmp - resources/manifest.json
+          unzip -p dist/Nate-macOS.zip Nate.app/Contents/Info.plist | cmp - packaging/macos/Info.plist
       - uses: actions/upload-artifact@v4
         with:
           name: Nate-macOS

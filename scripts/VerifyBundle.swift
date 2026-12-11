@@ -47,6 +47,17 @@ for name in [
         throw NSError(domain: "Nate.Bundle", code: 4, userInfo: [NSLocalizedDescriptionKey: "资源目录缺失：" + name])
     }
 }
+for name in ["README.md", "docs/ARCHITECTURE.md", "licenses/Nate-GPL.txt"] {
+    let file = resources.appendingPathComponent(name)
+    let details = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+    guard details.isRegularFile == true, let size = details.fileSize, size > 0 else {
+        throw NSError(
+            domain: "Nate.Bundle",
+            code: 6,
+            userInfo: [NSLocalizedDescriptionKey: "随包文档无效：" + name]
+        )
+    }
+}
 guard let info = NSDictionary(contentsOf: bundle.appendingPathComponent("Contents/Info.plist")),
     let executable = info["CFBundleExecutable"] as? String,
     info["LSMinimumSystemVersion"] as? String == "13.0",
