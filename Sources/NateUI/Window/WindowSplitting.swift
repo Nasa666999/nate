@@ -294,17 +294,20 @@ extension EditorWindow {
 extension EditorView {
     /// 业务作用：源码与预览或另一份源码并排时，为当前编辑器预留可操作的正文宽度。
     /// 参数说明: 无。
-    /// 返回：视图接入滚动容器后启用宽度约束，重复调用保留当前约束和分隔位置。
+    /// 返回：视图接入滚动容器后预留正文及完整行号宽度，重复调用保留当前分隔位置。
     fileprivate func reserveSplitPaneWidth() {
         guard splitPaneMinimumWidth == nil, let viewport = enclosingScrollView else {
             return
         }
-        let width = viewport.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
-        // 高于树面板的理想宽度，但低于窗口自身尺寸的优先级，收窄时不会把工具推到窗口外。
-        width.priority = NSLayoutConstraint.Priority(499)
-        splitPaneMinimumWidth = width
+        let minimum = viewport.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        let preferred = viewport.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        // 源码正文优先获得可编辑空间，完整字号的行号区在阅读区恢复后再争取剩余空间。
+        minimum.priority = NSLayoutConstraint.Priority(499)
+        preferred.priority = NSLayoutConstraint.Priority(498)
+        splitPaneMinimumWidth = minimum
+        splitPanePreferredWidth = preferred
         updateSplitPaneMinimumWidth()
-        width.isActive = true
+        NSLayoutConstraint.activate([minimum, preferred])
         refreshPaneGutter()
     }
 
@@ -314,28 +317,37 @@ extension EditorView {
     fileprivate func releaseSplitPaneWidth() {
         splitPaneMinimumWidth?.isActive = false
         splitPaneMinimumWidth = nil
+        splitPanePreferredWidth?.isActive = false
+        splitPanePreferredWidth = nil
         refreshPaneGutter()
     }
 
-    /// 业务作用：按当前行号位数、字号及系统滚动条计算分栏内可点击文字所需的外部宽度。
+    /// 业务作用：按当前字号、行号和滚动条分别计算正文预留与完整行号的理想宽度。
     /// 参数说明: 无。
     /// 返回：仅在左右分栏的宽度需求变化时更新约束，保留用户已调整的分隔位置。
     func updateSplitPaneMinimumWidth() {
-        guard let minimum = splitPaneMinimumWidth, let viewport = enclosingScrollView else {
+        guard let minimum = splitPaneMinimumWidth, let preferred = splitPanePreferredWidth,
+            let viewport = enclosingScrollView
+        else {
             return
         }
-        // 分栏请求以完整行号区为准，避免临时压缩后降低预留而使窗口放宽时无法恢复。
-        let contentWidth = ceil(preferredGutterWidth + max(32, font.pointSize * 2))
-        let width = NSScrollView.frameSize(
-            forContentSize: NSSize(width: contentWidth, height: 0),
+        let borderAndScrollerWidth = NSScrollView.frameSize(
+            forContentSize: .zero,
             horizontalScrollerClass: nil,
             verticalScrollerClass: viewport.hasVerticalScroller ? NSScroller.self : nil,
             borderType: viewport.borderType,
             controlSize: viewport.verticalScroller?.controlSize ?? .regular,
             scrollerStyle: viewport.scrollerStyle
         ).width
-        if minimum.constant != width {
-            minimum.constant = width
+        let bodyWidth = max(32, font.pointSize * 2)
+        let minimumWidth =
+            ceil(min(preferredGutterWidth, compactGutterWidth) + bodyWidth) + borderAndScrollerWidth
+        let preferredWidth = ceil(preferredGutterWidth + bodyWidth) + borderAndScrollerWidth
+        if minimum.constant != minimumWidth {
+            minimum.constant = minimumWidth
+        }
+        if preferred.constant != preferredWidth {
+            preferred.constant = preferredWidth
         }
     }
 }

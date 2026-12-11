@@ -271,6 +271,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     var gutterDigitCount = 1
     static let gutterControlsWidth: CGFloat = 42
     weak var splitPaneMinimumWidth: NSLayoutConstraint?
+    weak var splitPanePreferredWidth: NSLayoutConstraint?
     var layouts: [Int: LineLayout] = [:]
     var composition: CompositionSession?
     var confirmingComposition = false

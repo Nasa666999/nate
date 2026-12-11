@@ -162,9 +162,9 @@ final class MarkdownTabPreview: NSView {
         // 两个源码克隆也可能同时可见，阅读区需要独立的文字空间，避免只剩网页边距。
         let minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 64)
         minimumWidth.priority = NSLayoutConstraint.Priority(499.5)
-        // 空间恢复时先展开到可连续阅读的宽度，窄窗下仍优先保留各源码栏的可点击文字。
+        // 源码获得正文宽度后，阅读区先恢复到可连续阅读的宽度，再让源码行号随字号完全展开。
         let readingWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 128)
-        readingWidth.priority = NSLayoutConstraint.Priority(498)
+        readingWidth.priority = NSLayoutConstraint.Priority(498.5)
         NSLayoutConstraint.activate([
             minimumWidth,
             readingWidth,

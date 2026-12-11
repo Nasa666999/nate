@@ -3,6 +3,13 @@ import NateCore
 import NateSyntax
 
 extension EditorView {
+    /// 业务作用：为窄分栏中的行号、书签和折叠控件保留共同的最小宽度。
+    /// 参数说明: 无。
+    /// 返回：使用紧凑数字字号时的行号区宽度，包含附加标记空间。
+    var compactGutterWidth: CGFloat {
+        Self.gutterControlsWidth + comparisonGutterReservation + CGFloat(gutterDigitCount) * 6
+    }
+
     /// 业务作用：按并排视口实际分配的宽度收紧行号区，为放大的正文留出可点选的字形。
     /// 参数说明:
     /// - viewportWidth: 扣除常显滚动条后正文滚动容器的宽度。
@@ -11,10 +18,8 @@ extension EditorView {
         guard splitPaneMinimumWidth != nil, viewportWidth > 0 else {
             return preferredGutterWidth
         }
-        let controls = Self.gutterControlsWidth + comparisonGutterReservation
-        let minimum = controls + CGFloat(gutterDigitCount) * 6
         let textWidth = max(20, ceil(font.pointSize * 0.65))
-        return min(preferredGutterWidth, max(minimum, floor(viewportWidth - textWidth)))
+        return min(preferredGutterWidth, max(compactGutterWidth, floor(viewportWidth - textWidth)))
     }
 
     /// 业务作用：行号按有效边栏绘制，避免盖住正文或侵入书签与折叠控件的范围。
