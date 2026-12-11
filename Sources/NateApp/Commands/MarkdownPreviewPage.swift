@@ -7,6 +7,7 @@ enum MarkdownPreviewPage {
         let allowsRemoteImages: Bool
         let deadline: ContinuousClock.Instant
         let references: MarkdownPreviewReferences
+        let authorHeadingLines: [String: Int]
         var imageBudget = 8_388_608
         var remoteImageCount = 0
         var headingIDs: Set<String> = []
@@ -62,11 +63,24 @@ enum MarkdownPreviewPage {
             blocks: &blocks,
             deadline: deadline
         )
+        // 先从实际标题预留作者锚点，正文顺序和自动生成的后缀都不能抢占这些位置。
+        var authorHeadingLines: [String: Int] = [:]
+        for case .heading(let headingLines, _) in blocks {
+            try checkpoint(deadline)
+            if let first = headingLines.first,
+                let anchor = MarkdownPreviewOutline.headingAnchor(in: first.text),
+                authorHeadingLines[anchor.fragment] == nil
+            {
+                authorHeadingLines[anchor.fragment] = first.line
+            }
+        }
         var context = Context(
             root: location?.deletingLastPathComponent(),
             allowsRemoteImages: allowsRemoteImages,
             deadline: deadline,
-            references: references
+            references: references,
+            authorHeadingLines: authorHeadingLines,
+            headingIDs: Set(authorHeadingLines.keys)
         )
         var body = ""
         var bodyBytes = 0
@@ -141,7 +155,7 @@ enum MarkdownPreviewPage {
     /// - lines: 已去除块标记的标题正文及其原始行号。
     /// - level: 由 Markdown 标记声明的标题层级。
     /// - context: 本页的锚点和行内解析预算。
-    /// 返回：可逐行定位的标题块，重复 ID 分配确定后缀，空行集合不生成标题。
+    /// 返回：可逐行定位的标题块，首个作者声明保留原锚点，其余冲突使用可用后缀。
     private static func heading(
         _ lines: [MarkdownPreviewBlocks.SourceLine],
         level: Int,
@@ -161,9 +175,11 @@ enum MarkdownPreviewPage {
         let visible = attributed.map { $0.source.visible(String($0.value.characters)) } ?? title
         let base = anchor?.fragment ?? MarkdownPreviewInline.headingSlug(visible) ?? "section"
         var id = base
-        if !context.headingIDs.insert(id).inserted {
+        let ownsReservedID = anchor != nil && context.authorHeadingLines[base] == first.line
+        if !ownsReservedID && !context.headingIDs.insert(id).inserted {
             var number = context.headingSuffixes[base, default: 1]
             repeat {
+                try checkpoint(context.deadline)
                 id = "\(base)-\(number)"
                 number += 1
             } while !context.headingIDs.insert(id).inserted
