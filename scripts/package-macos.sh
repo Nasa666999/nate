@@ -5,7 +5,6 @@ cd "$project_dir"
 swift build -c release
 swift scripts/RenderIcon.swift assets/icons
 iconutil -c icns assets/icons/Nate.iconset -o assets/icons/Nate.icns
-swift scripts/ResourceManifest.swift resources
 app_dir="$project_dir/dist/Nate.app"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 cp .build/release/nate "$app_dir/Contents/MacOS/nate"
@@ -17,6 +16,7 @@ install -m 644 docs/ARCHITECTURE.md "$app_dir/Contents/Resources/docs/ARCHITECTU
 install -m 755 scripts/nate "$app_dir/Contents/Resources/nate"
 cp assets/icons/Nate.icns "$app_dir/Contents/Resources/Nate.icns"
 cp LICENSE "$app_dir/Contents/Resources/licenses/Nate-GPL.txt"
+swift scripts/ResourceManifest.swift "$app_dir/Contents/Resources"
 codesign --force --sign - --timestamp=none "$app_dir"
 codesign --verify --deep --strict "$app_dir"
 printf 'App: %s\n' "$app_dir"

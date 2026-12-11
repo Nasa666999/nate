@@ -24,7 +24,8 @@ jobs:
           unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/README.md | cmp - README.md
           unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/docs/ARCHITECTURE.md | cmp - docs/ARCHITECTURE.md
           unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/licenses/Nate-GPL.txt | cmp - LICENSE
-          unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/manifest.json | cmp - resources/manifest.json
+          unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/manifest.json | cmp - dist/Nate.app/Contents/Resources/manifest.json
+          unzip -p dist/Nate-macOS.zip Nate.app/Contents/Resources/Nate.icns | cmp - dist/Nate.app/Contents/Resources/Nate.icns
           unzip -p dist/Nate-macOS.zip Nate.app/Contents/Info.plist | cmp - packaging/macos/Info.plist
       - uses: actions/upload-artifact@v4
         with:

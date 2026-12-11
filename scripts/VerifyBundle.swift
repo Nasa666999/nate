@@ -23,6 +23,9 @@ let manifest = try JSONDecoder().decode(
 guard manifest.format == 1 && manifest.product == "Nate" else {
     throw NSError(domain: "Nate.Bundle", code: 1)
 }
+guard manifest.files.contains(where: { $0.path == "Nate.icns" }) else {
+    throw NSError(domain: "Nate.Bundle", code: 7, userInfo: [NSLocalizedDescriptionKey: "资源清单缺少 Nate.icns。"])
+}
 for file in manifest.files {
     guard !file.path.hasPrefix("/"), !file.path.split(separator: "/").contains("..") else {
         throw NSError(domain: "Nate.Bundle", code: 2)
