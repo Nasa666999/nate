@@ -828,8 +828,8 @@ extension ASCIIWordWrapIndex {
             if metrics?.usesHangulFont == true {
                 throw Refusal.character
             }
-            if (194...223).contains(first), case .mixedHanTabs = script {
-                // 制表索引已确认这类字母由两个原字节组成，先保持一个窄字形，再按完整原标量推进。
+            if (194...223).contains(first) || first == 0xE1, case .mixedHanTabs = script {
+                // 制表索引已确认这类多字节字母属于窄字体，宽度与原字节长度分别推进。
                 return (false, false)
             }
             guard first >= 227 else {
@@ -895,8 +895,9 @@ extension ASCIIWordWrapIndex {
                 var previous = hard
                 while previous > start {
                     // 窄字母只能结束空白回查。从它前面误读全角标点会改变同一原生断点的空白归属。
-                    if previous - start >= 2, (194...223).contains(byte(at: previous - 2)),
-                        byte(at: previous - 1) >= 128
+                    if previous - start >= 2, byte(at: previous - 1) >= 128,
+                        (194...223).contains(byte(at: previous - 2))
+                            || previous - start >= 3 && byte(at: previous - 3) == 0xE1
                     {
                         return asciiTail
                     }

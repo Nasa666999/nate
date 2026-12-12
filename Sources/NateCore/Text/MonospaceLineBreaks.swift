@@ -106,10 +106,15 @@ struct MonospaceLineBreaks: Sendable {
                 }
                 if followingIsHan {
                     let last = sample[current - 1]
-                    // 已校验的两字节窄字母可接在页尾，但样本开头可能落在三字节字形内部。
+                    // 已校验的多字节窄字母可接在页尾，样本边界须包含完整的窄字形。
                     let followsNarrowLetter =
                         allowsNarrowLetters && (128...191).contains(last)
-                        && (194...223).contains(sample[current - 2])
+                        && ((194...223).contains(sample[current - 2])
+                            || current >= 3 && sample[current - 3] == 0xE1
+                                && PlainNarrowUnicodeLine.extendedLatin(
+                                    second: sample[current - 2],
+                                    third: last
+                                ) != nil)
                     if PieceNode.isASCIIAlphanumeric(last) || followsNarrowLetter {
                         return current
                     }

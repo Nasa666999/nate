@@ -87,7 +87,8 @@ public struct HanTabColumns: Sendable {
                     cursor.advance(9, using: self)
                 }
                 else if (32...126).contains(unit)
-                    || !usesHangulFont && hangulAdvance == nil && PlainNarrowUnicodeLine.contains(unit)
+                    || !usesHangulFont && hangulAdvance == nil
+                        && (PlainNarrowUnicodeLine.contains(unit) || (0x1E00...0x1EFF).contains(unit))
                 {
                     cursor.addASCII(1)
                 }
@@ -515,7 +516,7 @@ public struct HanTabColumns: Sendable {
     /// - metrics: 此视图实际测得的字体及当前语言 Tab 设置。
     /// - permitsFullWidthCharacters: 当前字体已确认可用的全角步距时为真。
     /// - permitsTablessMixedText: 软换行可为同时含全角与预组窄字母的无 Tab 原文使用同一组字体度量。
-    /// - permitsExtendedLatinWithHan: 不换行的制表路径可同时确认三字节窄字母与全角字形。
+    /// - permitsExtendedLatinWithHan: 配套的制表路径已分别确认三字节窄字母与全角字形。
     /// - deadline: 所有前置尝试与本次测量共用的截止。
     /// 返回：原文、逻辑列、实际宽度及原字符集的完整证据，任一条件缺失时返回空或终止。
     public init?(
@@ -630,7 +631,7 @@ public struct HanTabColumns: Sendable {
     /// - adjacent: 允许原生相邻字形级联时使用的实际字体完整覆盖。
     /// - usesEmoticons: 整行已确认只含可打印 ASCII、真实 Tab 与允许的表情。
     /// - usesSkinToneEmoticons: 整行含当前字体已确认的完整肤色组合时为真。
-    /// - permitsExtendedLatinWithHan: 调用方沿独立的窄字形和汉字字体证据使用不换行的制表坐标。
+    /// - permitsExtendedLatinWithHan: 调用方具备三字节窄字母与汉字各自的字体及行坐标证据。
     /// - deadline: 本次资格检查共用的截止。
     /// 返回：整行已确认时提供索引。缺少字符、宽度或来源证据时为空。
     private init?(
@@ -822,7 +823,7 @@ public struct HanTabColumns: Sendable {
         }
         try Self.requireTime(until: deadline)
         // 无 Tab 时也必须有两种字体证据，普通单宽字形沿用原有索引入口。
-        // 断行器仍把三字节字形视为第二种步距，只有独立的不换行制表路径可为两类字符分别建立坐标。
+        // 只有能分别识别三字节窄字母和全角字形的布局路径，才可使用两类字形混排的坐标。
         guard foundSecondWidth || !narrow.isEmpty,
             permitsExtendedLatinWithHan || !foundExtendedLatin || !foundSecondWidth,
             !usesSeparatedScripts || foundSecondWidth && foundHangul,

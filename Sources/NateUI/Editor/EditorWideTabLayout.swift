@@ -593,6 +593,7 @@ extension EditorView {
                             metrics: grid,
                             permitsFullWidthCharacters: mixedTabGrid != nil,
                             permitsTablessMixedText: true,
+                            permitsExtendedLatinWithHan: mixedTabGrid != nil,
                             deadline: deadline
                         )
                             ?? (mixedTabGrid != nil
