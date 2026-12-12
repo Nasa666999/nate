@@ -339,6 +339,7 @@ public struct StructuralIndentationPlan: Sendable {
         }
         let scanner = SyntaxScanner(language: language, snapshot: snapshot, deadline: deadline)
         let rust = identifier == "rust"
+        let template = try scanner.structuralTemplateContext(through: lastLine, permit: permit)
         let supportsControlLines =
             !["perl", "rust", "powershell", "json", "json5", "lua", "sql", "css"].contains(identifier)
         var state = SyntaxState()
@@ -361,7 +362,7 @@ public struct StructuralIndentationPlan: Sendable {
                 || state.lua.mode == 1 || state.mssql.mode == 1 || [1, 3].contains(state.sql.mode)
                 || state.css.mode == 9
             let startsInDirective = state.c.preprocessor || state.objc.mode == 9 || state.lua.mode == 9
-            let tokens = scanner.highlight(source, base: row.lower, state: &state)
+            let tokens = scanner.highlightForStructure(source, base: row.lower, template: template, state: &state)
             guard state.diagnostic == nil else {
                 throw NateError.message(state.diagnostic ?? "语言缩进缺少完整词法状态。")
             }

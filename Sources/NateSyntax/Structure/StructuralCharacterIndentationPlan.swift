@@ -79,6 +79,7 @@ public struct StructuralCharacterIndentationPlan: Sendable {
             throw NateError.message("结构字符的前置词法传播超过一百万行。")
         }
         let scanner = SyntaxScanner(language: language, snapshot: snapshot, deadline: deadline)
+        let template = try scanner.structuralTemplateContext(through: lastLine, permit: permit)
         var lexical = SyntaxState()
         var stack: [(byte: UInt8, line: Int)] = []
         var previous: (line: Int, increase: Bool)?
@@ -105,9 +106,10 @@ public struct StructuralCharacterIndentationPlan: Sendable {
                 || [1, 6, 7, 10, 11, 12, 13, 14, 15].contains(lexical.r.mode)
                 || [1, 2, 3, 6, 7, 8, 9, 12].contains(lexical.lua.mode)
                 || [9, 13, 14, 16].contains(lexical.css.mode)
-            let tokens = scanner.highlight(
+            let tokens = scanner.highlightForStructure(
                 String(decoding: source, as: UTF8.self),
                 base: range.lower,
+                template: template,
                 state: &lexical
             )
             guard lexical.diagnostic == nil else {

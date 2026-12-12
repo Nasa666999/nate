@@ -48,6 +48,7 @@ enum MarkupHighlighting {
     /// - keywords: 从当前服务器语言资源确认的关键字。
     /// - snapshot: 固定原文及修订，用于复验跨行标签和传播状态。
     /// - deadline: 本次显示任务的共同截止。
+    /// - protectHost: 结构输入所需的宿主与表达式遮罩。
     /// - state: 本次显示通道持有的同源检查点。
     /// 返回：原字节上的完整呈现；超限、过期或失去来源时不交付部分词法。
     static func highlight(
@@ -57,6 +58,7 @@ enum MarkupHighlighting {
         keywords: Set<String>,
         snapshot: DocumentSnapshot?,
         deadline: ContinuousClock.Instant,
+        protectHost: Bool = false,
         state: inout SyntaxState
     ) -> [SyntaxToken] {
         guard state.diagnostic == nil else {
@@ -96,6 +98,7 @@ enum MarkupHighlighting {
                 language: language,
                 keywords: keywords,
                 snapshot: snapshot,
+                protectHost: protectHost,
                 checkpoint: &checkpoint,
                 budget: &budget
             )
@@ -117,6 +120,7 @@ enum MarkupHighlighting {
     /// - language: 当前方言及脚本资源。
     /// - keywords: 服务器端代码可用的完整词表。
     /// - snapshot: 已确认的源正文。
+    /// - protectHost: 仅向结构分析交付服务器代码时为真。
     /// - checkpoint: 同一文档先前片段留下的标记及脚本状态。
     /// - budget: 整个片段共同的扫描预算。
     /// 返回：可按原字节直接投影的完整样式片段。
@@ -126,6 +130,7 @@ enum MarkupHighlighting {
         language: LanguageDefinition,
         keywords: Set<String>,
         snapshot: DocumentSnapshot?,
+        protectHost: Bool,
         checkpoint: inout MarkupHighlightState,
         budget: inout ANSILexingBudget
     ) throws -> [SyntaxToken] {
@@ -159,8 +164,9 @@ enum MarkupHighlighting {
                 case .comment: color = .templateComment
                 case .plain: color = .plain
                 }
+                let opaque = protectHost && (template.isJSPExpression || span.style == .delimiter)
                 for index in cursor..<span.end {
-                    paints[index] = color
+                    paints[index] = opaque ? .comment : color
                 }
                 if let count = checkpoint.aspDirective?.count {
                     if span.closed {
@@ -201,8 +207,8 @@ enum MarkupHighlighting {
                         checkpoint.lexer.consume(byte)
                     }
                     // EL 内的引号和尖括号交给表达式解释，宿主仍持有进入表达式之前的属性状态。
-                    paints[cursor] = .processing
-                    paints[cursor + 1] = .processing
+                    paints[cursor] = protectHost ? .comment : .processing
+                    paints[cursor + 1] = paints[cursor]
                     checkpoint.template = expression
                     cursor += 2
                     continue
@@ -217,7 +223,7 @@ enum MarkupHighlighting {
                 )
             {
                 for index in cursor..<end {
-                    paints[index] = .processing
+                    paints[index] = protectHost ? .comment : .processing
                 }
                 checkpoint.template = template
                 if template.isASPDirective {
@@ -228,7 +234,9 @@ enum MarkupHighlighting {
             }
             let closesRaw = mode == .raw && rawEnd(at: cursor, bytes: bytes, lexer: checkpoint.lexer)
             rawTag = rawTag || closesRaw
-            if mode == .raw, checkpoint.scriptOrigin != nil, !rawTag, !checkpoint.lexer.rawClosing {
+            if !protectHost, mode == .raw, checkpoint.scriptOrigin != nil, !rawTag,
+                !checkpoint.lexer.rawClosing
+            {
                 scriptStart = scriptStart ?? cursor
             }
             else if let start = scriptStart {
@@ -245,7 +253,7 @@ enum MarkupHighlighting {
                 let end = entityEnd(in: bytes, at: cursor)
             {
                 for index in cursor..<end {
-                    paints[index] = .entity
+                    paints[index] = protectHost ? .comment : .entity
                 }
                 cursor = end
                 continue
@@ -259,12 +267,15 @@ enum MarkupHighlighting {
             if mode == .data, byte == 60 {
                 checkpoint.opener = base + cursor
             }
-            paints[cursor] = paint(
-                byte,
-                mode: mode,
-                tag: checkpoint.lexer.tag,
-                isRawTag: rawTag || checkpoint.lexer.rawClosing
-            )
+            paints[cursor] =
+                protectHost
+                ? .comment
+                : paint(
+                    byte,
+                    mode: mode,
+                    tag: checkpoint.lexer.tag,
+                    isRawTag: rawTag || checkpoint.lexer.rawClosing
+                )
             checkpoint.lexer.consume(byte)
             if mode == .raw, checkpoint.lexer.mode != .raw {
                 rawTag = false
@@ -274,7 +285,7 @@ enum MarkupHighlighting {
             if mode == .bang, let opener = checkpoint.opener,
                 checkpoint.lexer.mode == .comment || checkpoint.lexer.mode == .cdata
             {
-                let paint: Paint = checkpoint.lexer.mode == .comment ? .comment : .cdata
+                let paint: Paint = protectHost || checkpoint.lexer.mode == .comment ? .comment : .cdata
                 for index in max(0, opener - base)...cursor {
                     paints[index] = paint
                 }

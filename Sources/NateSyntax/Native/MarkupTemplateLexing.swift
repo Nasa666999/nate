@@ -17,6 +17,11 @@ struct MarkupTemplateLexing: Equatable, Sendable {
     private var aspPageLanguage: ASPPageLanguage?
     private(set) var isASPDirective = false
 
+    /// 业务作用：JSP 模板表达式使用独立词法，表达式中的操作符不作为 Java 结构输入。
+    /// 参数说明: 无。
+    /// 返回：当前服务器范围属于 EL 表达式时为真。
+    var isJSPExpression: Bool { expressionDepth != nil }
+
     private static let jspExpressionKeywords: Set<String> = [
         "and", "div", "empty", "eq", "false", "ge", "gt", "instanceof", "le", "lt", "mod", "ne", "not",
         "null",
