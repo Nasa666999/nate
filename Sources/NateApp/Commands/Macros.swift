@@ -152,6 +152,9 @@ extension ApplicationController {
         // 明确播放接管新的编辑意图，旧查询必须先失去发布权，不能迟到移动宏正在使用的光标。
         suspendSearchForInput()
         let trackingMarks = actions.contains { action in
+            if case .search(let search) = action {
+                return search.command == .highlight
+            }
             guard case .command(let name) = action else {
                 return false
             }
@@ -194,7 +197,7 @@ extension ApplicationController {
         let deadline = ContinuousClock.now.advanced(by: .seconds(300))
         var completedActions = 0
         var searchContinuation: MacroSearchContinuation?
-        for _ in 0..<(untilDocumentEnd ? 1_000_000 : repetitions) {
+        for iteration in 0..<(untilDocumentEnd ? 1_000_000 : repetitions) {
             guard macroPlayback.generation == generation, proof.matches(self)
             else {
                 break
@@ -210,6 +213,7 @@ extension ApplicationController {
             let originalTabs = trackingTabOrder ? workspaceTabIDs(in: window) : []
             let originalContinuation = searchContinuation
             var replacedOpenDocuments = false
+            var publishedBatchSearch = false
             var rangeAnchor: RangeSelectionAnchor?
             if untilDocumentEnd, editor.primarySelection?.head == active.buffer.text.byteCount {
                 mainWindow?.status.stringValue = "宏已到达文档末尾。"
@@ -255,12 +259,13 @@ extension ApplicationController {
                             return
                         }
                     }
-                    else if search.command == .replaceOpen {
+                    else if [.count, .all, .open, .highlight, .replaceOpen].contains(search.command) {
                         searchContinuation = nil
-                        guard await playOpenReplacement(search, proof: &proof) else {
+                        guard await playBatchSearchMacro(search, proof: &proof) else {
                             return
                         }
-                        replacedOpenDocuments = true
+                        replacedOpenDocuments = replacedOpenDocuments || search.command == .replaceOpen
+                        publishedBatchSearch = true
                     }
                     else if !(await playMacroSearch(search, continuation: &searchContinuation)) {
                         return
@@ -457,7 +462,9 @@ extension ApplicationController {
                     && (!trackingTabOrder || originalTabs == workspaceTabIDs(in: window))
                     && searchContinuation == originalContinuation
             {
-                mainWindow?.status.stringValue = "宏已停止：完整一轮的正文与编辑器状态均没有净进展。"
+                if untilDocumentEnd || !publishedBatchSearch || iteration + 1 < repetitions {
+                    mainWindow?.status.stringValue = "宏已停止：完整一轮的正文与编辑器状态均没有净进展。"
+                }
                 return
             }
         }

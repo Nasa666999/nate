@@ -22,17 +22,31 @@ extension ApplicationController {
     /// - options: 请求固定的完整搜索原文和选项。
     /// - staying: 单次替换后停留策略。
     /// - generation: 发起请求时的录制控制代次。
+    /// - marking: 实际标记条件，普通查询与替换为空。
     /// 返回：仍属同一录制时追加完整动作；过期或不支持的范围不追加。
-    func recordMacroSearch(_ action: String, options: SearchOptions, staying: Bool, generation: UUID) {
+    func recordMacroSearch(
+        _ action: String,
+        options: SearchOptions,
+        staying: Bool,
+        generation: UUID,
+        marking: SearchMarkOptions? = nil
+    ) {
         guard macroRecording, !macroPlaying, macroRecordingGeneration == generation,
             let command = MacroSearchCommand(rawValue: action),
-            [.next, .previous, .replaceOne, .replaceAll, .replaceOpen].contains(command)
+            ![.files, .replaceFiles, .projects, .replaceProjects].contains(command)
         else {
             return
         }
         do {
             appendRecordedMacroAction(
-                .search(try MacroSearchAction(command: command, options: options, stayAfterReplace: staying))
+                .search(
+                    try MacroSearchAction(
+                        command: command,
+                        options: options,
+                        stayAfterReplace: staying,
+                        marking: marking
+                    )
+                )
             )
         }
         catch {
@@ -40,19 +54,19 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：在宏的实际文档集合上复用原生批量替换，并等待它完成确认、资格复验和正文发布。
+    /// 业务作用：批量搜索宏复用实际查找窗口的范围、资格复验和发布顺序。
     /// 参数说明:
-    /// - action: 已归档的批量替换原文和选项。
+    /// - action: 已归档的批量查询、标记或替换选项。
     /// - proof: 本次宏的实际窗口、编辑器、选择和权限证据。
-    /// 返回：至少一份缓冲区发生正文变化时允许继续；取消或发布资格失效时停止。
-    func playOpenReplacement(_ action: MacroSearchAction, proof: inout MacroPlaybackProof) async -> Bool {
+    /// 返回：查询和标记完整发布，或替换至少改变一份正文时继续；取消和失权停止后续宏。
+    func playBatchSearchMacro(_ action: MacroSearchAction, proof: inout MacroPlaybackProof) async -> Bool {
         guard proof.matches(self) else {
             return false
         }
         _ = ensureFindWindow()
         let generation = macroPlayback.generation
         var expected = proof
-        var changed = false
+        var published = false
         search(
             action.command.rawValue,
             options: action.options,
@@ -71,17 +85,27 @@ extension ApplicationController {
                 }
                 return expected.acceptSearchConfirmation(self)
             },
-            didReplaceOpenDocuments: { changed = $0 }
+            playbackMarking: action.marking,
+            didPublish: { success in
+                if success {
+                    expected.advance()
+                    published = true
+                }
+            }
         )
         guard let task = searchTask else {
             return false
         }
+        let request = queryGeneration
         await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
         }
-        guard changed, !Task.isCancelled, macroPlayback.generation == generation else {
+        // 发布后仍可能有新输入或编辑，宏只继承实际发布时取得的新正文状态。
+        guard published, !Task.isCancelled, macroPlayback.generation == generation,
+            queryGeneration == request, expected.matches(self)
+        else {
             return false
         }
         proof = expected

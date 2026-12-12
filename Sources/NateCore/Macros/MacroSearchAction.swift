@@ -1,8 +1,18 @@
 import Foundation
 
 public enum MacroSearchCommand: String, Codable, CaseIterable, Sendable {
-    case next, previous, replaceOne, replaceAll, replaceOpen
+    case next, previous, count, all, open, highlight, replaceOne, replaceAll, replaceOpen
     case files, replaceFiles, projects, replaceProjects
+}
+
+public struct SearchMarkOptions: Codable, Sendable, Equatable {
+    public var clearPrevious = false
+    public var bookmarkLines = false
+
+    /// 业务作用：新查找标记默认保留原有颜色和书签，由用户明确选择是否清除颜色或添加书签。
+    /// 参数说明: 无。
+    /// 返回：同时适用于原生标记页和宏归档的默认选项。
+    public init() {}
 }
 
 public struct MacroFileSearchScope: Codable, Equatable, Sendable {
@@ -46,6 +56,7 @@ public struct MacroSearchAction: Codable, Equatable, Sendable {
     public let options: SearchOptions
     public let stayAfterReplace: Bool
     public let fileScope: MacroFileSearchScope?
+    public let marking: SearchMarkOptions?
 
     /// 业务作用：搜索宏固定完整原文、全部选项和替换后停留策略，不读取播放时的查找窗口设置。
     /// 参数说明:
@@ -53,17 +64,20 @@ public struct MacroSearchAction: Codable, Equatable, Sendable {
     /// - options: 录制时完整条件及计算预算。
     /// - stayAfterReplace: 单次替换后停留在结果范围，而非自动导航下一处。
     /// - fileScope: 文件动作所需的原目录、项目及过滤条件。
+    /// - marking: 标记全部时确认的替换旧颜色及添加书签选项。
     /// 返回：通过容量和动作门禁的不可变配置；无效输入不产生部分动作。
     public init(
         command: MacroSearchCommand,
         options: SearchOptions,
         stayAfterReplace: Bool,
-        fileScope: MacroFileSearchScope? = nil
+        fileScope: MacroFileSearchScope? = nil,
+        marking: SearchMarkOptions? = nil
     ) throws {
         self.command = command
         self.options = options
         self.stayAfterReplace = stayAfterReplace
         self.fileScope = fileScope
+        self.marking = marking
         try validateSupport()
     }
 
@@ -72,6 +86,9 @@ public struct MacroSearchAction: Codable, Equatable, Sendable {
     /// 返回：合法表达式、预算和所属范围继续。缺少确定来源或含不兼容范围的动作拒绝执行。
     public func validateSupport() throws {
         try options.validateInput()
+        guard (command == .highlight) == (marking != nil) else {
+            throw NateError.message("查找标记宏必须包含完整的颜色与书签选项。")
+        }
         guard options.replacement.utf8.count <= 64 * 1024 * 1024,
             (1...100_000).contains(options.maxMatches), (1...5_000_000).contains(options.stepLimit)
         else {
@@ -98,7 +115,10 @@ public struct MacroSearchAction: Codable, Equatable, Sendable {
             case .files, .replaceFiles, .projects, .replaceProjects:
                 throw NateError.message("宏的跨文件搜索缺少明确范围。")
             default:
-                guard options.mode != .regex || command != .previous && !options.backwards else {
+                guard
+                    options.mode != .regex || command == .highlight
+                        || command != .previous && !options.backwards
+                else {
                     throw NateError.message("正则默认禁用反向搜索；请使用正向匹配导航。")
                 }
             }

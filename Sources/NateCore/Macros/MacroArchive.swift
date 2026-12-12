@@ -470,7 +470,7 @@ public enum MacroArchive {
     /// 返回：原有搜索字段完整且可选词规则明确完整时继续，未知或残缺字段拒绝。
     private static func validateSearchObject(_ object: Any) throws {
         guard let fields = object as? [String: Any],
-            Set(fields.keys).subtracting(["fileScope"]) == ["command", "options", "stayAfterReplace"],
+            Set(fields.keys).subtracting(["fileScope", "marking"]) == ["command", "options", "stayAfterReplace"],
             let options = fields["options"] as? [String: Any]
         else {
             throw MacroArchiveError.unsupportedFormat
@@ -480,6 +480,13 @@ public enum MacroArchive {
                 Set(scope.keys).subtracting(["directory"]) == ["projects", "filters"],
                 let projects = scope["projects"] as? [[String: Any]],
                 projects.allSatisfy({ Set($0.keys).subtracting(["path", "unsavedIdentity"]) == ["index"] })
+            else {
+                throw MacroArchiveError.unsupportedFormat
+            }
+        }
+        if let object = fields["marking"] {
+            guard let marking = object as? [String: Any],
+                Set(marking.keys) == ["clearPrevious", "bookmarkLines"]
             else {
                 throw MacroArchiveError.unsupportedFormat
             }

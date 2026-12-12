@@ -85,9 +85,10 @@ extension ApplicationController {
     /// - directory: 跨文件根路径。
     /// - filters: 兼容文件过滤语法。
     /// - afterReplacement: 单次替换后自动导航时保留替换数量反馈。
-    /// - playbackCurrent: 批量替换宏在各异步边界复验当前播放资格的回调。
+    /// - playbackCurrent: 批量宏在各异步边界复验当前播放资格的回调。
     /// - acceptPlaybackConfirmation: 自身确认通过后复验原正文并取得已交还的焦点。
-    /// - didReplaceOpenDocuments: 完整发布后向宏报告是否发生正文变化。
+    /// - playbackMarking: 来自标记宏归档的颜色和书签选项。
+    /// - didPublish: 批量动作发布后报告成功，批量替换还要求正文实际改变。
     /// 返回：匹配、原子替换或明确错误，不允许旧结果更新新查询。
     func search(
         _ action: String,
@@ -97,17 +98,13 @@ extension ApplicationController {
         afterReplacement: Bool = false,
         playbackCurrent: (@MainActor () -> Bool)? = nil,
         acceptPlaybackConfirmation: (@MainActor () -> Bool)? = nil,
-        didReplaceOpenDocuments: (@MainActor (Bool) -> Void)? = nil
+        playbackMarking: SearchMarkOptions? = nil,
+        didPublish: (@MainActor (Bool) -> Void)? = nil
     ) {
         if action == "clearSearchMarks" || action == "copySearchMarks" {
             guard !closing, findWindow?.isEditingInput != true, mainWindow?.hasMarkedEditorInput != true
             else {
                 return
-            }
-            if macroRecording, !macroPlaying {
-                macroRecorder.noteSkipped(action, title: action == "clearSearchMarks" ? "清除查找标记" : "复制查找标记")
-                refreshUI()
-                refreshMacroLibraryPresentation()
             }
             if action == "clearSearchMarks" {
                 clearSearchMarks()
@@ -148,7 +145,7 @@ extension ApplicationController {
         if macroRecording, !macroPlaying, !afterReplacement,
             MacroSearchCommand(rawValue: action) == nil
         {
-            macroRecorder.noteSkipped("search:" + action, title: "计数、结果列表或标记")
+            macroRecorder.noteSkipped("search:" + action, title: "添加匹配行书签")
             refreshMacroLibraryPresentation()
             mainWindow?.status.stringValue = "此搜索动作未录制。"
         }
@@ -169,7 +166,28 @@ extension ApplicationController {
             return
         }
         if action == "highlight" {
-            highlightSearchMatches(active, options: options, input: input, generation: generation)
+            let marking = playbackMarking ?? findWindow?.markPreferences ?? searchSettingsState.marking
+            highlightSearchMatches(
+                active,
+                options: options,
+                input: input,
+                generation: generation,
+                preferences: marking,
+                playbackCurrent: playbackCurrent,
+                didPublish: {
+                    [weak self] success in
+                    if success {
+                        self?.recordMacroSearch(
+                            action,
+                            options: options,
+                            staying: staying,
+                            generation: recording,
+                            marking: marking
+                        )
+                    }
+                    didPublish?(success)
+                }
+            )
             return
         }
         if options.mode == .regex && (action == "previous" || options.backwards) {
@@ -330,7 +348,7 @@ extension ApplicationController {
                     return
                 }
                 // 录制和回放都解释为发起时的完整打开集合，等待中的新增缓冲区也会使原集合失效。
-                if action == "replaceOpen",
+                if action == "replaceOpen" || action == "open",
                     self.documents.map({ $0.buffer.id }) != captured.map({ $0.snapshot.id })
                 {
                     throw NateError.staleRevision
@@ -448,10 +466,15 @@ extension ApplicationController {
                 }
                 self.mainWindow?.refreshEditors()
                 self.refreshUI()
-                if action == "replaceAll" && skipped == 0 || action == "replaceOpen" && changed {
+                if playbackCurrent != nil, action == "count" {
+                    self.mainWindow?.status.stringValue = actualScope + " · 匹配 \(count) 处。"
+                }
+                if action == "count" || displaysResults
+                    || action == "replaceAll" && skipped == 0 || action == "replaceOpen" && changed
+                {
                     self.recordMacroSearch(action, options: options, staying: staying, generation: recording)
                 }
-                didReplaceOpenDocuments?(changed)
+                didPublish?(action == "replaceOpen" ? changed : true)
             }
             catch is CancellationError {
                 // 错误反馈同样属于原查询，不能覆盖用户已经改写的表达式状态。

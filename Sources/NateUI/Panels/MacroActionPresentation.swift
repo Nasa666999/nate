@@ -157,10 +157,13 @@ public enum MacroActionPresentation {
                     + "\n递归：\(options.recursive)\n隐藏项：\(options.includeHidden)\n按磁盘搜索：\(options.ignoreOpenBuffers)"
                     + "\n\n查找原文：\n" + visible(options.query) + "\n\n替换原文：\n" + visible(options.replacement)
             }
+            let marking = search.marking.map {
+                "\n清除旧查找标记：\($0.clearPrevious)\n给匹配行加书签：\($0.bookmarkLines)"
+            } ?? ""
             return searchName(search.command) + "\n模式：" + options.mode.rawValue
                 + "\n区分大小写：\(options.caseSensitive)\n全词：\(options.wholeWord)\n点匹配换行：\(options.dotMatchesNewline)"
                 + "\n循环：\(options.wrap)\n反向：\(options.backwards)\n仅选区：\(options.selectionOnly)\n替换后停留：\(search.stayAfterReplace)"
-                + "\n匹配上限：\(options.maxMatches)\n计算上限：\(options.stepLimit)"
+                + "\n匹配上限：\(options.maxMatches)\n计算上限：\(options.stepLimit)" + marking
                 + "\n递归目录：\(options.recursive)\n隐藏文件：\(options.includeHidden)\n忽略打开缓冲区：\(options.ignoreOpenBuffers)（目录选项不用于当前文档动作）"
                 + "\n\n查找原文：\n" + visible(options.query) + "\n\n替换原文：\n" + visible(options.replacement)
         case .editor(let command):
@@ -365,6 +368,10 @@ public enum MacroActionPresentation {
         switch command {
         case .next: return "查找下一处"
         case .previous: return "查找上一处"
+        case .count: return "计数"
+        case .all: return "当前文档全部查找"
+        case .open: return "全部打开文档查找"
+        case .highlight: return "标记全部匹配"
         case .replaceOne: return "替换当前完整匹配"
         case .replaceAll: return "替换当前文档全部适用匹配"
         case .replaceOpen: return "替换全部打开文档"

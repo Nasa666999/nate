@@ -10,15 +10,20 @@ extension ApplicationController {
     /// - options: 已确认的完整查找条件。
     /// - input: 原输入窗口与配置的运行期身份。
     /// - generation: 统一搜索任务的本次请求身份。
+    /// - preferences: 指定颜色保留及书签策略的完整选项。
+    /// - playbackCurrent: 标记宏在发布前确认原播放范围的回调。
+    /// - didPublish: 颜色与书签完整发布后通知调用者的回调。
     /// 返回：后台全部计划通过正文、颜色、书签与输入复验后同步发布，失效计划保留已有颜色与正文。
     func highlightSearchMatches(
         _ document: WorkspaceDocument,
         options: SearchOptions,
         input: SearchRequestInput,
-        generation: UUID
+        generation: UUID,
+        preferences: SearchMarkOptions,
+        playbackCurrent: (@MainActor () -> Bool)?,
+        didPublish: @escaping @MainActor (Bool) -> Void
     ) {
         cancelDocumentMarkCopy()
-        let preferences = findWindow?.markPreferences ?? searchSettingsState.marking
         let authority = SearchDocumentAuthority(document)
         let snapshot = document.buffer.markSnapshot
         let originalBookmarks = preferences.bookmarkLines ? document.buffer.bookmarks : nil
@@ -88,7 +93,7 @@ extension ApplicationController {
                 guard !Task.isCancelled, !self.closing, self.queryGeneration == generation,
                     input.matches(self.findWindow), self.findWindow?.isEditingInput != true,
                     self.mainWindow?.hasMarkedEditorInput != true,
-                    self.findWindow == nil || self.findWindow?.options == options,
+                    playbackCurrent?() ?? (self.findWindow == nil || self.findWindow?.options == options),
                     let current = authority.document,
                     self.documents.contains(where: {
                         $0 === current
@@ -116,6 +121,7 @@ extension ApplicationController {
                         + (unmapped > 0 ? "\(unmapped) 个 UTF-16 命中无法无损标记。" : "")
                         + (preferences.bookmarkLines ? "已添加匹配行书签。" : "")
                 )
+                didPublish(true)
             }
             catch {
                 if !self.closing, self.queryGeneration == generation, input.matches(self.findWindow) {
