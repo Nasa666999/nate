@@ -96,6 +96,7 @@ public struct SyntaxState: Sendable, Equatable {
     public var diagnostic: String?
     var supplementalLanguageBlock: SupplementalLanguageBlock?
     var supplementalDocumentBlock: SupplementalDocumentBlock?
+    var pendingPerlHeredocs: [SupplementalDocumentBlock] = []
     var markupHighlight: MarkupHighlightState?
     var python = PythonLexicalState()
     var json = JSONLexicalState()

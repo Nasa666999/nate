@@ -25,13 +25,15 @@ public enum SyntaxEngine {
     /// - language: 固定语言定义。
     /// - keywords: 与该定义一同建立的关键字集合。
     /// - state: 本流程独立词法状态。
+    /// - allowsCoffeeInterpolation: 允许在外层字符串内单独扫描插值；表达式内部禁用重复进入。
     /// 返回：原始坐标中的样式片段，不产生编辑事务。
     static func scan(
         _ text: String,
         base: Int,
         language: LanguageDefinition,
         keywords: Set<String>,
-        state: inout SyntaxState
+        state: inout SyntaxState,
+        allowsCoffeeInterpolation: Bool = true
     ) -> [SyntaxToken] {
         if ["normal", "nfo"].contains(language.id) {
             return []
@@ -39,7 +41,15 @@ public enum SyntaxEngine {
         if state.supplementalLanguageBlock?.language != language.id {
             state.supplementalLanguageBlock = nil
         }
-        if state.blockEnd.isEmpty, state.supplementalLanguageBlock == nil,
+        if language.id != "perl" {
+            state.pendingPerlHeredocs.removeAll()
+        }
+        else if state.supplementalDocumentBlock == nil, !state.pendingPerlHeredocs.isEmpty {
+            // 引用正文从下一物理行开始，同一开端行的多个定界符按声明顺序交接。
+            state.supplementalDocumentBlock = state.pendingPerlHeredocs.removeFirst()
+        }
+        if state.supplementalDocumentBlock?.requiresExactClose == true
+            || state.blockEnd.isEmpty && state.supplementalLanguageBlock == nil,
             let tokens = SupplementalDocumentBlock.scan(
                 text,
                 base: base,
@@ -67,8 +77,9 @@ public enum SyntaxEngine {
         /// - start: 片段内起始字节。
         /// - end: 不包含的结束字节。
         /// - kind: 呈现类型。
+        /// - style: 已确定的原生样式身份，允许主题覆盖。
         /// 返回：非空片段进入语法结果，不产生正文修改。
-        func emit(_ start: Int, _ end: Int, _ kind: SyntaxKind) {
+        func emit(_ start: Int, _ end: Int, _ kind: SyntaxKind, style: String? = nil) {
             if end > start {
                 result.append(
                     SyntaxToken(
@@ -76,7 +87,8 @@ public enum SyntaxEngine {
                             base + start,
                             base + end
                         ),
-                        kind: kind
+                        kind: kind,
+                        lexicalStyle: style
                     )
                 )
             }
@@ -124,6 +136,22 @@ public enum SyntaxEngine {
                 )
                 state.supplementalLanguageBlock = block.depth == 0 ? nil : block
             }
+            else if language.id == "perl",
+                let (body, end) = SupplementalDocumentBlock.perlHeredoc(in: bytes, at: i)
+            {
+                i = end
+                if state.pendingPerlHeredocs.count < 64 {
+                    state.pendingPerlHeredocs.append(body)
+                }
+                else {
+                    state.diagnostic = "Perl 同一物理行的引用文档超出词法状态上限"
+                }
+                emit(start, i, .string, style: "perl:22")
+            }
+            else if language.id == "coffeescript", let end = CoffeeScriptLiterals.regexEnd(in: bytes, at: i) {
+                i = end
+                emit(start, i, .string, style: "coffeescript:14")
+            }
             else if matches(language.lineComment, at: i) {
                 emit(i, bytes.count, .comment)
                 break
@@ -139,6 +167,29 @@ public enum SyntaxEngine {
                     state.blockEnd = ""
                 }
                 emit(start, i, .comment)
+            }
+            else if bytes[i] == 34, language.id == "coffeescript", allowsCoffeeInterpolation {
+                let literal = CoffeeScriptLiterals.doubleQuoted(in: bytes, at: i)
+                for expression in literal.expressions {
+                    let content = (expression.lowerBound + 2)..<(expression.upperBound - 1)
+                    emit(i, expression.lowerBound, .string, style: "coffeescript:6")
+                    emit(expression.lowerBound, content.lowerBound, .punctuation, style: "coffeescript:10")
+                    var expressionState = SyntaxState()
+                    result.append(
+                        contentsOf: scan(
+                            String(decoding: bytes[content], as: UTF8.self),
+                            base: base + content.lowerBound,
+                            language: language,
+                            keywords: keywords,
+                            state: &expressionState,
+                            allowsCoffeeInterpolation: false
+                        )
+                    )
+                    emit(content.upperBound, expression.upperBound, .punctuation, style: "coffeescript:10")
+                    i = expression.upperBound
+                }
+                emit(i, literal.end, .string, style: "coffeescript:6")
+                i = literal.end
             }
             else if bytes[i] == 34 || bytes[i] == 39 || bytes[i] == 96 {
                 let quote = bytes[i]
@@ -165,7 +216,7 @@ public enum SyntaxEngine {
                 {
                     i += 1
                 }
-                emit(start, i, .number)
+                emit(start, i, .number, style: language.id == "coffeescript" ? "coffeescript:4" : nil)
             }
             else if isWord(bytes[i]) {
                 i += 1

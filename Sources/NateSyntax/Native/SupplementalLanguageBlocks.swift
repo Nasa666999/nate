@@ -8,6 +8,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     let kind: SyntaxKind
     let style: String
     let skipsEscapes: Bool
+    let needsClosingQuote: Bool
     var depth: Int
 
     /// 业务作用：区分可跨物理行的语言专有词元，避免其内的普通注释、引号和关键词覆盖原类别。
@@ -18,6 +19,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - kind: 匹配的主题及结构类别。
     /// - style: 主题可独立识别的词法身份。
     /// - skipsEscapes: 反斜杠可转义后继字节时为真。
+    /// - needsClosingQuote: D 字面在外层分隔符之后还须有一个双引号。
     /// 返回：允许后续物理行续接的固定词法状态。
     init(
         language: String,
@@ -25,7 +27,8 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         closing: String,
         kind: SyntaxKind,
         style: String,
-        skipsEscapes: Bool = false
+        skipsEscapes: Bool = false,
+        needsClosingQuote: Bool = false
     ) {
         self.language = language
         self.opening = opening.map { Array($0.utf8) }
@@ -33,10 +36,11 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         self.kind = kind
         self.style = style
         self.skipsEscapes = skipsEscapes
+        self.needsClosingQuote = needsClosingQuote
         depth = 1
     }
 
-    /// 业务作用：以当前位置的实际原文识别 CoffeeScript 多行词元和 D 的嵌套注释与原样字面。
+    /// 业务作用：识别需要保留跨行状态的多行词元、原样字面及带定界符的引用。
     /// 参数说明:
     /// - language: 当前固定内置语言。
     /// - bytes: 当前扫描片段的原始 UTF-8。
@@ -74,6 +78,22 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 Self(language: language, closing: marker, kind: kind, style: style, skipsEscapes: true), 3
             )
         case "d":
+            if bytes[start] == 113, start + 2 < bytes.count, bytes[start + 1] == 34,
+                let end = closingDelimiter(for: bytes[start + 2]),
+                start == 0 || !NativeBasicCharacters.isIdentifier(bytes[start - 1])
+            {
+                return (
+                    Self(
+                        language: language,
+                        opening: String(UnicodeScalar(bytes[start + 2])),
+                        closing: String(UnicodeScalar(end)),
+                        kind: .string,
+                        style: "d:19",
+                        needsClosingQuote: true
+                    ),
+                    3
+                )
+            }
             if bytes[start] == 47, start + 1 < bytes.count, bytes[start + 1] == 43 {
                 return (
                     Self(
@@ -93,6 +113,8 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             {
                 return (Self(language: language, closing: "\"", kind: .string, style: "d:19"), 2)
             }
+        case "perl", "raku":
+            return quotedOperator(in: bytes, at: start, language: language)
         default:
             break
         }
@@ -112,6 +134,13 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 end += opening.count
             }
             else if Self.matches(closing, in: bytes, at: end) {
+                if needsClosingQuote, depth == 1 {
+                    guard end + closing.count < bytes.count, bytes[end + closing.count] == 34 else {
+                        end += closing.count
+                        continue
+                    }
+                    end += 1
+                }
                 end += closing.count
                 depth -= 1
                 if depth == 0 {
@@ -137,6 +166,69 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         return end
     }
 
+    /// 业务作用：Perl 和 Raku 的引用操作符占用完整定界范围，内部井号不会开始行注释。
+    /// 参数说明:
+    /// - bytes: 当前实际代码片段。
+    /// - start: 可用操作符的首字节。
+    /// - language: 决定词法编号和引用形态的语言标识。
+    /// 返回：已确认的引用状态与开端长度，普通标识符仍由通用词法处理。
+    private static func quotedOperator(in bytes: [UInt8], at start: Int, language: String) -> (Self, Int)? {
+        guard bytes[start] == 113, start + 1 < bytes.count,
+            start == 0
+                || !NativeBasicCharacters.isIdentifier(bytes[start - 1])
+                    && ![36, 37, 38, 64].contains(bytes[start - 1])
+        else {
+            return nil
+        }
+        var delimiter = start + 1
+        let suffix = bytes[delimiter]
+        if suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
+            delimiter += 1
+        }
+        while delimiter < bytes.count, bytes[delimiter] == 32 || bytes[delimiter] == 9 {
+            delimiter += 1
+        }
+        guard delimiter < bytes.count else {
+            return nil
+        }
+        let marker = bytes[delimiter]
+        let paired = closingDelimiter(for: marker)
+        guard paired != nil || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker) else {
+            return nil
+        }
+        let number: Int
+        if language == "raku" {
+            number = suffix == 113 ? 10 : 9
+        }
+        else {
+            number = [113: 27, 120: 28, 114: 29, 119: 30][suffix] ?? 26
+        }
+        return (
+            Self(
+                language: language,
+                opening: paired.map { _ in String(UnicodeScalar(marker)) },
+                closing: String(UnicodeScalar(paired ?? marker)),
+                kind: .string,
+                style: "\(language):\(number)",
+                skipsEscapes: true
+            ), delimiter - start + 1
+        )
+    }
+
+    /// 业务作用：成对分隔符允许同类嵌套，必须采用对应的实际右符号。
+    /// 参数说明:
+    /// - marker: 当前确认的左分隔符。
+    /// 返回：成对定界符的右半部分，非成对标记为空。
+    private static func closingDelimiter(for marker: UInt8) -> UInt8? {
+        switch marker {
+        case 40: return 41
+        case 60: return 62
+        case 91: return 93
+        case 123: return 125
+        default: return nil
+        }
+    }
+
     /// 业务作用：按固定原字节判断词元分隔符，片段边界之外不猜测后继输入。
     /// 参数说明:
     /// - marker: 已验证的语法分隔符。
@@ -153,8 +245,63 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
     let closer: [String]
     let kind: SyntaxKind
     let style: String
+    var requiresExactClose = false
 
-    /// 业务作用：区分 Perl POD、Raku 文档块及 txt2tags 的整行文字，块内标记不冒充代码关键词。
+    /// 业务作用：确定 Perl 带引号的 here-document 开端，将当前行之后的原文交给对应的定界状态。
+    /// 参数说明:
+    /// - bytes: 尚在扫描的代码行原字节。
+    /// - start: 当前可识别代码词元的位置。
+    /// 返回：确认的正文状态及开端的排他终点；普通移位运算交回常规词法。
+    static func perlHeredoc(in bytes: [UInt8], at start: Int) -> (Self, Int)? {
+        guard bytes[start] == 60, start + 2 < bytes.count, bytes[start + 1] == 60 else {
+            return nil
+        }
+        let prefix = bytes[..<start].reversed().drop(while: { $0 == 32 || $0 == 9 })
+        if let previous = prefix.first,
+            (48...57).contains(previous) || [34, 39, 41, 62, 93, 96, 125].contains(previous)
+        {
+            // 常见值的右侧移位仍保留代码身份，避免将后续普通 Perl 代码吞入正文状态。
+            return nil
+        }
+        var cursor = start + 2
+        while cursor < bytes.count, bytes[cursor] == 32 || bytes[cursor] == 9 {
+            cursor += 1
+        }
+        guard cursor < bytes.count else {
+            return nil
+        }
+        let quote = bytes[cursor]
+        let number: Int
+        switch quote {
+        case 39: number = 23
+        case 34: number = 24
+        case 96: number = 25
+        default: return nil
+        }
+        let opener = cursor + 1
+        cursor = opener
+        while cursor < bytes.count, cursor - opener <= 4096,
+            bytes[cursor] != quote, bytes[cursor] != 10, bytes[cursor] != 13, bytes[cursor] != 92
+        {
+            cursor += 1
+        }
+        guard cursor < bytes.count, bytes[cursor] == quote, cursor > opener else {
+            return nil
+        }
+        let label = String(decoding: bytes[opener..<cursor], as: UTF8.self)
+        return (
+            Self(
+                language: "perl",
+                closer: [label],
+                kind: .string,
+                style: "perl:\(number)",
+                requiresExactClose: true
+            ),
+            cursor + 1
+        )
+    }
+
+    /// 业务作用：区分 Perl 正文与 POD、Raku 文档块及 txt2tags 整行文字，块内标记不冒充代码关键词。
     /// 参数说明:
     /// - line: 保留原字节的实际物理片段。
     /// - base: 此片段的原文起点。
@@ -187,9 +334,12 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         if let active = state, active.language == language {
             kind = active.kind
             style = active.style
-            if physical.first == active.closer.first?.first,
-                words.starts(with: active.closer, by: { $0 == $1 })
-            {
+            let closes =
+                active.requiresExactClose
+                ? active.closer.first?.utf8.elementsEqual(physicalBytes) == true
+                : physical.first == active.closer.first?.first
+                    && words.starts(with: active.closer, by: { $0 == $1 })
+            if closes {
                 state = nil
             }
         }
@@ -203,11 +353,15 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
                 kind = .comment
                 style = "perl:3"
                 state = Self(language: language, closer: ["=cut"], kind: kind, style: style)
-            case "raku"
-            where physical.first == "=" && words.elementsEqual(["=begin", "pod"], by: { $0 == $1 }):
+            case "raku" where physical.first == "=" && words.first == "=begin" && words.count == 2:
                 kind = .comment
                 style = "raku:4"
-                state = Self(language: language, closer: ["=end", "pod"], kind: kind, style: style)
+                state = Self(
+                    language: language,
+                    closer: ["=end"] + words.dropFirst().map(String.init),
+                    kind: kind,
+                    style: style
+                )
             case "txt2tags" where physical == "```":
                 kind = .string
                 style = "txt2tags:21"
