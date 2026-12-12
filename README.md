@@ -608,6 +608,8 @@ Python 字符串支持单引号、三引号、字面前缀、反斜杠续行及 
 
 Structured Text 区分六组词表、双引号与单引号字面、跨行注释、指令、十六进制和日期时间样式。折叠采用已着色的结构关键词及跨行块注释，字符串中的相同文字不形成代码块。
 
+选择“按语言结构缩进”后，Structured Text 的完整单行控制头、`ELSE` 与 `ELSIF` 分支和常见声明块可在 Return 后增加一级。匹配的结束词按真实开端的原空白对齐。跨行头、括号未闭合、字符串、注释中的输入及未匹配的结束词继续继承当前行空白。
+
 CoffeeScript 识别跨行三引号字符串、三井号注释与扩展正则。D 在嵌套深度归零后结束 `/+ +/` 注释，并区分反引号和 `r"`、`x"` 字面。Perl 识别以 `=cut` 结束的 POD，Raku 识别 `=begin pod` 与 `=end pod` 包围的文档块。txt2tags 区分成对标题、反引号围栏、注释、选项及前后处理指令。跨行识别采用原物理行，字面和文档块内的括号不形成代码结构。
 
 Python 补全中的 `print`、`input`、`open`、`range`、`enumerate`、`len`、`map`、`filter` 和 `zip` 提供 Python 3.13 参数和返回说明。`input` 与 `range` 可切换两种签名。 [Python 内置函数](https://docs.python.org/3.13/library/functions.html) [range 类型](https://docs.python.org/3.13/library/stdtypes.html#range)

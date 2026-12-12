@@ -57,6 +57,7 @@ public struct StructuralIndentationPlan: Sendable {
             "makefile": MakefileIndentationPlan.actions,
             "sas": SASIndentationPlan.actions,
         ][identifier]
+        let structuredText = identifier == StructuredTextScanner.identifier
         let curly: Set<String> = [
             "c", "cpp", "java", "cs", "objc", "php", "javascript", "javascript.js", "jsp", "css",
             "perl", "rust", "powershell", "json", "json5", "typescript", "go", "swift", "r",
@@ -72,7 +73,7 @@ public struct StructuralIndentationPlan: Sendable {
                 || identifier == "visualprolog" || identifier == "baanc" || identifier == "oscript"
                 || identifier == "cobol" || identifier == "vb"
                 || identifier == "postscript"
-                || fortran || lisp
+                || fortran || lisp || structuredText
                 || curly.contains(identifier))
         guard usesLanguageRules, let language else {
             actions = Dictionary(
@@ -83,6 +84,16 @@ public struct StructuralIndentationPlan: Sendable {
                     first,
                     _ in first
                 }
+            )
+            return
+        }
+        if structuredText {
+            actions = try StructuredTextIndentationPlan.actions(
+                snapshot: snapshot,
+                language: language,
+                ranges: ranges,
+                deadline: deadline,
+                permit: permit
             )
             return
         }
