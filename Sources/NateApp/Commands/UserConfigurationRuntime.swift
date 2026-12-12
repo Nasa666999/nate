@@ -45,6 +45,7 @@ extension ApplicationController {
         editorFramePersistence.pending = nil
         userConfiguration.generation = UUID()
         userConfiguration.defaults = domain
+        keywordGeneration = UUID()
         recoveryStorage.loaded = false
         recoveryStorage.generation = UUID()
         displayPreferences.defaults = domain
@@ -79,7 +80,7 @@ extension ApplicationController {
             pairPreferences.generation, wordPreferences.generation, delimiterPreferences.generation,
             dateTimePreferences.generation, fileOpeningPreferences.generation, webSearch.generation,
             printing.generation, selectedTextPreferences.generation, recoveryStorage.generation,
-            workspaceTabSwitching.preferenceGeneration,
+            workspaceTabSwitching.preferenceGeneration, keywordGeneration,
         ]
         if let findWindow {
             values.append(findWindow.configurationIdentity)
@@ -133,7 +134,7 @@ extension ApplicationController {
             }
         }
         let result = try UserConfiguration(entries: entries)
-        try UserConfigurationSchema.validate(result)
+        try UserConfigurationSchema.validate(result, keywordRegistry: bundledKeywordRegistry)
         return result
     }
 

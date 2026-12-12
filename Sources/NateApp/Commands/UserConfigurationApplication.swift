@@ -23,8 +23,12 @@ extension ApplicationController {
             throw NateError.message("当前输入、搜索或历史动作尚未收束，请完成后再导入配置。")
         }
         let source = try configurationSource()
-        let candidate = try UserConfigurationSchema.preservingAddedPreferences(candidate, source: source)
-        try UserConfigurationSchema.validate(candidate)
+        let candidate = try UserConfigurationSchema.preservingAddedPreferences(
+            candidate,
+            source: source,
+            keywordRegistry: bundledKeywordRegistry
+        )
+        try UserConfigurationSchema.validate(candidate, keywordRegistry: bundledKeywordRegistry)
         let runtime = userConfiguration
         runtime.preview = candidate
         runtime.previewName = name
@@ -46,7 +50,7 @@ extension ApplicationController {
         else {
             throw NateError.message("当前偏好或输入状态已经改变，旧配置预览未应用，请重新导入。")
         }
-        try UserConfigurationSchema.validate(candidate)
+        try UserConfigurationSchema.validate(candidate, keywordRegistry: bundledKeywordRegistry)
         let oldSearch = findWindow?.state ?? searchSettingsState
         let oldPreferences = SearchUserPreferences(state: oldSearch)
         let searchPreferences: SearchUserPreferences
@@ -71,6 +75,10 @@ extension ApplicationController {
             case .bytes(let value): updated[entry.key] = value
             }
         }
+        // 词表先从候选域完整准备。其它偏好同步失败时不会使新高亮脱离磁盘中的旧配置。
+        let keywords = try LanguageKeywordArchive.decode(updated[LanguageKeywordArchive.preferenceKey])
+            .applying(to: bundledKeywordRegistry)
+            .map { $0.adding(Array(userLanguages.values)) }
         // 所有字段及来源已确认，整个应用域在同一执行域内一次替换，不逐项发布新旧混合配置。
         domain.setPersistentDomain(updated, forName: runtime.domainName)
         do {
@@ -87,6 +95,10 @@ extension ApplicationController {
             }
             throw NateError.message("配置未应用，原偏好已恢复：" + error.localizedDescription)
         }
+        if let keywords {
+            registry = keywords
+        }
+        keywordGeneration = UUID()
         runtime.generation = UUID()
         clearUserConfigurationPreview()
         runtime.failure = nil

@@ -42,6 +42,7 @@ extension ApplicationController {
         }
         let request = UUID(), generation = UUID(), proof = configurationGenerationProof()
         let domain = configurationDefaults(), access = fileAccess
+        let keywordRegistry = bundledKeywordRegistry
         runtime.generation = generation
         runtime.operation = request
         runtime.failure = nil
@@ -73,10 +74,12 @@ extension ApplicationController {
                     )
                     let configuration = try UserConfigurationSchema.preservingAddedPreferences(
                         decoded,
-                        source: source
+                        source: source,
+                        keywordRegistry: keywordRegistry
                     )
                     try UserConfigurationSchema.validate(
                         configuration,
+                        keywordRegistry: keywordRegistry,
                         permit: {
                             !token.isCancelled
                         }

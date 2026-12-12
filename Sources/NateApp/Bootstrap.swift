@@ -23,7 +23,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
     let workspaceTabSwitching = WorkspaceTabSwitching()
     var registry: LanguageRegistry?
     var bundledKeywordRegistry: LanguageRegistry?
-    var keywordDefaults: UserDefaults?
+    var keywordGeneration = UUID()
     var completionCatalog: CompletionCatalog?
     let completionOverrides = CompletionOverridesRuntime(kind: .completion, label: "补全") { xml, permit in
         guard permit() else {

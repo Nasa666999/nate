@@ -2,6 +2,7 @@ import Foundation
 import NateCore
 import NateSearch
 import NateStorage
+import NateSyntax
 import NateUI
 
 enum UserConfigurationSchema {
@@ -32,6 +33,7 @@ enum UserConfigurationSchema {
         "recoveryStoragePolicy": 4096,
         "searchUserPreferences": 65_536,
         LargeDocumentSettings.preferenceKey: 4096,
+        LanguageKeywordArchive.preferenceKey: LanguageKeywordArchive.maximumBytes,
     ]
     static let keys = booleanKeys.union(dataLimits.keys)
         .union(["completion.threshold", "fontSize", WorkspaceTabSwitchOrder.preferenceKey]).sorted()
@@ -40,16 +42,21 @@ enum UserConfigurationSchema {
     /// 参数说明:
     /// - configuration: 已完成容器校验的导入候选。
     /// - source: 本次确认期间固定的当前完整偏好来源。
+    /// - keywordRegistry: 用来校验保留词表的随包语言定义。
     /// 返回：当前字段集原样保留；缺少后来引入的字段时补入当前值，其它遗漏或未知字段拒绝。
     static func preservingAddedPreferences(
         _ configuration: UserConfiguration,
-        source: UserConfiguration
+        source: UserConfiguration,
+        keywordRegistry: LanguageRegistry? = nil
     ) throws -> UserConfiguration {
         let fields = configuration.entries.map(\.key)
         if fields == keys {
             return configuration
         }
-        let beforeDirectoryMonitoring = keys.filter { $0 != DirectoryMonitoringPreference.key }
+        let beforeLanguageKeywords = keys.filter { $0 != LanguageKeywordArchive.preferenceKey }
+        let beforeDirectoryMonitoring = beforeLanguageKeywords.filter {
+            $0 != DirectoryMonitoringPreference.key
+        }
         let beforeLargeDocument = beforeDirectoryMonitoring.filter {
             $0 != LargeDocumentSettings.preferenceKey
         }
@@ -60,7 +67,8 @@ enum UserConfigurationSchema {
         let beforeRecoveryPolicy = beforeTabSwitching.filter { $0 != "recoveryStoragePolicy" }
         // 只迁移已发布的完整字段集合，未知字段或其它遗漏不能取得部分发布资格。
         guard source.entries.map(\.key) == keys,
-            fields == beforeDirectoryMonitoring || fields == beforeLargeDocument
+            fields == beforeLanguageKeywords || fields == beforeDirectoryMonitoring
+                || fields == beforeLargeDocument
                 || fields == beforeSignature || fields == beforeTabSwitching
                 || fields == beforeRecoveryPolicy
         else {
@@ -69,7 +77,7 @@ enum UserConfigurationSchema {
         let existing = Set(fields)
         let retained = source.entries.filter { !existing.contains($0.key) }
         for entry in retained {
-            try validate(entry)
+            try validate(entry, keywordRegistry: keywordRegistry)
         }
         return try UserConfiguration(entries: configuration.entries + retained)
     }
@@ -77,10 +85,12 @@ enum UserConfigurationSchema {
     /// 业务作用：应用只接受完整且明确的配置字段集合，未知或遗漏字段不能产生部分导入。
     /// 参数说明:
     /// - configuration: 已完成容器摘要和原始类型检查的完整字段集合。
+    /// - keywordRegistry: 用于校验内置语言及其原词组的随包定义。
     /// - permit: 当前整份语义校验仍有执行资格。
     /// 返回：全部已知字段及语义有效时通过，任何字段失败均不授予发布权限。
     static func validate(
         _ configuration: UserConfiguration,
+        keywordRegistry: LanguageRegistry? = nil,
         permit: @escaping @Sendable () -> Bool = {
             true
         }
@@ -94,7 +104,7 @@ enum UserConfigurationSchema {
             guard permit(), ContinuousClock.now < deadline else {
                 throw NateError.message("用户配置语义校验已取消或超过五秒。")
             }
-            try validate(entry, permit: permit)
+            try validate(entry, keywordRegistry: keywordRegistry, permit: permit)
         }
         guard permit(), ContinuousClock.now < deadline else {
             throw NateError.message("用户配置语义校验已取消或超过五秒。")
@@ -104,10 +114,12 @@ enum UserConfigurationSchema {
     /// 业务作用：配置类型与当前实际读取约束保持一致，归档中字节不能绕过偏好模型的完整校验。
     /// 参数说明:
     /// - entry: 当前已通过容器格式门禁的单项配置。
+    /// - keywordRegistry: 用于校验内置语言及其原词组的随包定义。
     /// - permit: 当前完整字段仍有校验资格。
     /// 返回：已知键及完整合法值通过，未知键、错误类型或非法参数整体拒绝。
     static func validate(
         _ entry: UserPreferenceEntry,
+        keywordRegistry: LanguageRegistry? = nil,
         permit: @escaping @Sendable () -> Bool = {
             true
         }
@@ -154,6 +166,10 @@ enum UserConfigurationSchema {
         guard case .bytes(let data) = entry.value, let limit = dataLimits[entry.key], data.count <= limit
         else {
             throw NateError.message("用户配置不是完整受限归档：" + entry.key)
+        }
+        if entry.key == LanguageKeywordArchive.preferenceKey {
+            try _ = LanguageKeywordArchive.decode(data, permit: permit).applying(to: keywordRegistry)
+            return
         }
         try UserConfigurationJSON.validate(data, permit: permit)
         switch entry.key {

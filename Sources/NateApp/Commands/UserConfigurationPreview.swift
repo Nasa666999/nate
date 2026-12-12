@@ -88,6 +88,7 @@ private enum UserConfigurationLabels {
         "incrementalSearch.wrap": "增量搜索循环",
         "indentationSettings": "自动缩进与退格",
         "languageTabSettings": "全局和语言 Tab 规则",
+        LanguageKeywordArchive.preferenceKey: "内置语言自定义关键字",
         "multipleSelectionOptions": "匹配多选",
         "pairInsertionSettings": "括号与引号配对",
         "printSettings": "打印设置",
