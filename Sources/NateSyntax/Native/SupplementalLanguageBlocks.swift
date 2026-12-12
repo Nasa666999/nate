@@ -224,8 +224,11 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
                     style = physical.hasPrefix("%!") ? "txt2tags:23" : "txt2tags:22"
                 }
             default:
-                guard language == "txt2tags", let level = headingLevel(physical) else {
+                guard language == "txt2tags" else {
                     return nil
+                }
+                guard let level = headingLevel(physical) else {
+                    return Txt2tagsInline.scan(Array(physicalBytes), base: base)
                 }
                 kind = .heading
                 style = "txt2tags:\(level + 5)"

@@ -626,6 +626,8 @@ JSP 源码对正文中的 `${…}` 和属性中的 `${…}`、`#{…}` 单独着
 
 经典 ASP 的服务器代码默认使用 VBScript。完整的 `@LANGUAGE` 页指令可将其后的服务器代码切换到 JScript 或 VBScript，字符串和注释按各自的边界呈现。 [Microsoft ASP 页脚本语言](https://learn.microsoft.com/en-us/previous-versions/iis/6.0-sdk/ms525153%28v%3Dvs.90%29)
 
+txt2tags 除标题、指令和代码围栏外，也区分列表引导符、行内粗体、强调、下划线、删除线、代码、方括号链接及图片形态和表格片段。转义记号和多字节字符按原文边界处理。
+
 “语言 → 编辑当前语言关键字”可为支持的内置词组添加关键词。每行填写词表名和一个词，用 Tab 分隔。清空后保存可恢复随包词表。设置单独保存并用于后续启动，所有已打开视图在保存后使用新词表。“语言 → 查看语言能力”按语言显示高亮、折叠、补全、函数列表与可编辑的词组。
 
 Python 补全中的 `print`、`input`、`open`、`range`、`enumerate`、`len`、`map`、`filter` 和 `zip` 提供 Python 3.13 参数和返回说明。`input` 与 `range` 可切换两种签名。 [Python 内置函数](https://docs.python.org/3.13/library/functions.html) [range 类型](https://docs.python.org/3.13/library/stdtypes.html#range)
