@@ -25,6 +25,8 @@ enum Txt2tagsInline {
     static func scan(_ bytes: [UInt8], base: Int) -> [SyntaxToken] {
         var result: [SyntaxToken] = []
         var cursor = 0
+        let firstContent = bytes.firstIndex(where: { $0 != 32 && $0 != 9 })
+        let lastContent = bytes.lastIndex(where: { $0 != 32 && $0 != 9 })
         if let (range, style) = listMarker(in: bytes) {
             result.append(token(range, style: style, base: base))
             cursor = range.upperBound
@@ -57,6 +59,10 @@ enum Txt2tagsInline {
                         end + length <= bytes.count, bytes[end..<(end + length)].allSatisfy({ $0 == first })
                     {
                         end += length
+                        // 固定词法把强调后的第一个横向空白留在样式内，后继正文和转义保留自己的范围。
+                        if style == .emphasis, end < bytes.count, bytes[end] == 32 || bytes[end] == 9 {
+                            end += 1
+                        }
                         break
                     }
                     end += 1
@@ -64,6 +70,11 @@ enum Txt2tagsInline {
                 result.append(token(cursor..<end, style: style, base: base))
                 cursor = end
                 continue
+            }
+            if first == 124, cursor == lastContent, let firstContent,
+                firstContent < cursor, bytes[firstContent] == 124
+            {
+                result.append(token(cursor..<min(cursor + 2, bytes.count), style: .table, base: base))
             }
             cursor += 1
         }
