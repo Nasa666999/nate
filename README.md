@@ -624,6 +624,8 @@ PHP 的 heredoc 和 nowdoc 跨物理行保留各自的字面样式。带缩进�
 
 JSP 源码对正文中的 `${…}` 和属性中的 `${…}`、`#{…}` 单独着色。表达式的括号、字符串和转义保留原字节，表达式结束后恢复所在正文或属性的样式。 [Jakarta Server Pages 表达式](https://jakarta.ee/specifications/pages/3.1/jakarta-server-pages-spec-3.1.pdf#page=75)
 
+经典 ASP 的服务器代码默认使用 VBScript。完整的 `@LANGUAGE` 页指令可将其后的服务器代码切换到 JScript 或 VBScript，字符串和注释按各自的边界呈现。 [Microsoft ASP 页脚本语言](https://learn.microsoft.com/en-us/previous-versions/iis/6.0-sdk/ms525153%28v%3Dvs.90%29)
+
 “语言 → 编辑当前语言关键字”可为支持的内置词组添加关键词。每行填写词表名和一个词，用 Tab 分隔。清空后保存可恢复随包词表。设置单独保存并用于后续启动，所有已打开视图在保存后使用新词表。“语言 → 查看语言能力”按语言显示高亮、折叠、补全、函数列表与可编辑的词组。
 
 Python 补全中的 `print`、`input`、`open`、`range`、`enumerate`、`len`、`map`、`filter` 和 `zip` 提供 Python 3.13 参数和返回说明。`input` 与 `range` 可切换两种签名。 [Python 内置函数](https://docs.python.org/3.13/library/functions.html) [range 类型](https://docs.python.org/3.13/library/stdtypes.html#range)

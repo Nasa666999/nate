@@ -1,3 +1,4 @@
+import Foundation
 import NateCore
 
 struct MarkupTemplateLexing: Equatable, Sendable {
@@ -13,6 +14,8 @@ struct MarkupTemplateLexing: Equatable, Sendable {
     let language: String
     private var mode: Mode
     private var expressionDepth: Int?
+    private var aspPageLanguage: ASPPageLanguage?
+    private(set) var isASPDirective = false
 
     private static let jspExpressionKeywords: Set<String> = [
         "and", "div", "empty", "eq", "false", "ge", "gt", "instanceof", "le", "lt", "mod", "ne", "not",
@@ -54,8 +57,14 @@ struct MarkupTemplateLexing: Equatable, Sendable {
     /// - bytes: 当前原始 UTF-8。
     /// - start: 标记正文的候选左尖括号位置。
     /// - language: 用户实际选定的文件语言。
+    /// - aspLanguage: 当前 ASP 页面已确认的脚本方言。
     /// 返回：当前模板状态与其开端的排他边界，无法证明时由宿主标记解释。
-    static func opening(in bytes: [UInt8], at start: Int, language: String) -> (Self, Int)? {
+    static func opening(
+        in bytes: [UInt8],
+        at start: Int,
+        language: String,
+        aspLanguage: ASPPageLanguage
+    ) -> (Self, Int)? {
         if language == "php" {
             if matches([60, 63, 61], in: bytes, at: start) {
                 return (Self(language: language, mode: .code), start + 3)
@@ -74,7 +83,12 @@ struct MarkupTemplateLexing: Equatable, Sendable {
             }
             let end = start + 2
             let inline = end < bytes.count && [33, 61, 64].contains(bytes[end])
-            return (Self(language: language, mode: .code), end + (inline ? 1 : 0))
+            var lexer = Self(language: language, mode: .code)
+            if language == "asp" {
+                lexer.isASPDirective = inline && bytes[end] == 64
+                lexer.aspPageLanguage = aspLanguage
+            }
+            return (lexer, end + (inline ? 1 : 0))
         }
         return nil
     }
@@ -84,16 +98,19 @@ struct MarkupTemplateLexing: Equatable, Sendable {
     /// - bytes: 当前显示片段的固定原文。
     /// - start: 扫描器的下一个原始字节。
     /// - keywords: 当前语言规则确认的关键字。
+    /// - scriptKeywords: ASP 选用 JScript 时的脚本关键字原字节。
     /// - budget: 模板与宿主标记共用的工作额度。
     /// 返回：完整样式范围及是否重新开放宿主标记扫描。
     mutating func read(
         in bytes: [UInt8],
         at start: Int,
         keywords: Set<String>,
+        scriptKeywords: Set<Data>,
         budget: inout ANSILexingBudget
     ) throws -> (end: Int, style: Style, closed: Bool) {
         let byte = bytes[start]
         let close: [UInt8] = language == "php" ? [63, 62] : [37, 62]
+        let vbScript = !isASPDirective && aspPageLanguage == .vbScript
         switch mode {
         case .phpDocument(var literal):
             let span = try literal.read(in: bytes, at: start, budget: &budget)
@@ -112,13 +129,13 @@ struct MarkupTemplateLexing: Equatable, Sendable {
             }
             return (start + 1, .comment, false)
         case .quoted(let quote):
-            if language == "asp", byte == quote, start + 1 < bytes.count, bytes[start + 1] == quote {
+            if vbScript, byte == quote, start + 1 < bytes.count, bytes[start + 1] == quote {
                 return (start + 2, .string, false)
             }
             if byte == quote {
                 mode = .code
             }
-            else if byte == 92, language != "asp", start + 1 < bytes.count {
+            else if byte == 92, !vbScript, !isASPDirective, start + 1 < bytes.count {
                 // 反斜杠后的非 ASCII 标量以完整边界继续着色，下一字节仍在同一字符串状态。
                 return (start + 2, .string, false)
             }
@@ -156,15 +173,15 @@ struct MarkupTemplateLexing: Equatable, Sendable {
             mode = .phpDocument(literal)
             return (end, literal.style, false)
         }
-        if language == "asp", byte == 39 {
+        if vbScript, byte == 39 {
             mode = .lineComment
             return (start + 1, .comment, false)
         }
-        if expressionDepth == nil, language != "asp", Self.matches([47, 42], in: bytes, at: start) {
+        if expressionDepth == nil, !vbScript, !isASPDirective, Self.matches([47, 42], in: bytes, at: start) {
             mode = .blockComment
             return (start + 2, .comment, false)
         }
-        if expressionDepth == nil, language != "asp", Self.matches([47, 47], in: bytes, at: start) {
+        if expressionDepth == nil, !vbScript, !isASPDirective, Self.matches([47, 47], in: bytes, at: start) {
             mode = .lineComment
             return (start + 2, .comment, false)
         }
@@ -189,6 +206,9 @@ struct MarkupTemplateLexing: Equatable, Sendable {
             while end < bytes.count, SyntaxEngine.isWord(bytes[end]) || (48...57).contains(bytes[end]) {
                 try budget.consume()
                 end += 1
+            }
+            if !isASPDirective, aspPageLanguage == .javaScript {
+                return (end, scriptKeywords.contains(Data(bytes[start..<end])) ? .keyword : .plain, false)
             }
             let name = String(decoding: bytes[start..<end], as: UTF8.self)
             let keyword =

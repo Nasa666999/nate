@@ -12,6 +12,8 @@ struct MarkupHighlightState: Equatable, Sendable {
     var scriptOrigin: Int?
     var script = CLexicalState()
     var template: MarkupTemplateLexing?
+    var aspPageLanguage = ASPPageLanguage.vbScript
+    var aspDirective: [UInt8]?
 }
 
 enum MarkupHighlighting {
@@ -132,10 +134,17 @@ enum MarkupHighlighting {
         var scriptStart: Int?
         var rawTag = false
         var cursor = 0
+        let scriptKeywords = language.embeddedScriptRules?.groups.first ?? []
         while cursor < bytes.count {
             try budget.consume()
             if var template = checkpoint.template {
-                let span = try template.read(in: bytes, at: cursor, keywords: keywords, budget: &budget)
+                let span = try template.read(
+                    in: bytes,
+                    at: cursor,
+                    keywords: keywords,
+                    scriptKeywords: scriptKeywords,
+                    budget: &budget
+                )
                 let color: Paint
                 switch span.style {
                 case .delimiter: color = .processing
@@ -152,6 +161,23 @@ enum MarkupHighlighting {
                 }
                 for index in cursor..<span.end {
                     paints[index] = color
+                }
+                if let count = checkpoint.aspDirective?.count {
+                    if span.closed {
+                        // 只有完整页指令能改变后续代码的方言，残缺或未知声明保留原状态。
+                        if let source = checkpoint.aspDirective,
+                            let dialect = ASPPageLanguage.declared(in: source)
+                        {
+                            checkpoint.aspPageLanguage = dialect
+                        }
+                        checkpoint.aspDirective = nil
+                    }
+                    else if span.end - cursor <= 4096 - count {
+                        checkpoint.aspDirective?.append(contentsOf: bytes[cursor..<span.end])
+                    }
+                    else {
+                        checkpoint.aspDirective = nil
+                    }
                 }
                 checkpoint.template = span.closed ? nil : template
                 cursor = span.end
@@ -186,13 +212,17 @@ enum MarkupHighlighting {
                 let (template, end) = MarkupTemplateLexing.opening(
                     in: bytes,
                     at: cursor,
-                    language: language.id
+                    language: language.id,
+                    aspLanguage: checkpoint.aspPageLanguage
                 )
             {
                 for index in cursor..<end {
                     paints[index] = .processing
                 }
                 checkpoint.template = template
+                if template.isASPDirective {
+                    checkpoint.aspDirective = []
+                }
                 cursor = end
                 continue
             }
