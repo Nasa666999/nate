@@ -159,6 +159,29 @@ enum MarkupHighlighting {
             }
             let mode = checkpoint.lexer.mode
             let byte = bytes[cursor]
+            if language.id == "jsp", byte == 36 || byte == 35 {
+                let stage = checkpoint.lexer.tag.stage
+                let inAttribute =
+                    mode == .tag && (stage == .quoted || stage == .unquoted || stage == .beforeValue)
+                if mode == .data || inAttribute,
+                    let expression = try MarkupTemplateLexing.jspExpression(
+                        in: bytes,
+                        at: cursor,
+                        inAttribute: inAttribute,
+                        budget: &budget
+                    )
+                {
+                    if inAttribute, stage == .beforeValue {
+                        checkpoint.lexer.consume(byte)
+                    }
+                    // EL 内的引号和尖括号交给表达式解释，宿主仍持有进入表达式之前的属性状态。
+                    paints[cursor] = .processing
+                    paints[cursor + 1] = .processing
+                    checkpoint.template = expression
+                    cursor += 2
+                    continue
+                }
+            }
             if mode == .data, byte == 60,
                 let (template, end) = MarkupTemplateLexing.opening(
                     in: bytes,

@@ -12,6 +12,42 @@ struct MarkupTemplateLexing: Equatable, Sendable {
 
     let language: String
     private var mode: Mode
+    private var expressionDepth: Int?
+
+    private static let jspExpressionKeywords: Set<String> = [
+        "and", "div", "empty", "eq", "false", "ge", "gt", "instanceof", "le", "lt", "mod", "ne", "not",
+        "null",
+        "or", "true",
+    ]
+
+    /// 业务作用：JSP 正文与属性按各自有效的 EL 入口识别插值，转义写法保持在原宿主范围。
+    /// 参数说明:
+    /// - bytes: 当前连续的 UTF-8 片段。
+    /// - start: 候选表达式起始位置。
+    /// - inAttribute: 当前是否处于一个实际标记属性值内。
+    /// - budget: 与宿主标记共用的扫描额度。
+    /// 返回：有效 EL 开端取得独立扫描状态，转义或不适用的分隔符由宿主解释。
+    static func jspExpression(
+        in bytes: [UInt8],
+        at start: Int,
+        inAttribute: Bool,
+        budget: inout ANSILexingBudget
+    ) throws -> Self? {
+        guard start + 1 < bytes.count, bytes[start + 1] == 123,
+            bytes[start] == 36 || inAttribute && bytes[start] == 35
+        else {
+            return nil
+        }
+        var escape = start
+        while escape > 0, bytes[escape - 1] == 92 {
+            try budget.consume()
+            escape -= 1
+        }
+        guard (start - escape).isMultiple(of: 2) else {
+            return nil
+        }
+        return Self(language: "jsp", mode: .code, expressionDepth: 1)
+    }
 
     /// 业务作用：只在宿主标记正文的真实服务器定界符处开启对应语言范围。
     /// 参数说明:
@@ -98,7 +134,20 @@ struct MarkupTemplateLexing: Equatable, Sendable {
         case .code:
             break
         }
-        if Self.matches(close, in: bytes, at: start) {
+        if let depth = expressionDepth {
+            switch byte {
+            case 123:
+                expressionDepth = depth + 1
+                return (start + 1, .operation, false)
+            case 125:
+                expressionDepth = depth - 1
+                // 集合及映射的内部右括号归属原表达式，最外层结束后才恢复宿主属性或正文。
+                return (start + 1, depth == 1 ? .delimiter : .operation, depth == 1)
+            default:
+                break
+            }
+        }
+        else if Self.matches(close, in: bytes, at: start) {
             return (start + close.count, .delimiter, true)
         }
         if language == "php", Self.matches([60, 60, 60], in: bytes, at: start),
@@ -111,11 +160,11 @@ struct MarkupTemplateLexing: Equatable, Sendable {
             mode = .lineComment
             return (start + 1, .comment, false)
         }
-        if language != "asp", Self.matches([47, 42], in: bytes, at: start) {
+        if expressionDepth == nil, language != "asp", Self.matches([47, 42], in: bytes, at: start) {
             mode = .blockComment
             return (start + 2, .comment, false)
         }
-        if language != "asp", Self.matches([47, 47], in: bytes, at: start) {
+        if expressionDepth == nil, language != "asp", Self.matches([47, 47], in: bytes, at: start) {
             mode = .lineComment
             return (start + 2, .comment, false)
         }
@@ -142,7 +191,10 @@ struct MarkupTemplateLexing: Equatable, Sendable {
                 end += 1
             }
             let name = String(decoding: bytes[start..<end], as: UTF8.self)
-            let keyword = keywords.contains(name) || language != "jsp" && keywords.contains(name.lowercased())
+            let keyword =
+                expressionDepth == nil
+                ? keywords.contains(name) || language != "jsp" && keywords.contains(name.lowercased())
+                : Self.jspExpressionKeywords.contains(name)
             return (end, keyword ? .keyword : .plain, false)
         }
         return (start + 1, MarkupTag.whitespace(byte) ? .plain : .operation, false)
