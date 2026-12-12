@@ -47,10 +47,14 @@ extension EditorView {
         encoder.outputFormatting = .sortedKeys
         let encoded: Data?
         if let language {
-            guard let bytes = try? encoder.encode(language) else {
+            guard var bytes = try? encoder.encode(language) else {
                 languageResource = nil
                 invalidateSyntax()
                 return
+            }
+            if let embedded = language.embeddedSyntaxIdentity {
+                bytes.append(0)
+                bytes.append(embedded)
             }
             encoded = bytes
         }

@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 public final class ResourceEditor: NSWindowController, NSTextViewDelegate {
     public var onSave: ((String) -> Void)?
-    public let message = NSTextField(labelWithString: "完整 XML 校验通过后才会发布；原有效规则在失败时保持不变。")
+    public let message: NSTextField
     let text = NSTextView()
     let diagnosticsText = NSTextView()
 
@@ -11,8 +11,14 @@ public final class ResourceEditor: NSWindowController, NSTextViewDelegate {
     /// 参数说明:
     /// - title: 当前资源名称。
     /// - source: 完整定义内容。
+    /// - instruction: 当前资源的输入格式说明。
     /// 返回：独立的资源编辑窗口，正文文档不被当配置改写。
-    public init(title: String, source: String) {
+    public init(
+        title: String,
+        source: String,
+        instruction: String = "完整 XML 校验通过后才会发布；原有效规则在失败时保持不变。"
+    ) {
+        message = NSTextField(labelWithString: instruction)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 880, height: 680),
             styleMask: [.titled, .closable, .resizable],

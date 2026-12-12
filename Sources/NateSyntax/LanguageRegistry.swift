@@ -72,7 +72,7 @@ public struct LanguageRegistry: Sendable {
     /// 参数说明:
     /// - languages: 完整有序语言资源。
     /// 返回：新的注册表。
-    private init(languages: [LanguageDefinition]) {
+    init(languages: [LanguageDefinition]) {
         self.languages = languages
     }
 
@@ -97,22 +97,28 @@ public struct LanguageRegistry: Sendable {
             [LanguageDefinition].self,
             from: Data(contentsOf: directory.appendingPathComponent("registry.json"))
         )
-        if let script = loaded.first(where: { $0.id == "javascript.js" }) {
-            let rules = ScriptRules(
-                language: script,
-                deadline: ContinuousClock.now.advanced(by: .seconds(5))
-            )
-            for index in loaded.indices
-            where ["html", "php", "jsp", "asp", "javascript"].contains(loaded[index].id) {
-                loaded[index].embeddedScriptRules = rules
-            }
-        }
+        Self.prepareEmbeddedScripts(in: &loaded)
         if let jsp = loaded.firstIndex(where: { $0.id == "jsp" }),
             let java = loaded.first(where: { $0.id == "java" })
         {
             loaded[jsp].keywords = java.keywords
         }
         languages = loaded
+    }
+
+    /// 业务作用：HTML、模板和独立嵌入模式共用当前注册表中生效的 JavaScript 词法。
+    /// 参数说明:
+    /// - languages: 待发布的完整语言表。
+    /// 返回：实际脚本词表可用时，同一次发布刷新全部引用它的模式。
+    static func prepareEmbeddedScripts(in languages: inout [LanguageDefinition]) {
+        guard let script = languages.first(where: { $0.id == "javascript.js" }) else {
+            return
+        }
+        let rules = ScriptRules(language: script, deadline: ContinuousClock.now.advanced(by: .seconds(5)))
+        for index in languages.indices
+        where ["html", "php", "jsp", "asp", "javascript"].contains(languages[index].id) {
+            languages[index].embeddedScriptRules = rules
+        }
     }
 
     /// 业务作用：按稳定标识查找语言规则，不依赖显示名称。

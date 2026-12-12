@@ -22,6 +22,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
     var windowTabGroups: [ObjectIdentifier: [UUID]] = [:]
     let workspaceTabSwitching = WorkspaceTabSwitching()
     var registry: LanguageRegistry?
+    var bundledKeywordRegistry: LanguageRegistry?
+    var keywordDefaults: UserDefaults?
     var completionCatalog: CompletionCatalog?
     let completionOverrides = CompletionOverridesRuntime(kind: .completion, label: "补全") { xml, permit in
         guard permit() else {
@@ -295,6 +297,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate {
             registry = try LanguageRegistry(
                 directory: SystemIntegration.resourceDirectory().appendingPathComponent("languages")
             )
+            configureKeywordAdditions()
             await configureEditorThemes(
                 directory: SystemIntegration.resourceDirectory().appendingPathComponent("themes")
             )

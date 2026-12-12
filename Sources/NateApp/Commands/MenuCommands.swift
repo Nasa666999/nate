@@ -375,6 +375,8 @@ extension ApplicationController: NSMenuItemValidation {
         add(language, "复制当前 UDL…", "duplicateUDL")
         add(language, "导出当前 UDL…", "exportUDL")
         add(language, "删除当前自定义 UDL…", "deleteUDL")
+        add(language, "编辑当前语言关键字…", "editLanguageKeywords")
+        add(language, "查看语言能力…", "languageCapabilityReport")
         for (kind, title) in [
             (LanguageXMLOverrideStore.Kind.completion, "当前语言的补全 XML"),
             (.functionList, "当前语言的函数列表 XML"),

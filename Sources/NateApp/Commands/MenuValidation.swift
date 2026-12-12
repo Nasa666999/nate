@@ -63,6 +63,12 @@ extension ApplicationController {
         if let command = LanguageXMLOverrideCommand.named(id) {
             return canManageLanguageXML(command)
         }
+        if id == "editLanguageKeywords" {
+            return canEditLanguageKeywords
+        }
+        if id == "languageCapabilityReport" {
+            return registry != nil && !closing
+        }
         if let (action, encoding) = ANSIEncodingMenuCommand.resolve(id) {
             guard !closing, let active, !active.closing, !active.bindingChange,
                 !active.buffer.isEditingSuspended, mainWindow?.hasMarkedEditorInput != true

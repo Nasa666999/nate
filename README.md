@@ -618,6 +618,8 @@ HTML 和 XML 的源码高亮区分标签、属性、引号值、实体、注释�
 
 PHP、JSP、ASP 的源码高亮区分宿主标记和明确的服务器端代码段。常见引号、注释、数字、关键字及模板边界各自呈现，代码段中的比较符号保持其原词法类别。嵌入 JavaScript 模式也可直接选择使用。
 
+“语言 → 编辑当前语言关键字”可为支持的内置词组添加关键词。每行填写词表名和一个词，用 Tab 分隔。清空后保存可恢复随包词表。设置单独保存并用于后续启动，所有已打开视图在保存后使用新词表。“语言 → 查看语言能力”按语言显示高亮、折叠、补全、函数列表与可编辑的词组。
+
 Python 补全中的 `print`、`input`、`open`、`range`、`enumerate`、`len`、`map`、`filter` 和 `zip` 提供 Python 3.13 参数和返回说明。`input` 与 `range` 可切换两种签名。 [Python 内置函数](https://docs.python.org/3.13/library/functions.html) [range 类型](https://docs.python.org/3.13/library/stdtypes.html#range)
 
 JSON 与 JSON5 使用独立词法规则，属性、字符串、转义、数字、常量及非法词元分别呈现。JSON 按 [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html) 识别双引号字符串和严格十进制数字；JSON5 按 [JSON5 规范](https://spec.json5.org/) 另支持单引号、行与块注释、反斜杠续行、十六进制、带符号的 Infinity/NaN 及非引号属性名。JSON5 名称按 ECMAScript IdentifierName 类别使用随包固定的 Unicode 17.0.0 范围，转义后的码点同样验证；不随系统字符数据库变化。嵌套属性上下文与跨行字面状态随检查点传播，字符串和注释中的括号不参与代码折叠，也不与代码括号互相配对。词法着色不替代完整 JSON 文档校验。

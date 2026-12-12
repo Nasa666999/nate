@@ -672,6 +672,8 @@ extension ApplicationController {
                     appendRecordedMacroAction(.command(direction.rawValue))
                 }
             }
+        case "editLanguageKeywords": editLanguageKeywords()
+        case "languageCapabilityReport": showLanguageCapabilityReport()
         case "detectLanguage":
             if let active {
                 active.language =
