@@ -43,16 +43,27 @@ public struct PlainNarrowUnicodeLine: Sendable {
                         index += 1
                         continue
                     }
-                    // 字符集只使用两个 UTF-8 字节的独立字母，避免把代理项、组合附标或控制字符拆成可见列。
-                    guard (194...223).contains(first), index + 1 < raw.count else {
-                        throw UnsupportedText.scalar
+                    let scalar: UInt16
+                    if (194...223).contains(first), index + 1 < raw.count {
+                        scalar = UInt16(first & 31) << 6 | UInt16(raw[index + 1] & 63)
+                        guard Self.contains(scalar) else {
+                            throw UnsupportedText.scalar
+                        }
+                        index += 2
                     }
-                    let scalar = UInt16(first & 31) << 6 | UInt16(raw[index + 1] & 63)
-                    guard Self.contains(scalar) else {
+                    else if first == 0xE1, index + 2 < raw.count {
+                        // 扩展拉丁预组字母仍是单个 BMP 字形。组合附标、未确认的字形和方向控制继续走通用布局。
+                        guard let letter = Self.extendedLatin(second: raw[index + 1], third: raw[index + 2])
+                        else {
+                            throw UnsupportedText.scalar
+                        }
+                        scalar = letter
+                        index += 3
+                    }
+                    else {
                         throw UnsupportedText.scalar
                     }
                     encountered.insert(scalar)
-                    index += 2
                 }
             }
         }
@@ -65,6 +76,18 @@ public struct PlainNarrowUnicodeLine: Sendable {
         self.range = range
         characterCount = text.utf16Count
         scalars = encountered.sorted()
+    }
+
+    /// 业务作用：无 Tab 与含 Tab 的窄字形索引共同确认 U+1E00–U+1EFF 的独立预组字母。
+    /// 参数说明:
+    /// - second: 已由不可变正文确认在首字节 0xE1 之后的第二个字节。
+    /// - third: 同一完整 UTF-8 标量的末字节。
+    /// 返回：落在窄字母候选范围内的标量，实际字体仍需复验。
+    static func extendedLatin(second: UInt8, third: UInt8) -> UInt16? {
+        guard (0xB8...0xBB).contains(second) else {
+            return nil
+        }
+        return 0x1000 | UInt16(second & 63) << 6 | UInt16(third & 63)
     }
 
     /// 业务作用：只采用具有独立单元和左到右语义的拉丁、希腊及西里尔字母范围。
@@ -91,7 +114,7 @@ public struct PlainNarrowUnicodeLine: Sendable {
         sourceIdentity == source.sourceIdentity
     }
 
-    /// 业务作用：由已确认的独立字符取窗口边界，避免把两个字节的字母切成无效 UTF-8。
+    /// 业务作用：由已确认的独立字符取窗口边界，避免把多字节字母切成无效 UTF-8。
     /// 参数说明:
     /// - character: 完整逻辑行相对的 UTF-16 端点。
     /// 返回：正文内的绝对原字节；非法端点为空。

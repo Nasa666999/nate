@@ -197,7 +197,7 @@ public struct HanTabColumns: Sendable {
 
         /// 业务作用：Tab 分别使用实际原生像素间距和抽象逻辑列，保持所有正文位置与原字节相互关联。
         /// 参数说明:
-        /// - scalar: 已验证范围内的实际单字节 ASCII、Tab、双字节窄字母或三字节全角字符首字节。
+        /// - scalar: 已验证范围内的实际 ASCII、Tab、窄字母或全角字符首字节。
         /// - metrics: 当前明确配置及实测字体宽度。
         /// - hebrew: 双字节标量属于独立的希伯来字母并使用实测第二种步距时为真。
         /// 返回：推进一个完整字符和两个各自正确的制表坐标。
@@ -214,6 +214,12 @@ public struct HanTabColumns: Sendable {
                     addASCII(1)
                     byte += 1
                 }
+                return
+            }
+            if scalar == 0xE1 {
+                // 三字节预组字母的视觉宽度与 ASCII 相同，只有原字节偏移多推进两位。
+                addASCII(1)
+                byte += 2
                 return
             }
             if scalar == 9 {
@@ -656,6 +662,7 @@ public struct HanTabColumns: Sendable {
         var cursor = Cursor()
         var checkpoints = [cursor]
         var foundSecondWidth = false
+        var foundExtendedLatin = false
         let usesSeparatedScripts = metrics.hangulAdvance != nil
         var foundHangul = false
         var scriptInRun: WideScript?
@@ -730,6 +737,21 @@ public struct HanTabColumns: Sendable {
                         }
                         size = 2
                     }
+                    else if !permitsHangulSyllables, !usesSeparatedScripts, byte == 0xE1,
+                        index + 2 < bytes.count
+                    {
+                        guard
+                            let scalar = PlainNarrowUnicodeLine.extendedLatin(
+                                second: bytes[index + 1],
+                                third: bytes[index + 2]
+                            )
+                        else {
+                            throw UnsupportedText.scalar
+                        }
+                        narrow.insert(scalar)
+                        foundExtendedLatin = true
+                        size = 3
+                    }
                     else {
                         // 先确认实际独立标量，否则不能以代理宽度解释同一原字节范围。
                         guard permitsFullWidthCharacters, (224...239).contains(byte),
@@ -795,7 +817,9 @@ public struct HanTabColumns: Sendable {
         }
         try Self.requireTime(until: deadline)
         // 无 Tab 时也必须有两种字体证据，普通单宽字形沿用原有索引入口。
+        // 全角混排的断行将三字节字形视为第二种步距，扩展拉丁字母缺少该混排证据时不交付坐标。
         guard foundSecondWidth || !narrow.isEmpty,
+            !foundExtendedLatin || !foundSecondWidth,
             !usesSeparatedScripts || foundSecondWidth && foundHangul,
             foundTab || usesSeparatedScripts
                 || (permitsTablessMixedText && foundSecondWidth && (!narrow.isEmpty || combiningLine != nil))

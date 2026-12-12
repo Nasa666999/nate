@@ -154,6 +154,10 @@ extension ASCIIWordWrapIndex {
                     // 两字节独立窄字母已由同一原文的标量证据确认，不能在 UTF-8 内切开视觉行。
                     position += 2
                 }
+                else if script == .narrow, scalar == 0xE1 {
+                    // 同源窄字母索引只允许三字节预组拉丁字母，不在字形内部产生断点。
+                    position += 3
+                }
                 else {
                     throw Refusal.character
                 }
@@ -354,7 +358,7 @@ extension ASCIIWordWrapIndex {
             var limit = min(start + columns, range.upper)
             var width = limit - start
             if script == .narrow {
-                // 混排字符各占一列，但可能有两个原字节，强制断行也必须走完整字符端点。
+                // 混排字符各占一列，但可能有多个原字节，强制断行也必须走完整字符端点。
                 guard let first = text.utf16Offset(byte: start),
                     let last = text.utf16Offset(byte: range.upper)
                 else {
@@ -390,7 +394,7 @@ extension ASCIIWordWrapIndex {
         /// - columns: 当前容器在该字体下的普通列数。
         /// - tabWidth: 当前语言原制表宽度。
         /// - contentEnd: 完整段落最后一个非空白之后的端点。
-        /// - narrowLetters: 原位置已经证明可包含完整两字节窄字母时为真。
+        /// - narrowLetters: 原位置已经证明可包含独立窄字母时为真。
         /// - combinesMarks: 同一正文已验证基字母与附标共享一列时为真。
         /// 返回：视觉行原字节终点及从该行行首得出的实际像素列数。
         private mutating func nextTabbedRow(
@@ -447,15 +451,18 @@ extension ASCIIWordWrapIndex {
                     }
                 }
                 else {
-                    let narrow = narrowLetters && (194...223).contains(current)
-                    guard punctuation != nil || narrow || PieceNode.isASCIIAlphanumeric(current) else {
+                    let byteCount =
+                        narrowLetters && current == 0xE1
+                        ? 3
+                        : narrowLetters && (194...223).contains(current) ? 2 : 1
+                    guard punctuation != nil || byteCount > 1 || PieceNode.isASCIIAlphanumeric(current) else {
                         throw Refusal.character
                     }
                     if cells >= columns {
                         return lastBreak ?? (position, cells)
                     }
                     // 同源索引已确认每个附标的完整两字节和归属，断点必须越过全部附标。
-                    position += narrow ? 2 : 1
+                    position += byteCount
                     while combinesMarks, position < range.upper,
                         PlainCombiningLine.isMarkLead(byte(at: position))
                     {
@@ -1059,7 +1066,9 @@ extension ASCIIWordWrapIndex {
                 context = following
             }
             // 行首禁则可能回到较早的原端点，下一行只继承实际已被消费的字形状态。
-            if end < range.upper, Self.cannotStartFullwidthKana.contains(hanScalar(at: end)), acceptedBreak.byte > start {
+            if end < range.upper, Self.cannotStartFullwidthKana.contains(hanScalar(at: end)),
+                acceptedBreak.byte > start
+            {
                 kanaContext = acceptedBreak.context
                 return (acceptedBreak.byte, (acceptedBreak.byte - start) / 3)
             }

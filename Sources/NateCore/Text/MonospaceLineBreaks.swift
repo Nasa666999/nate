@@ -12,7 +12,7 @@ struct MonospaceLineBreaks: Sendable {
     /// 参数说明:
     /// - text: 已提交的不可变正文。
     /// - range: 已由调用者确认字符组成的同一物理行。
-    /// - allowsNarrowLetters: 正文已完整确认可含独立的两字节窄字母时为真。
+    /// - allowsNarrowLetters: 正文已完整确认可含受支持的独立窄字母时为真。
     /// - allowsFullwidth: 同一正文已确认可含基本统一汉字和指定的全角标点时为真。
     /// - usesHangulFont: 已确认的全角字形属于预组韩文音节时为真，用实际音节边界选择分词页。
     /// - usesSeparatedScripts: 原文确定含分隔的汉字及预组韩文，两者均可提供字形页边。
@@ -66,7 +66,7 @@ struct MonospaceLineBreaks: Sendable {
     /// 业务作用：词间完整空白及基本汉字与普通词的交界可作为分词页端点，保留两侧原始断行语义。
     /// 参数说明:
     /// - sample: 当前页后段与少量后继的原始字节。
-    /// - allowsNarrowLetters: 范围已由同一原文确认两字节窄字母时为真。
+    /// - allowsNarrowLetters: 范围已由同一原文确认可含独立窄字母时为真。
     /// - allowsFullwidth: 原文已确认基本统一汉字可以和受支持的窄字形共同确定页边时为真。
     /// - usesHangulFont: 全角字形使用已确认的预组韩文音节身份。
     /// - usesSeparatedScripts: 当前已确认的汉字或韩文原标量都可以用来验证分词页边。
@@ -134,6 +134,9 @@ struct MonospaceLineBreaks: Sendable {
             if allowsNarrowLetters, (128...191).contains(sample[previous]), previous > 0 {
                 // 样本可能从 UTF-8 中间开始，只有可见完整前驱才能证明分页端点。
                 previous -= 1
+                if previous > 0, (128...191).contains(sample[previous]), sample[previous - 1] == 0xE1 {
+                    previous -= 1
+                }
             }
             if isWordStart(sample[previous], allowsNarrowLetters: allowsNarrowLetters) {
                 return current
@@ -175,9 +178,10 @@ struct MonospaceLineBreaks: Sendable {
     /// 参数说明:
     /// - byte: 已知在完整原文中带有效字符身份的候选首字节。
     /// - allowsNarrowLetters: 窄字母原文已经预验时为真。
-    /// 返回：合法 ASCII 字母数字或同源两字节窄字母首字节为真。
+    /// 返回：合法 ASCII 字母数字或同源窄字母首字节为真。
     private static func isWordStart(_ byte: UInt8, allowsNarrowLetters: Bool) -> Bool {
-        PieceNode.isASCIIAlphanumeric(byte) || allowsNarrowLetters && (194...223).contains(byte)
+        PieceNode.isASCIIAlphanumeric(byte)
+            || allowsNarrowLetters && ((194...223).contains(byte) || byte == 0xE1)
     }
 
     /// 业务作用：命中或导航仅载入给定字节所处的完整已证分页。
