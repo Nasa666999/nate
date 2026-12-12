@@ -36,6 +36,19 @@ public enum SyntaxEngine {
         if ["normal", "nfo"].contains(language.id) {
             return []
         }
+        if state.supplementalLanguageBlock?.language != language.id {
+            state.supplementalLanguageBlock = nil
+        }
+        if state.blockEnd.isEmpty, state.supplementalLanguageBlock == nil,
+            let tokens = SupplementalDocumentBlock.scan(
+                text,
+                base: base,
+                language: language.id,
+                state: &state.supplementalDocumentBlock
+            )
+        {
+            return tokens
+        }
         let bytes = Array(text.utf8)
         var result: [SyntaxToken] = []
         var i = 0
@@ -74,7 +87,18 @@ public enum SyntaxEngine {
         }
         while i < bytes.count {
             let start = i
-            if !state.blockEnd.isEmpty {
+            if var block = state.supplementalLanguageBlock {
+                i = block.consume(in: bytes, from: i)
+                result.append(
+                    SyntaxToken(
+                        range: ByteRange(base + start, base + i),
+                        kind: block.kind,
+                        lexicalStyle: block.style
+                    )
+                )
+                state.supplementalLanguageBlock = block.depth == 0 ? nil : block
+            }
+            else if !state.blockEnd.isEmpty {
                 while i < bytes.count && !matches(state.blockEnd, at: i) {
                     i += 1
                 }
@@ -83,6 +107,22 @@ public enum SyntaxEngine {
                     state.blockEnd = ""
                 }
                 emit(start, i, .comment)
+            }
+            else if let (block, length) = SupplementalLanguageBlock.beginning(
+                in: bytes,
+                at: i,
+                language: language.id
+            ) {
+                var block = block
+                i = block.consume(in: bytes, from: i + length)
+                result.append(
+                    SyntaxToken(
+                        range: ByteRange(base + start, base + i),
+                        kind: block.kind,
+                        lexicalStyle: block.style
+                    )
+                )
+                state.supplementalLanguageBlock = block.depth == 0 ? nil : block
             }
             else if matches(language.lineComment, at: i) {
                 emit(i, bytes.count, .comment)

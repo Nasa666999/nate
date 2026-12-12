@@ -94,6 +94,8 @@ public struct SyntaxState: Sendable, Equatable {
     public var blockEnd = ""
     public var quote: UInt8?
     public var diagnostic: String?
+    var supplementalLanguageBlock: SupplementalLanguageBlock?
+    var supplementalDocumentBlock: SupplementalDocumentBlock?
     var python = PythonLexicalState()
     var json = JSONLexicalState()
     var c = CLexicalState()
