@@ -14,6 +14,15 @@ struct StructuredTextIndentationPlan {
         var count = 0
         var semicolons = 0
         var balanced = true
+        var mismatched = false
+        var terminators: Set<String> = []
+    }
+
+    private struct Header {
+        let first: String
+        let terminator: String
+        let prefix: ByteRange
+        var hasArguments: Bool
     }
 
     private static let controlHeaders = [
@@ -26,6 +35,7 @@ struct StructuredTextIndentationPlan {
     ]
 
     private var frames: [Frame] = []
+    private var pendingHeader: Header?
     private var delimiters = NativeIndentationDelimiters()
     private var alignment = NativeIndentationAlignment()
 
@@ -74,13 +84,12 @@ struct StructuredTextIndentationPlan {
         let leading = row.bytes.prefix { $0 == 32 || $0 == 9 }.count
         let prefix = ByteRange(row.start, row.start + leading)
         let statement = try self.statement(in: row, prefix: prefix, budget: &budget)
+        let header = finishHeader(statement, prefix: prefix)
         let closer = frames.last?.closer
         var origin: ByteRange?
         var addedLevel = false
-        if statement.balanced, let first = statement.first {
-            let completeControl =
-                Self.controlHeaders[first].map { $0 == statement.last } == true
-                && statement.count > 2 && statement.semicolons == 0
+        if header != nil || statement.balanced, let first = header?.first ?? statement.first {
+            let completeControl = header != nil
             if first == closer, statement.count == 1 || statement.count == 2 && statement.last == ";" {
                 origin = frames.removeLast().prefix
             }
@@ -99,10 +108,11 @@ struct StructuredTextIndentationPlan {
                 guard frames.count < 4096 else {
                     throw NateError.message("Structured Text 结构缩进超过 4096 层。")
                 }
+                let opening = header?.prefix ?? prefix
                 frames.append(
-                    Frame(closer: first.hasPrefix("var") ? "end_var" : "end_" + first, prefix: prefix)
+                    Frame(closer: first.hasPrefix("var") ? "end_var" : "end_" + first, prefix: opening)
                 )
-                origin = prefix
+                origin = opening
                 addedLevel = true
             }
         }
@@ -113,7 +123,9 @@ struct StructuredTextIndentationPlan {
                 offset >= statement.end && offset <= row.bytes.endIndex
                 && (offset == row.bytes.endIndex || row.styles[offset] == .plain)
                 && row.ending != .comment
-            if target.isEmpty, let origin, atCodeEnd || offset == statement.firstIndex && origin != prefix {
+            if target.isEmpty, let origin,
+                atCodeEnd || offset == statement.firstIndex && origin != prefix && header?.prefix != origin
+            {
                 result[target] = try alignment.action(
                     from: prefix,
                     anchoredAt: origin,
@@ -125,6 +137,56 @@ struct StructuredTextIndentationPlan {
                 result[target] = .inherit
             }
         }
+    }
+
+    /// 业务作用：把跨物理行的控制头绑定到开端空白，只有实际结束关键字与匹配的分隔符才授予块缩进。
+    /// 参数说明:
+    /// - statement: 当前行已验证的代码词、终点与配对证据。
+    /// - prefix: 当前物理行的原缩进范围。
+    /// 返回：控制头完整时提供开端。注释行可保持等待，错配、语句分隔或其它控制头撤销旧等待。
+    private mutating func finishHeader(_ statement: Statement, prefix: ByteRange) -> Header? {
+        if statement.count == 0 {
+            return nil
+        }
+        let first = statement.first
+        if var header = pendingHeader {
+            pendingHeader = nil
+            let startsAnotherStatement =
+                first.map {
+                    Self.controlHeaders[$0] != nil || Self.declarationHeaders.contains($0)
+                        || $0.hasPrefix("end_") || ["else", "repeat", "until", "return", "exit"].contains($0)
+                } ?? false
+            if !startsAnotherStatement, statement.semicolons == 0, !statement.mismatched {
+                if statement.last == header.terminator, delimiters.isEmpty,
+                    statement.count > 1 || header.hasArguments
+                {
+                    return header
+                }
+                if !statement.terminators.contains(header.terminator) {
+                    header.hasArguments = true
+                    pendingHeader = header
+                }
+                return nil
+            }
+        }
+        guard let first, let terminator = Self.controlHeaders[first],
+            statement.semicolons == 0, !statement.mismatched
+        else {
+            return nil
+        }
+        let header = Header(
+            first: first,
+            terminator: terminator,
+            prefix: prefix,
+            hasArguments: statement.count > 1
+        )
+        if statement.last == terminator, statement.balanced, statement.count > 2 {
+            return header
+        }
+        if !statement.terminators.contains(terminator) {
+            pendingHeader = header
+        }
+        return nil
     }
 
     /// 业务作用：只从可见代码获得行首、结束标记和配对证据，注释和字面不能建立结构。
@@ -159,6 +221,9 @@ struct StructuredTextIndentationPlan {
                     decoding: row.bytes[index..<cursor].map(NativeBasicCharacters.lowercase),
                     as: UTF8.self
                 )
+                if let word, word == "then" || word == "of" || word == "do" {
+                    result.terminators.insert(word)
+                }
             }
             else if style == .operation {
                 switch byte {
@@ -167,6 +232,7 @@ struct StructuredTextIndentationPlan {
                 case 41, 93:
                     if delimiters.close(byte) == nil {
                         result.balanced = false
+                        result.mismatched = true
                     }
                 case 59:
                     result.semicolons += 1
