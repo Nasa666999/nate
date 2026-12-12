@@ -19,7 +19,7 @@ struct MacroPlaybackProof {
     let document: WorkspaceDocument
     let window: EditorWindow
     let editor: EditorView
-    let focus: UUID
+    private(set) var focus: UUID
     let editing: UUID
     let target: UInt64
     var revision: UInt64
@@ -106,9 +106,29 @@ struct MacroPlaybackProof {
         application.active === document && application.mainWindow === window && window.editor === editor
             && !window.hasMarkedEditorInput && !document.buffer.isReadOnly
             && document.targetGeneration == target && document.buffer.editingAuthorityGeneration == editing
-            && document.buffer.revision == revision && document.buffer.selectionGeneration == documentSelection
+            && document.buffer.revision == revision
+            && document.buffer.selectionGeneration == documentSelection
             && editor.selectionGeneration == viewSelection && document.buffer.bookmarkGeneration == bookmarks
             && editor.clipboardOperationGeneration == clipboard
+    }
+
+    /// 业务作用：由批量替换自身的原生确认窗口返回正文时重新确认实际键盘路径。
+    /// 参数说明:
+    /// - application: 持有原工作区及正文焦点的应用。
+    /// 返回：原文档、选择和被跟踪的状态都保持后，记录确认窗口交还的正文焦点。
+    mutating func acceptSearchConfirmation(_ application: ApplicationController) -> Bool {
+        guard !Task.isCancelled, matchesFileSearch(application),
+            marks.map({ document.buffer.markGeneration == $0 }) != false,
+            folding.map({ editor.foldingGeneration == $0 }) != false,
+            hasCurrentScrollSynchronization, hasCurrentTabOrder,
+            let (current, currentWindow, currentEditor) = application.quickFindContext(),
+            current === document, currentWindow === window, currentEditor === editor
+        else {
+            return false
+        }
+        // 确认结束只承接自身对话框导致的焦点代次变化，原正文和选择已经重新取得同一证据。
+        focus = editor.focusGeneration
+        return true
     }
 
     /// 业务作用：检验原分屏及同步开关在其它异步步骤执行期间仍有当前权限。

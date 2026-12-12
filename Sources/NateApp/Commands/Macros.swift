@@ -257,7 +257,7 @@ extension ApplicationController {
                     }
                     else if search.command == .replaceOpen {
                         searchContinuation = nil
-                        guard await playOpenReplacement(search, proof: proof) else {
+                        guard await playOpenReplacement(search, proof: &proof) else {
                             return
                         }
                         replacedOpenDocuments = true

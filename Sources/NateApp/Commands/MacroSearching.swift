@@ -45,12 +45,13 @@ extension ApplicationController {
     /// - action: 已归档的批量替换原文和选项。
     /// - proof: 本次宏的实际窗口、编辑器、选择和权限证据。
     /// 返回：至少一份缓冲区发生正文变化时允许继续；取消或发布资格失效时停止。
-    func playOpenReplacement(_ action: MacroSearchAction, proof: MacroPlaybackProof) async -> Bool {
+    func playOpenReplacement(_ action: MacroSearchAction, proof: inout MacroPlaybackProof) async -> Bool {
         guard proof.matches(self) else {
             return false
         }
         _ = ensureFindWindow()
         let generation = macroPlayback.generation
+        var expected = proof
         var changed = false
         search(
             action.command.rawValue,
@@ -61,7 +62,14 @@ extension ApplicationController {
                 guard let self else {
                     return false
                 }
-                return self.macroPlaying && self.macroPlayback.generation == generation && proof.matches(self)
+                return self.macroPlaying && self.macroPlayback.generation == generation
+                    && expected.matches(self)
+            },
+            acceptPlaybackConfirmation: { [weak self] in
+                guard let self, self.macroPlaying, self.macroPlayback.generation == generation else {
+                    return false
+                }
+                return expected.acceptSearchConfirmation(self)
             },
             didReplaceOpenDocuments: { changed = $0 }
         )
@@ -73,7 +81,11 @@ extension ApplicationController {
         } onCancel: {
             task.cancel()
         }
-        return changed && !Task.isCancelled && macroPlayback.generation == generation
+        guard changed, !Task.isCancelled, macroPlayback.generation == generation else {
+            return false
+        }
+        proof = expected
+        return true
     }
 
     /// 业务作用：宏搜索只读取录制时条件，在后台完整准备后复验原文档、焦点、选择和搜索输入再发布。

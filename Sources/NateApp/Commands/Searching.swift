@@ -86,6 +86,7 @@ extension ApplicationController {
     /// - filters: 兼容文件过滤语法。
     /// - afterReplacement: 单次替换后自动导航时保留替换数量反馈。
     /// - playbackCurrent: 批量替换宏在各异步边界复验当前播放资格的回调。
+    /// - acceptPlaybackConfirmation: 自身确认通过后复验原正文并取得已交还的焦点。
     /// - didReplaceOpenDocuments: 完整发布后向宏报告是否发生正文变化。
     /// 返回：匹配、原子替换或明确错误，不允许旧结果更新新查询。
     func search(
@@ -95,6 +96,7 @@ extension ApplicationController {
         filters: String,
         afterReplacement: Bool = false,
         playbackCurrent: (@MainActor () -> Bool)? = nil,
+        acceptPlaybackConfirmation: (@MainActor () -> Bool)? = nil,
         didReplaceOpenDocuments: (@MainActor (Bool) -> Void)? = nil
     ) {
         if action == "clearSearchMarks" || action == "copySearchMarks" {
@@ -197,12 +199,12 @@ extension ApplicationController {
                 return
             }
             // 用户确认的是提示时的真实文档集合与正文，新增、重开或改写不能沿用这份修改许可。
-            guard input.matches(findWindow), playbackCurrent?() != false,
-                expectedTargets.count == documents.count,
+            guard input.matches(findWindow), expectedTargets.count == documents.count,
                 zip(expectedTargets, documents).allSatisfy({
                     authority,
-                    document in authority.matches(document)
-                })
+                    document in authority.matches(document, requireTarget: true)
+                }),
+                acceptPlaybackConfirmation?() != false
             else {
                 findWindow?.feedback.stringValue = "条件、目标集合或正文已改变，未开始替换，请重新执行。"
                 return
@@ -341,7 +343,9 @@ extension ApplicationController {
                         let document = self.documents.first(where: {
                             candidate in
                             candidate.buffer.id == snapshot.id
-                        }), authorities[snapshot.id]?.matches(document) == true
+                        }),
+                        authorities[snapshot.id]?.matches(document, requireTarget: action == "replaceOpen")
+                            == true
                     else {
                         throw NateError.staleRevision
                     }
