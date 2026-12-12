@@ -85,13 +85,17 @@ extension ApplicationController {
     /// - directory: 跨文件根路径。
     /// - filters: 兼容文件过滤语法。
     /// - afterReplacement: 单次替换后自动导航时保留替换数量反馈。
+    /// - playbackCurrent: 批量替换宏在各异步边界复验当前播放资格的回调。
+    /// - didReplaceOpenDocuments: 完整发布后向宏报告是否发生正文变化。
     /// 返回：匹配、原子替换或明确错误，不允许旧结果更新新查询。
     func search(
         _ action: String,
         options: SearchOptions,
         directory: String,
         filters: String,
-        afterReplacement: Bool = false
+        afterReplacement: Bool = false,
+        playbackCurrent: (@MainActor () -> Bool)? = nil,
+        didReplaceOpenDocuments: (@MainActor (Bool) -> Void)? = nil
     ) {
         if action == "clearSearchMarks" || action == "copySearchMarks" {
             guard !closing, findWindow?.isEditingInput != true, mainWindow?.hasMarkedEditorInput != true
@@ -193,7 +197,8 @@ extension ApplicationController {
                 return
             }
             // 用户确认的是提示时的真实文档集合与正文，新增、重开或改写不能沿用这份修改许可。
-            guard input.matches(findWindow), expectedTargets.count == documents.count,
+            guard input.matches(findWindow), playbackCurrent?() != false,
+                expectedTargets.count == documents.count,
                 zip(expectedTargets, documents).allSatisfy({
                     authority,
                     document in authority.matches(document)
@@ -317,9 +322,16 @@ extension ApplicationController {
                 guard !self.closing, generation == self.queryGeneration,
                     self.mainWindow?.hasMarkedEditorInput != true,
                     self.findWindow?.isEditingInput != true,
-                    input.matches(self.findWindow), self.findWindow?.options == options
+                    input.matches(self.findWindow),
+                    playbackCurrent?() ?? (self.findWindow?.options == options)
                 else {
                     return
+                }
+                // 录制和回放都解释为发起时的完整打开集合，等待中的新增缓冲区也会使原集合失效。
+                if action == "replaceOpen",
+                    self.documents.map({ $0.buffer.id }) != captured.map({ $0.snapshot.id })
+                {
+                    throw NateError.staleRevision
                 }
                 var resolved: [UUID: WorkspaceDocument] = [:]
                 // 多文档动作先复验完整集合，再开始同步发布，避免后一个目标失效时前一个已经被改写。
@@ -351,6 +363,7 @@ extension ApplicationController {
                 }
                 var count = 0
                 var skipped = 0
+                var changed = false
                 var files: [SearchResultFilePresentation] = []
                 var navigation: [(UUID, ResultNavigation)] = []
                 for plan in batches {
@@ -364,7 +377,9 @@ extension ApplicationController {
                             continue
                         }
                         if let prepared = plan.transaction {
+                            let revision = document.buffer.revision
                             try document.buffer.commit(prepared)
+                            changed = changed || document.buffer.revision != revision
                         }
                         document.dirtyHint = !plan.edits.isEmpty || document.dirtyHint
                         count += plan.hitCount
@@ -429,15 +444,17 @@ extension ApplicationController {
                 }
                 self.mainWindow?.refreshEditors()
                 self.refreshUI()
-                if action == "replaceAll", skipped == 0 {
+                if action == "replaceAll" && skipped == 0 || action == "replaceOpen" && changed {
                     self.recordMacroSearch(action, options: options, staying: staying, generation: recording)
                 }
+                didReplaceOpenDocuments?(changed)
             }
             catch is CancellationError {
                 // 错误反馈同样属于原查询，不能覆盖用户已经改写的表达式状态。
                 if generation == self.queryGeneration, self.findWindow?.isEditingInput != true,
                     self.mainWindow?.hasMarkedEditorInput != true,
-                    input.matches(self.findWindow), self.findWindow?.options == options
+                    input.matches(self.findWindow),
+                    playbackCurrent?() ?? (self.findWindow?.options == options)
                 {
                     self.findWindow?.feedback.stringValue = "已取消，未发布搜索计划。"
                 }
@@ -446,7 +463,8 @@ extension ApplicationController {
                 // 表达式失败也必须持有原输入的反馈权，不能覆盖已经改变的查找条件。
                 if generation == self.queryGeneration, self.findWindow?.isEditingInput != true,
                     self.mainWindow?.hasMarkedEditorInput != true,
-                    input.matches(self.findWindow), self.findWindow?.options == options
+                    input.matches(self.findWindow),
+                    playbackCurrent?() ?? (self.findWindow?.options == options)
                 {
                     self.findWindow?.feedback.stringValue = error.localizedDescription
                 }

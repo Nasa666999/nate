@@ -1,7 +1,7 @@
 import Foundation
 
 public enum MacroSearchCommand: String, Codable, CaseIterable, Sendable {
-    case next, previous, replaceOne, replaceAll
+    case next, previous, replaceOne, replaceAll, replaceOpen
     case files, replaceFiles, projects, replaceProjects
 }
 

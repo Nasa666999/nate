@@ -16,7 +16,7 @@ private struct MacroSearchPlan: Sendable {
 }
 
 extension ApplicationController {
-    /// 业务作用：完成的当前文档查找与替换记录完整条件，自动跟随导航不重复录制为第二个动作。
+    /// 业务作用：完成的正文查找与替换记录完整条件，自动跟随导航不重复录制为第二个动作。
     /// 参数说明:
     /// - action: 实际完成的搜索按钮语义。
     /// - options: 请求固定的完整搜索原文和选项。
@@ -26,7 +26,7 @@ extension ApplicationController {
     func recordMacroSearch(_ action: String, options: SearchOptions, staying: Bool, generation: UUID) {
         guard macroRecording, !macroPlaying, macroRecordingGeneration == generation,
             let command = MacroSearchCommand(rawValue: action),
-            [.next, .previous, .replaceOne, .replaceAll].contains(command)
+            [.next, .previous, .replaceOne, .replaceAll, .replaceOpen].contains(command)
         else {
             return
         }
@@ -38,6 +38,42 @@ extension ApplicationController {
         catch {
             mainWindow?.status.stringValue = "本次搜索未录入宏：" + error.localizedDescription
         }
+    }
+
+    /// 业务作用：在宏的实际文档集合上复用原生批量替换，并等待它完成确认、资格复验和正文发布。
+    /// 参数说明:
+    /// - action: 已归档的批量替换原文和选项。
+    /// - proof: 本次宏的实际窗口、编辑器、选择和权限证据。
+    /// 返回：至少一份缓冲区发生正文变化时允许继续；取消或发布资格失效时停止。
+    func playOpenReplacement(_ action: MacroSearchAction, proof: MacroPlaybackProof) async -> Bool {
+        guard proof.matches(self) else {
+            return false
+        }
+        _ = ensureFindWindow()
+        let generation = macroPlayback.generation
+        var changed = false
+        search(
+            action.command.rawValue,
+            options: action.options,
+            directory: "",
+            filters: "",
+            playbackCurrent: { [weak self] in
+                guard let self else {
+                    return false
+                }
+                return self.macroPlaying && self.macroPlayback.generation == generation && proof.matches(self)
+            },
+            didReplaceOpenDocuments: { changed = $0 }
+        )
+        guard let task = searchTask else {
+            return false
+        }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        return changed && !Task.isCancelled && macroPlayback.generation == generation
     }
 
     /// 业务作用：宏搜索只读取录制时条件，在后台完整准备后复验原文档、焦点、选择和搜索输入再发布。

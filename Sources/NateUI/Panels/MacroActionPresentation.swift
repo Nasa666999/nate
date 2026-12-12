@@ -367,6 +367,7 @@ public enum MacroActionPresentation {
         case .previous: return "查找上一处"
         case .replaceOne: return "替换当前完整匹配"
         case .replaceAll: return "替换当前文档全部适用匹配"
+        case .replaceOpen: return "替换全部打开文档"
         case .files: return "在目录中查找"
         case .replaceFiles: return "在目录中替换"
         case .projects: return "在项目中查找"

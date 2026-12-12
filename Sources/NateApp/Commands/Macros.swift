@@ -209,6 +209,7 @@ extension ApplicationController {
             let originalScroll = (window.verticalScrollSynchronized, window.horizontalScrollSynchronized)
             let originalTabs = trackingTabOrder ? workspaceTabIDs(in: window) : []
             let originalContinuation = searchContinuation
+            var replacedOpenDocuments = false
             var rangeAnchor: RangeSelectionAnchor?
             if untilDocumentEnd, editor.primarySelection?.head == active.buffer.text.byteCount {
                 mainWindow?.status.stringValue = "宏已到达文档末尾。"
@@ -253,6 +254,13 @@ extension ApplicationController {
                         guard await playFileSearchMacro(search, scope: scope, proof: proof) else {
                             return
                         }
+                    }
+                    else if search.command == .replaceOpen {
+                        searchContinuation = nil
+                        guard await playOpenReplacement(search, proof: proof) else {
+                            return
+                        }
+                        replacedOpenDocuments = true
                     }
                     else if !(await playMacroSearch(search, continuation: &searchContinuation)) {
                         return
@@ -438,15 +446,16 @@ extension ApplicationController {
                 await Task.yield()
             }
             let currentScroll = (window.verticalScrollSynchronized, window.horizontalScrollSynchronized)
-            if active.buffer.revision == revision && editor.viewSelectionState == originalSelection
-                && active.buffer.bookmarks == originalBookmarks
-                && active.buffer.marks == originalMarks
-                && (!trackingFolds || editor.foldedRegions == originalFolds)
-                && editor.rtl == originalDirection
-                && editor.wrapLines == originalWrapping
-                && (!trackingScrollSynchronization || originalScroll == currentScroll)
-                && (!trackingTabOrder || originalTabs == workspaceTabIDs(in: window))
-                && searchContinuation == originalContinuation
+            if !replacedOpenDocuments,
+                active.buffer.revision == revision && editor.viewSelectionState == originalSelection
+                    && active.buffer.bookmarks == originalBookmarks
+                    && active.buffer.marks == originalMarks
+                    && (!trackingFolds || editor.foldedRegions == originalFolds)
+                    && editor.rtl == originalDirection
+                    && editor.wrapLines == originalWrapping
+                    && (!trackingScrollSynchronization || originalScroll == currentScroll)
+                    && (!trackingTabOrder || originalTabs == workspaceTabIDs(in: window))
+                    && searchContinuation == originalContinuation
             {
                 mainWindow?.status.stringValue = "宏已停止：完整一轮的正文与编辑器状态均没有净进展。"
                 return
