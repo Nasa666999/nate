@@ -1217,6 +1217,7 @@ extension EditorView {
                         range: key.range,
                         metrics: grid.metrics,
                         permitsFullWidthCharacters: grid.permitsFullWidth,
+                        permitsExtendedLatinWithHan: true,
                         deadline: deadline
                     ) {
                         return direct
