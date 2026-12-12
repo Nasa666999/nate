@@ -614,6 +614,8 @@ Structured Text 区分六组词表、双引号与单引号字面、跨行注释�
 
 CoffeeScript 识别跨行三引号字符串、三井号注释与扩展正则。D 在嵌套深度归零后结束 `/+ +/` 注释，并区分反引号和 `r"`、`x"` 字面。Perl 识别以 `=cut` 结束的 POD，Raku 识别 `=begin pod` 与 `=end pod` 包围的文档块。txt2tags 区分成对标题、反引号围栏、注释、选项及前后处理指令。跨行识别采用原物理行，字面和文档块内的括号不形成代码结构。
 
+HTML 和 XML 的源码高亮区分标签、属性、引号值、实体、注释、CDATA 和声明。跨行属性内的尖括号保留字面样式。HTML 对已识别的内嵌 JavaScript 使用脚本词法；数据脚本和引用外部脚本的正文沿原始文本显示。着色不会读取外部脚本或执行代码。
+
 Python 补全中的 `print`、`input`、`open`、`range`、`enumerate`、`len`、`map`、`filter` 和 `zip` 提供 Python 3.13 参数和返回说明。`input` 与 `range` 可切换两种签名。 [Python 内置函数](https://docs.python.org/3.13/library/functions.html) [range 类型](https://docs.python.org/3.13/library/stdtypes.html#range)
 
 JSON 与 JSON5 使用独立词法规则，属性、字符串、转义、数字、常量及非法词元分别呈现。JSON 按 [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html) 识别双引号字符串和严格十进制数字；JSON5 按 [JSON5 规范](https://spec.json5.org/) 另支持单引号、行与块注释、反斜杠续行、十六进制、带符号的 Infinity/NaN 及非引号属性名。JSON5 名称按 ECMAScript IdentifierName 类别使用随包固定的 Unicode 17.0.0 范围，转义后的码点同样验证；不随系统字符数据库变化。嵌套属性上下文与跨行字面状态随检查点传播，字符串和注释中的括号不参与代码折叠，也不与代码括号互相配对。词法着色不替代完整 JSON 文档校验。

@@ -18,7 +18,18 @@ enum HTMLScriptAttributes {
         guard range.count <= 65_536 else {
             return false
         }
-        let bytes = Array(tree.bytes(in: range))
+        return try allowsInline(tree.bytes(in: range), check: check)
+    }
+
+    /// 业务作用：让结构折叠与高亮以同一份开始标签原文判断嵌入 JavaScript 的资格。
+    /// 参数说明:
+    /// - bytes: 已确认的完整开始标签 UTF-8 字节。
+    /// - check: 当前扫描仍能继续的资格。
+    /// 返回：允许分析当前内嵌正文时为真。
+    static func allowsInline(_ bytes: [UInt8], check: () throws -> Void) throws -> Bool {
+        guard bytes.count <= 65_536 else {
+            return false
+        }
         var cursor = 7
         var type: String?
         var language: String?

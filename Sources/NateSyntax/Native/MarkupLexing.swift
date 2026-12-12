@@ -1,10 +1,10 @@
 import Foundation
 
-enum MarkupMode {
+enum MarkupMode: Equatable, Sendable {
     case data, less, bang, tag, comment, cdata, processing, declaration, raw
 }
 
-struct MarkupLexing {
+struct MarkupLexing: Equatable, Sendable {
     let dialect: MarkupDialect
     var mode = MarkupMode.data
     var tag: MarkupTag

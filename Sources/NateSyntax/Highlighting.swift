@@ -96,6 +96,7 @@ public struct SyntaxState: Sendable, Equatable {
     public var diagnostic: String?
     var supplementalLanguageBlock: SupplementalLanguageBlock?
     var supplementalDocumentBlock: SupplementalDocumentBlock?
+    var markupHighlight: MarkupHighlightState?
     var python = PythonLexicalState()
     var json = JSONLexicalState()
     var c = CLexicalState()
@@ -361,7 +362,7 @@ public struct SyntaxScanner: Sendable {
                 "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound", "hollywood",
                 "matlab", "inno", "nsis", "nim", "vhdl", "tcl", "verilog", "erlang", "caml", "sas",
                 "postscript", "haskell", "gdscript", "visualprolog", "baanc", "oscript", "cobol", "vb",
-                "fcST",
+                "fcST", "html", "xml",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer || NativeBasicLanguage(rawValue: language.id) != nil
@@ -439,6 +440,16 @@ public struct SyntaxScanner: Sendable {
                 keywords: keywords,
                 secondaryKeywords: secondaryKeywords,
                 rules: language.identifierRules,
+                snapshot: snapshot,
+                deadline: deadline,
+                state: &state
+            )
+        }
+        if language.id == "html" || language.id == "xml" {
+            return MarkupHighlighting.highlight(
+                text,
+                base: base,
+                language: language,
                 snapshot: snapshot,
                 deadline: deadline,
                 state: &state

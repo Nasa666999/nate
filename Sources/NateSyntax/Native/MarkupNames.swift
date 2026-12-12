@@ -1,7 +1,7 @@
 import Foundation
 import NateCore
 
-public enum MarkupDialect: Sendable {
+public enum MarkupDialect: Equatable, Sendable {
     case html
     case xml
 }

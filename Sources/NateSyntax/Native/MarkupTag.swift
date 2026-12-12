@@ -1,11 +1,11 @@
 import Foundation
 
-enum MarkupTagStage {
+enum MarkupTagStage: Equatable, Sendable {
     case name, beforeAttribute, attribute, afterAttribute, beforeValue, quoted, afterValue, unquoted,
         selfClosing
 }
 
-struct MarkupTag {
+struct MarkupTag: Equatable, Sendable {
     let dialect: MarkupDialect
     var closing = false
     var stage = MarkupTagStage.name
