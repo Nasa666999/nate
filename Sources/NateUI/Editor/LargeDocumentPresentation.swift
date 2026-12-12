@@ -80,7 +80,7 @@ extension EditorView {
         guard observedHighlightPause != paused else {
             return
         }
-        // 保留旧几何会让矩形把中性大文件样式或恢复的语法字体用作同一像素证据。
+        // 高亮暂停只改变可见样式和几何。用户明确发起的结构导航仍依赖同一正文及语言规则。
         observedHighlightPause = paused
         updateRectangleStyleIdentity()
         clearSyntaxPresentation()

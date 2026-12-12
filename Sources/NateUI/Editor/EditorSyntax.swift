@@ -196,17 +196,17 @@ extension EditorView {
 
     /// 业务作用：规则热更新与主题切换使旧高亮失效，正文仍保留原修订。
     /// 参数说明: 无。
-    /// 返回：取消旧任务并清空呈现缓存。
+    /// 返回：撤销旧语法呈现及共享结构分析，按有效规则刷新当前视图。
     public func invalidateSyntax() {
+        invalidateBracketAnalysis()
         clearSyntaxPresentation()
         refresh()
     }
 
     /// 业务作用：撤销旧语法计算和投影，可在当前视图刷新中安全改用中性字形。
     /// 参数说明: 无。
-    /// 返回：源样式页、待发布任务与旧几何证据失效，后续显示由调用者刷新。
+    /// 返回：取消样式任务并清空词法呈现缓存，独立的显式结构请求保持原有凭据。
     func clearSyntaxPresentation() {
-        invalidateBracketAnalysis()
         syntaxTask?.cancel()
         syntaxGeneration = UUID()
         syntaxLanguage = ""
