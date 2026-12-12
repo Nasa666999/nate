@@ -97,13 +97,20 @@ public struct LanguageRegistry: Sendable {
             [LanguageDefinition].self,
             from: Data(contentsOf: directory.appendingPathComponent("registry.json"))
         )
-        if let markup = loaded.firstIndex(where: { $0.id == "html" }),
-            let script = loaded.first(where: { $0.id == "javascript.js" })
-        {
-            loaded[markup].embeddedScriptRules = ScriptRules(
+        if let script = loaded.first(where: { $0.id == "javascript.js" }) {
+            let rules = ScriptRules(
                 language: script,
                 deadline: ContinuousClock.now.advanced(by: .seconds(5))
             )
+            for index in loaded.indices
+            where ["html", "php", "jsp", "asp", "javascript"].contains(loaded[index].id) {
+                loaded[index].embeddedScriptRules = rules
+            }
+        }
+        if let jsp = loaded.firstIndex(where: { $0.id == "jsp" }),
+            let java = loaded.first(where: { $0.id == "java" })
+        {
+            loaded[jsp].keywords = java.keywords
         }
         languages = loaded
     }

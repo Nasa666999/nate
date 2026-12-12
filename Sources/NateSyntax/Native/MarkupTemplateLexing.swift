@@ -1,0 +1,148 @@
+import NateCore
+
+struct MarkupTemplateLexing: Equatable, Sendable {
+    enum Style {
+        case plain, delimiter, keyword, number, operation, string, comment
+    }
+
+    private enum Mode: Equatable, Sendable {
+        case code, lineComment, blockComment, serverComment, quoted(UInt8)
+    }
+
+    let language: String
+    private var mode: Mode
+
+    /// 业务作用：只在宿主标记正文的真实服务器定界符处开启对应语言范围。
+    /// 参数说明:
+    /// - bytes: 当前原始 UTF-8。
+    /// - start: 标记正文的候选左尖括号位置。
+    /// - language: 用户实际选定的文件语言。
+    /// 返回：当前模板状态与其开端的排他边界，无法证明时由宿主标记解释。
+    static func opening(in bytes: [UInt8], at start: Int, language: String) -> (Self, Int)? {
+        if language == "php" {
+            if matches([60, 63, 61], in: bytes, at: start) {
+                return (Self(language: language, mode: .code), start + 3)
+            }
+            let end = start + 5
+            if end <= bytes.count,
+                bytes[start..<end].map(NativeBasicCharacters.lowercase).elementsEqual("<?php".utf8),
+                end == bytes.count || MarkupTag.whitespace(bytes[end])
+            {
+                return (Self(language: language, mode: .code), end)
+            }
+        }
+        else if (language == "jsp" || language == "asp"), matches([60, 37], in: bytes, at: start) {
+            if language == "jsp", matches([60, 37, 45, 45], in: bytes, at: start) {
+                return (Self(language: language, mode: .serverComment), start + 4)
+            }
+            let end = start + 2
+            let inline = end < bytes.count && [33, 61, 64].contains(bytes[end])
+            return (Self(language: language, mode: .code), end + (inline ? 1 : 0))
+        }
+        return nil
+    }
+
+    /// 业务作用：以真实字符串和注释状态保护模板闭合，服务器语言的正文不冒充宿主标签。
+    /// 参数说明:
+    /// - bytes: 当前显示片段的固定原文。
+    /// - start: 扫描器的下一个原始字节。
+    /// - keywords: 当前语言规则确认的关键字。
+    /// - budget: 模板与宿主标记共用的工作额度。
+    /// 返回：完整样式范围及是否重新开放宿主标记扫描。
+    mutating func read(
+        in bytes: [UInt8],
+        at start: Int,
+        keywords: Set<String>,
+        budget: inout ANSILexingBudget
+    ) throws -> (end: Int, style: Style, closed: Bool) {
+        let byte = bytes[start]
+        let close: [UInt8] = language == "php" ? [63, 62] : [37, 62]
+        switch mode {
+        case .serverComment:
+            if Self.matches([45, 45, 37, 62], in: bytes, at: start) {
+                return (start + 4, .delimiter, true)
+            }
+            return (start + 1, .comment, false)
+        case .blockComment:
+            if Self.matches([42, 47], in: bytes, at: start) {
+                mode = .code
+                return (start + 2, .comment, false)
+            }
+            return (start + 1, .comment, false)
+        case .quoted(let quote):
+            if language == "asp", byte == quote, start + 1 < bytes.count, bytes[start + 1] == quote {
+                return (start + 2, .string, false)
+            }
+            if byte == quote {
+                mode = .code
+            }
+            else if byte == 92, language != "asp", start + 1 < bytes.count {
+                // 反斜杠后的非 ASCII 标量以完整边界继续着色，下一字节仍在同一字符串状态。
+                return (start + 2, .string, false)
+            }
+            return (start + 1, .string, false)
+        case .lineComment:
+            if Self.matches(close, in: bytes, at: start) {
+                return (start + close.count, .delimiter, true)
+            }
+            if byte == 10 || byte == 13 {
+                mode = .code
+            }
+            return (start + 1, .comment, false)
+        case .code:
+            break
+        }
+        if Self.matches(close, in: bytes, at: start) {
+            return (start + close.count, .delimiter, true)
+        }
+        if language == "asp", byte == 39 {
+            mode = .lineComment
+            return (start + 1, .comment, false)
+        }
+        if language != "asp", Self.matches([47, 42], in: bytes, at: start) {
+            mode = .blockComment
+            return (start + 2, .comment, false)
+        }
+        if language != "asp", Self.matches([47, 47], in: bytes, at: start) {
+            mode = .lineComment
+            return (start + 2, .comment, false)
+        }
+        if language == "php", byte == 35, !Self.matches([35, 91], in: bytes, at: start) {
+            mode = .lineComment
+            return (start + 1, .comment, false)
+        }
+        if byte == 34 || byte == 39 || language == "php" && byte == 96 {
+            mode = .quoted(byte)
+            return (start + 1, .string, false)
+        }
+        if (48...57).contains(byte) {
+            var end = start + 1
+            while end < bytes.count, (48...57).contains(bytes[end]) || bytes[end] == 46 || bytes[end] == 95 {
+                try budget.consume()
+                end += 1
+            }
+            return (end, .number, false)
+        }
+        if SyntaxEngine.isWord(byte) || byte == 36 {
+            var end = start + 1
+            while end < bytes.count, SyntaxEngine.isWord(bytes[end]) || (48...57).contains(bytes[end]) {
+                try budget.consume()
+                end += 1
+            }
+            let name = String(decoding: bytes[start..<end], as: UTF8.self)
+            let keyword = keywords.contains(name) || language != "jsp" && keywords.contains(name.lowercased())
+            return (end, keyword ? .keyword : .plain, false)
+        }
+        return (start + 1, MarkupTag.whitespace(byte) ? .plain : .operation, false)
+    }
+
+    /// 业务作用：只以完整原字节认定模板分隔符，禁止跨片段猜测结束。
+    /// 参数说明:
+    /// - marker: 所属模板的实际定界符。
+    /// - bytes: 当前已取得的原文。
+    /// - offset: 当前候选起点。
+    /// 返回：完整记号位于当前片段且相等时为真。
+    private static func matches(_ marker: [UInt8], in bytes: [UInt8], at offset: Int) -> Bool {
+        marker.count <= bytes.count - offset && bytes[offset..<(offset + marker.count)].elementsEqual(marker)
+    }
+}

@@ -6,16 +6,19 @@ struct MarkupHighlightState: Equatable, Sendable {
     let source: UUID?
     let document: UUID?
     let revision: UInt64?
+    let language: String
     var nextOffset = 0
     var opener: Int?
     var scriptOrigin: Int?
     var script = CLexicalState()
+    var template: MarkupTemplateLexing?
 }
 
 enum MarkupHighlighting {
     private enum Paint: UInt8 {
         case plain, tag, attribute = 3, doubleQuote = 6, singleQuote, comment = 9, entity, processing = 12
         case cdata = 17, attributeValue = 19, declaration = 21
+        case templateKeyword = 40, templateNumber, templateOperation, templateString, templateComment
 
         /// 业务作用：把属性、声明和正文实体映射到编辑器主题，保持字面和注释的结构隔离。
         /// 参数说明: 无。
@@ -24,9 +27,11 @@ enum MarkupHighlighting {
             switch self {
             case .plain: return .text
             case .tag, .processing, .declaration: return .tag
-            case .attribute: return .keyword
-            case .comment: return .comment
-            case .doubleQuote, .singleQuote, .attributeValue, .entity, .cdata: return .string
+            case .attribute, .templateKeyword: return .keyword
+            case .comment, .templateComment: return .comment
+            case .templateNumber: return .number
+            case .templateOperation: return .punctuation
+            case .doubleQuote, .singleQuote, .attributeValue, .entity, .cdata, .templateString: return .string
             }
         }
     }
@@ -36,6 +41,7 @@ enum MarkupHighlighting {
     /// - text: 当前显示片段，保留实际 UTF-8 字节。
     /// - base: 原文中此片段的起点。
     /// - language: 当前标记方言及可用的脚本词法资源。
+    /// - keywords: 从当前服务器语言资源确认的关键字。
     /// - snapshot: 固定原文及修订，用于复验跨行标签和传播状态。
     /// - deadline: 本次显示任务的共同截止。
     /// - state: 本次显示通道持有的同源检查点。
@@ -44,6 +50,7 @@ enum MarkupHighlighting {
         _ text: String,
         base: Int,
         language: LanguageDefinition,
+        keywords: Set<String>,
         snapshot: DocumentSnapshot?,
         deadline: ContinuousClock.Instant,
         state: inout SyntaxState
@@ -58,13 +65,14 @@ enum MarkupHighlighting {
                 lexer: MarkupLexing(dialect: dialect),
                 source: snapshot?.text.sourceIdentity,
                 document: snapshot?.id,
-                revision: snapshot?.revision
+                revision: snapshot?.revision,
+                language: language.id
             )
         do {
             guard text.utf8.count <= 1_048_576, base == checkpoint.nextOffset,
                 base <= Int.max - text.utf8.count, checkpoint.lexer.dialect == dialect,
                 checkpoint.source == snapshot?.text.sourceIdentity, checkpoint.document == snapshot?.id,
-                checkpoint.revision == snapshot?.revision
+                checkpoint.revision == snapshot?.revision, checkpoint.language == language.id
             else {
                 throw NateError.message("标记高亮需要同源连续片段，单个片段最多 1 MiB。")
             }
@@ -82,6 +90,7 @@ enum MarkupHighlighting {
                 bytes,
                 base: base,
                 language: language,
+                keywords: keywords,
                 snapshot: snapshot,
                 checkpoint: &checkpoint,
                 budget: &budget
@@ -102,6 +111,7 @@ enum MarkupHighlighting {
     /// - bytes: 已验证的连续原字节。
     /// - base: 原文绝对起点。
     /// - language: 当前方言及脚本资源。
+    /// - keywords: 服务器端代码可用的完整词表。
     /// - snapshot: 已确认的源正文。
     /// - checkpoint: 同一文档先前片段留下的标记及脚本状态。
     /// - budget: 整个片段共同的扫描预算。
@@ -110,6 +120,7 @@ enum MarkupHighlighting {
         _ bytes: [UInt8],
         base: Int,
         language: LanguageDefinition,
+        keywords: Set<String>,
         snapshot: DocumentSnapshot?,
         checkpoint: inout MarkupHighlightState,
         budget: inout ANSILexingBudget
@@ -121,8 +132,41 @@ enum MarkupHighlighting {
         var cursor = 0
         while cursor < bytes.count {
             try budget.consume()
+            if var template = checkpoint.template {
+                let span = try template.read(in: bytes, at: cursor, keywords: keywords, budget: &budget)
+                let color: Paint
+                switch span.style {
+                case .delimiter: color = .processing
+                case .keyword: color = .templateKeyword
+                case .number: color = .templateNumber
+                case .operation: color = .templateOperation
+                case .string: color = .templateString
+                case .comment: color = .templateComment
+                case .plain: color = .plain
+                }
+                for index in cursor..<span.end {
+                    paints[index] = color
+                }
+                checkpoint.template = span.closed ? nil : template
+                cursor = span.end
+                continue
+            }
             let mode = checkpoint.lexer.mode
             let byte = bytes[cursor]
+            if mode == .data, byte == 60,
+                let (template, end) = MarkupTemplateLexing.opening(
+                    in: bytes,
+                    at: cursor,
+                    language: language.id
+                )
+            {
+                for index in cursor..<end {
+                    paints[index] = .processing
+                }
+                checkpoint.template = template
+                cursor = end
+                continue
+            }
             let closesRaw = mode == .raw && rawEnd(at: cursor, bytes: bytes, lexer: checkpoint.lexer)
             rawTag = rawTag || closesRaw
             if mode == .raw, checkpoint.scriptOrigin != nil, !rawTag, !checkpoint.lexer.rawClosing {

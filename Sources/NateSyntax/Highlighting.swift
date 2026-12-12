@@ -362,7 +362,7 @@ public struct SyntaxScanner: Sendable {
                 "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound", "hollywood",
                 "matlab", "inno", "nsis", "nim", "vhdl", "tcl", "verilog", "erlang", "caml", "sas",
                 "postscript", "haskell", "gdscript", "visualprolog", "baanc", "oscript", "cobol", "vb",
-                "fcST", "html", "xml",
+                "fcST", "html", "xml", "php", "jsp", "asp", "javascript",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer || NativeBasicLanguage(rawValue: language.id) != nil
@@ -445,12 +445,24 @@ public struct SyntaxScanner: Sendable {
                 state: &state
             )
         }
-        if language.id == "html" || language.id == "xml" {
+        if ["html", "xml", "php", "jsp", "asp"].contains(language.id) {
             return MarkupHighlighting.highlight(
                 text,
                 base: base,
                 language: language,
+                keywords: keywords,
                 snapshot: snapshot,
+                deadline: deadline,
+                state: &state
+            )
+        }
+        if language.id == "javascript" {
+            return ScriptLexing.highlight(
+                text,
+                base: base,
+                language: "javascript.js",
+                snapshot: snapshot,
+                rules: language.embeddedScriptRules,
                 deadline: deadline,
                 state: &state
             )

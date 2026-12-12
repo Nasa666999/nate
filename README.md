@@ -616,6 +616,8 @@ CoffeeScript 识别跨行三引号字符串、三井号注释与扩展正则。D
 
 HTML 和 XML 的源码高亮区分标签、属性、引号值、实体、注释、CDATA 和声明。跨行属性内的尖括号保留字面样式。HTML 对已识别的内嵌 JavaScript 使用脚本词法；数据脚本和引用外部脚本的正文沿原始文本显示。着色不会读取外部脚本或执行代码。
 
+PHP、JSP、ASP 的源码高亮区分宿主标记和明确的服务器端代码段。常见引号、注释、数字、关键字及模板边界各自呈现，代码段中的比较符号保持其原词法类别。嵌入 JavaScript 模式也可直接选择使用。
+
 Python 补全中的 `print`、`input`、`open`、`range`、`enumerate`、`len`、`map`、`filter` 和 `zip` 提供 Python 3.13 参数和返回说明。`input` 与 `range` 可切换两种签名。 [Python 内置函数](https://docs.python.org/3.13/library/functions.html) [range 类型](https://docs.python.org/3.13/library/stdtypes.html#range)
 
 JSON 与 JSON5 使用独立词法规则，属性、字符串、转义、数字、常量及非法词元分别呈现。JSON 按 [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html) 识别双引号字符串和严格十进制数字；JSON5 按 [JSON5 规范](https://spec.json5.org/) 另支持单引号、行与块注释、反斜杠续行、十六进制、带符号的 Infinity/NaN 及非引号属性名。JSON5 名称按 ECMAScript IdentifierName 类别使用随包固定的 Unicode 17.0.0 范围，转义后的码点同样验证；不随系统字符数据库变化。嵌套属性上下文与跨行字面状态随检查点传播，字符串和注释中的括号不参与代码折叠，也不与代码括号互相配对。词法着色不替代完整 JSON 文档校验。
