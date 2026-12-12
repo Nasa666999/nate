@@ -3,10 +3,11 @@ import NateCore
 struct MarkupTemplateLexing: Equatable, Sendable {
     enum Style {
         case plain, delimiter, keyword, number, operation, string, comment
+        case phpHeredoc, phpNowdoc, phpStringVariable, phpComplexVariable
     }
 
     private enum Mode: Equatable, Sendable {
-        case code, lineComment, blockComment, serverComment, quoted(UInt8)
+        case code, lineComment, blockComment, serverComment, quoted(UInt8), phpDocument(PHPDocumentString)
     }
 
     let language: String
@@ -58,6 +59,11 @@ struct MarkupTemplateLexing: Equatable, Sendable {
         let byte = bytes[start]
         let close: [UInt8] = language == "php" ? [63, 62] : [37, 62]
         switch mode {
+        case .phpDocument(var literal):
+            let span = try literal.read(in: bytes, at: start, budget: &budget)
+            // PHP 结束标记在文档字符串内没有作用，确认同名行首定界符后才恢复 PHP 代码。
+            mode = span.finished ? .code : .phpDocument(literal)
+            return (span.end, span.style, false)
         case .serverComment:
             if Self.matches([45, 45, 37, 62], in: bytes, at: start) {
                 return (start + 4, .delimiter, true)
@@ -94,6 +100,12 @@ struct MarkupTemplateLexing: Equatable, Sendable {
         }
         if Self.matches(close, in: bytes, at: start) {
             return (start + close.count, .delimiter, true)
+        }
+        if language == "php", Self.matches([60, 60, 60], in: bytes, at: start),
+            let (literal, end) = try PHPDocumentString.open(in: bytes, after: start + 3, budget: &budget)
+        {
+            mode = .phpDocument(literal)
+            return (end, literal.style, false)
         }
         if language == "asp", byte == 39 {
             mode = .lineComment
@@ -144,5 +156,122 @@ struct MarkupTemplateLexing: Equatable, Sendable {
     /// 返回：完整记号位于当前片段且相等时为真。
     private static func matches(_ marker: [UInt8], in bytes: [UInt8], at offset: Int) -> Bool {
         marker.count <= bytes.count - offset && bytes[offset..<(offset + marker.count)].elementsEqual(marker)
+    }
+}
+
+private struct PHPDocumentString: Equatable, Sendable {
+    let delimiter: [UInt8]
+    let style: MarkupTemplateLexing.Style
+    private var atLineStart = false
+    private var complexVariable = false
+
+    /// 业务作用：只在 PHP 代码中确认带物理换行的 heredoc 或 nowdoc 引用，引用名比较保留原字节。
+    /// 参数说明:
+    /// - bytes: 当前位置所属的原文片段。
+    /// - start: 三个左尖括号后的原字节偏移。
+    /// - budget: 宿主标记和模板共用的扫描额度。
+    /// 返回：完整引用名、正文样式及开端结束位置，未闭合或格式不符时为空。
+    static func open(
+        in bytes: [UInt8],
+        after start: Int,
+        budget: inout ANSILexingBudget
+    ) throws -> (Self, Int)? {
+        var end = start
+        while end < bytes.count, bytes[end] == 32 || bytes[end] == 9 {
+            try budget.consume()
+            end += 1
+        }
+        guard end < bytes.count else {
+            return nil
+        }
+        let quote = bytes[end] == 34 || bytes[end] == 39 ? bytes[end] : nil
+        if quote != nil {
+            end += 1
+        }
+        guard end < bytes.count, SyntaxEngine.isWord(bytes[end]) else {
+            return nil
+        }
+        let nameStart = end
+        end += 1
+        while end < bytes.count, isIdentifierByte(bytes[end]) {
+            try budget.consume()
+            end += 1
+        }
+        let name = bytes[nameStart..<end]
+        if let quote {
+            guard end < bytes.count, bytes[end] == quote else {
+                return nil
+            }
+            end += 1
+        }
+        guard end < bytes.count, bytes[end] == 13 || bytes[end] == 10 else {
+            return nil
+        }
+        return (Self(delimiter: Array(name), style: quote == 39 ? .phpNowdoc : .phpHeredoc), end)
+    }
+
+    /// 业务作用：文档字符串只在物理行首的完整引用名结束，内容中的宿主关闭标记始终属于字面。
+    /// 参数说明:
+    /// - bytes: 当前连续原文。
+    /// - start: 下一个未处理的原字节。
+    /// - budget: 当前任务的共同扫描额度。
+    /// 返回：完整字节区间的样式，以及是否在该位置恢复 PHP 普通扫描。
+    mutating func read(
+        in bytes: [UInt8],
+        at start: Int,
+        budget: inout ANSILexingBudget
+    ) throws -> (end: Int, style: MarkupTemplateLexing.Style, finished: Bool) {
+        let byte = bytes[start]
+        let next = start + 1
+        if complexVariable {
+            complexVariable = byte != 125
+            return (next, .phpComplexVariable, false)
+        }
+        if byte == 13 || byte == 10 {
+            atLineStart = true
+            return (next, style, false)
+        }
+        if atLineStart {
+            if byte == 32 || byte == 9 {
+                return (next, style, false)
+            }
+            atLineStart = false
+            let end = start + delimiter.count
+            if end <= bytes.count, (end == bytes.count || !Self.isIdentifierByte(bytes[end])),
+                bytes[start..<end].elementsEqual(delimiter)
+            {
+                return (end, style, true)
+            }
+        }
+        guard style == .phpHeredoc, next < bytes.count else {
+            return (next, style, false)
+        }
+        let following = bytes[next]
+        if byte == 92, following == 36 || following == 123 {
+            return (next + 1, style, false)
+        }
+        if (byte == 123 && following == 36 || byte == 36 && following == 123),
+            next + 1 < bytes.count, SyntaxEngine.isWord(bytes[next + 1])
+        {
+            complexVariable = true
+            return (next + 1, .phpComplexVariable, false)
+        }
+        if byte == 36, SyntaxEngine.isWord(following) {
+            var end = next + 1
+            while end < bytes.count, Self.isIdentifierByte(bytes[end]) {
+                try budget.consume()
+                end += 1
+            }
+            return (end, .phpStringVariable, false)
+        }
+        return (next, style, false)
+    }
+
+    /// 业务作用：完整结束名不能截取更长 PHP 标识符的前缀。
+    /// 参数说明:
+    /// - byte: 紧随已确认证据的原字节。
+    /// 返回：仍可属于同一标识符时为真。
+    private static func isIdentifierByte(_ byte: UInt8) -> Bool {
+        SyntaxEngine.isWord(byte) || (48...57).contains(byte)
     }
 }

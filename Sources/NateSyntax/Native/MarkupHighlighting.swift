@@ -19,6 +19,7 @@ enum MarkupHighlighting {
         case plain, tag, attribute = 3, doubleQuote = 6, singleQuote, comment = 9, entity, processing = 12
         case cdata = 17, attributeValue = 19, declaration = 21
         case templateKeyword = 40, templateNumber, templateOperation, templateString, templateComment
+        case phpComplexVariable = 104, phpHeredoc = 119, phpNowdoc = 120, phpStringVariable = 126
 
         /// 业务作用：把属性、声明和正文实体映射到编辑器主题，保持字面和注释的结构隔离。
         /// 参数说明: 无。
@@ -32,6 +33,7 @@ enum MarkupHighlighting {
             case .templateNumber: return .number
             case .templateOperation: return .punctuation
             case .doubleQuote, .singleQuote, .attributeValue, .entity, .cdata, .templateString: return .string
+            case .phpHeredoc, .phpNowdoc, .phpStringVariable, .phpComplexVariable: return .string
             }
         }
     }
@@ -141,6 +143,10 @@ enum MarkupHighlighting {
                 case .number: color = .templateNumber
                 case .operation: color = .templateOperation
                 case .string: color = .templateString
+                case .phpHeredoc: color = .phpHeredoc
+                case .phpNowdoc: color = .phpNowdoc
+                case .phpStringVariable: color = .phpStringVariable
+                case .phpComplexVariable: color = .phpComplexVariable
                 case .comment: color = .templateComment
                 case .plain: color = .plain
                 }
@@ -268,7 +274,8 @@ enum MarkupHighlighting {
                     SyntaxToken(
                         range: ByteRange(base + start, base + end),
                         kind: paint.kind,
-                        lexicalStyle: language.id + ":" + String(paint.rawValue)
+                        lexicalStyle: language.id + ":" + String(paint.rawValue),
+                        nativeStyle: paint.rawValue >= 104 ? paint.rawValue : nil
                     )
                 )
             }

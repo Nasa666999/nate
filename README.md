@@ -620,6 +620,8 @@ HTML 和 XML 的源码高亮区分标签、属性、引号值、实体、注释�
 
 PHP、JSP、ASP 的源码高亮区分宿主标记和明确的服务器端代码段。常见引号、注释、数字、关键字及模板边界各自呈现，代码段中的比较符号保持其原词法类别。嵌入 JavaScript 模式也可直接选择使用。
 
+PHP 的 heredoc 和 nowdoc 跨物理行保留各自的字面样式。带缩进的同名结束标记恢复 PHP 代码，字符串里的 `?>` 和 HTML 形状保持为字面文本。heredoc 区分变量插值，nowdoc 保留原样。 [PHP 字符串说明](https://www.php.net/manual/en/language.types.string.php)
+
 “语言 → 编辑当前语言关键字”可为支持的内置词组添加关键词。每行填写词表名和一个词，用 Tab 分隔。清空后保存可恢复随包词表。设置单独保存并用于后续启动，所有已打开视图在保存后使用新词表。“语言 → 查看语言能力”按语言显示高亮、折叠、补全、函数列表与可编辑的词组。
 
 Python 补全中的 `print`、`input`、`open`、`range`、`enumerate`、`len`、`map`、`filter` 和 `zip` 提供 Python 3.13 参数和返回说明。`input` 与 `range` 可切换两种签名。 [Python 内置函数](https://docs.python.org/3.13/library/functions.html) [range 类型](https://docs.python.org/3.13/library/stdtypes.html#range)
