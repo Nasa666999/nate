@@ -131,6 +131,21 @@ struct MacroPlaybackProof {
         return true
     }
 
+    /// 业务作用：承接同一文件搜索同步展示结果时造成的排版变化，保持原宏正文和焦点资格。
+    /// 参数说明:
+    /// - application: 持有原编辑器及真实键盘焦点的应用。
+    /// 返回：只在原选择、正文与跟踪状态仍一致时登记排版撤销的剪贴板代次。
+    mutating func acceptFileSearchPresentation(_ application: ApplicationController) -> Bool {
+        var published = self
+        // 结果停靠可能改变可用宽度并取消该视图的剪贴板操作，只有同步呈现期间能承接这次变化。
+        published.clipboard = editor.clipboardOperationGeneration
+        guard published.matches(application) else {
+            return false
+        }
+        self = published
+        return true
+    }
+
     /// 业务作用：检验原分屏及同步开关在其它异步步骤执行期间仍有当前权限。
     /// 参数说明: 无。
     /// 返回：正在跟踪的窗口同步代次仍然一致，或当前宏无需同步证据时为真。

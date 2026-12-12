@@ -97,7 +97,8 @@ extension ApplicationController {
                     MacroFileSearchScope.Project(
                         index: $0.index,
                         path: $0.definitionPath,
-                        unsavedIdentity: $0.definitionPath == nil ? projectPanelStates[$0.index].generation : nil
+                        unsavedIdentity: $0.definitionPath == nil
+                            ? projectPanelStates[$0.index].generation : nil
                     )
                 },
                 filters: filters
@@ -110,11 +111,13 @@ extension ApplicationController {
     /// 参数说明:
     /// - source: 固定目录或尚未解释的项目定义快照。
     /// - filters: 当前完整文件名过滤条件。
+    /// - acceptConfirmation: 宏由本次卷访问确认框返回时重新取得原正文焦点。
     /// - current: 原面板、定义和输入是否仍然有效。
     /// 返回：已授权的完整读取集合；取消、失权或非法范围不产生文件探测和读取。
     func authorizeFileSearchSource(
         _ source: FileSearchSource,
         filters: String,
+        acceptConfirmation: (@MainActor () -> Bool)? = nil,
         current: @escaping @MainActor () -> Bool
     ) async throws -> FileSearchSource {
         guard case .projectReferences(let captures) = source else {
@@ -147,7 +150,7 @@ extension ApplicationController {
             alert.addButton(withTitle: "取消搜索")
             // 卷访问的资格仅属于本次完整固定范围，嵌套事件循环之后必须重新验证所有定义。
             let choice = alert.runModal()
-            guard current(), !Task.isCancelled else {
+            guard acceptConfirmation?() != false, current(), !Task.isCancelled else {
                 throw CancellationError()
             }
             if choice == .alertFirstButtonReturn {

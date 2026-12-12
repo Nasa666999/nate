@@ -14,6 +14,7 @@ extension ApplicationController {
     /// - replacing: 是否在预览确认后执行文件修改。
     /// - recordingScope: 原入口可供录制的完整文件集合说明。
     /// - didEdit: 播放者可接收成功发布的缓冲区事务，继续复验下一目标。
+    /// - acceptConfirmation: 宏由自身确认框返回时重新取得正文焦点。
     /// - completion: 请求真实结束时返回是否完整执行。
     /// - current: 当前输入和来源定义是否仍拥有本次发布与后续文件执行权限。
     /// 返回：完整搜索结果或逐文件真实完成清单，失效范围不能继续发布新结果或开始后续文件。
@@ -24,6 +25,7 @@ extension ApplicationController {
         replacing: Bool,
         recordingScope: MacroFileSearchScope? = nil,
         didEdit: (@MainActor (WorkspaceDocument) -> Void)? = nil,
+        acceptConfirmation: (@MainActor () -> Bool)? = nil,
         completion: (@MainActor (Bool) -> Void)? = nil,
         current: @escaping @MainActor () -> Bool
     ) {
@@ -82,6 +84,7 @@ extension ApplicationController {
                 let source = try await self.authorizeFileSearchSource(
                     source,
                     filters: filters,
+                    acceptConfirmation: acceptConfirmation,
                     current: current
                 )
                 // 定义解析和位置确认都可能等待，新条件接管后不能继续把旧集合交给文件读取。
@@ -132,6 +135,11 @@ extension ApplicationController {
                     alert.addButton(withTitle: "取消")
                     guard alert.runModal() == .alertFirstButtonReturn else {
                         self.findWindow?.feedback.stringValue = "已取消，文件未修改。"
+                        return
+                    }
+                    // 明确同意后仍须取回同一正文的键盘路径，旧权威不能沿切换后的窗口执行。
+                    guard acceptConfirmation?() != false else {
+                        self.findWindow?.feedback.stringValue = "条件已改变，原计划未执行。"
                         return
                     }
                 }
@@ -259,6 +267,11 @@ extension ApplicationController {
                 if output.isEmpty && (replacing || files.isEmpty) {
                     output.append(unmapped > 0 ? "当前查询的 UTF-16 命中无法无损定位，请调整表达式。" : "当前查询没有匹配。")
                 }
+                // 同步展示结果会调整编辑区，完整性须按展示前的控制证据与实际文件完成数确认。
+                let executionComplete =
+                    !Task.isCancelled && current() && failures.isEmpty && unmapped == 0
+                    && (replacing
+                        ? completedFiles == plans.count && unconfirmedFiles == 0 : files.count == plans.count)
                 var removed = 0
                 if replacing {
                     self.mainWindow?.showResults(output.joined(separator: "\n"))
@@ -302,10 +315,7 @@ extension ApplicationController {
                 }
                 self.mainWindow?.editor.refresh()
                 self.refreshUI()
-                complete =
-                    !Task.isCancelled && current() && failures.isEmpty && unmapped == 0
-                    && (replacing
-                        ? completedFiles == plans.count && unconfirmedFiles == 0 : files.count == plans.count)
+                complete = executionComplete
                 if complete, let recording, let recordingScope {
                     self.recordFileSearch(
                         recordingScope,

@@ -49,7 +49,7 @@ extension ApplicationController {
     func playFileSearchMacro(
         _ action: MacroSearchAction,
         scope: MacroFileSearchScope,
-        proof: MacroPlaybackProof
+        proof: inout MacroPlaybackProof
     )
         async -> Bool
     {
@@ -98,26 +98,37 @@ extension ApplicationController {
         let inputs = SearchRequestInput(findWindow)
         var expected = proof
         var completed = false
+        let currentRequest: @MainActor () -> Bool = { [weak self] in
+            guard let self else {
+                return false
+            }
+            return !self.closing && self.macroPlaying && self.macroPlayback.generation == generation
+                && self.queryGeneration == request && inputs.matches(self.findWindow)
+                && zip(panels, generations).allSatisfy { index, identity in
+                    self.projectPanelStates[index].generation == identity
+                        && self.projectPanelStates[index].operation == nil
+                }
+        }
         searchFiles(
             source: source,
             filters: scope.filters,
             options: action.options,
             replacing: action.command == .replaceFiles || action.command == .replaceProjects,
             didEdit: { document in
-                if document === proof.document {
+                if document === expected.document {
+                    // 正文事务已经发布，先同步同一视图的原选区投影再记录允许继续的代次。
+                    expected.editor.refresh()
                     expected.advance()
                 }
             },
-            completion: { completed = $0 },
+            acceptConfirmation: {
+                currentRequest() && expected.acceptSearchConfirmation(self)
+            },
+            completion: { success in
+                completed = success && currentRequest() && expected.acceptFileSearchPresentation(self)
+            },
             current: {
-                // 原生确认窗口会短暂持有键盘焦点。只允许此前同一文档、选区及项目范围，确认后仍需逐文件复验。
-                !self.closing && self.macroPlaying && self.macroPlayback.generation == generation
-                    && self.queryGeneration == request && inputs.matches(self.findWindow)
-                    && expected.matchesFileSearch(self)
-                    && zip(panels, generations).allSatisfy { index, identity in
-                        self.projectPanelStates[index].generation == identity
-                            && self.projectPanelStates[index].operation == nil
-                    }
+                currentRequest() && expected.matches(self)
             }
         )
         guard let task = searchTask else {
@@ -128,11 +139,12 @@ extension ApplicationController {
         } onCancel: {
             task.cancel()
         }
-        guard completed, queryGeneration == request, macroPlayback.generation == generation, !Task.isCancelled
+        guard completed, currentRequest(), expected.matches(self)
         else {
             proof.window.status.stringValue = "宏已停止：文件搜索或替换未完整执行，请查看搜索结果与文件任务。"
             return false
         }
-        return expected.matchesFileSearch(self)
+        proof = expected
+        return true
     }
 }

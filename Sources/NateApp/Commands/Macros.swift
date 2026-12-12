@@ -255,7 +255,7 @@ extension ApplicationController {
                 case .search(let search):
                     if let scope = search.fileScope {
                         searchContinuation = nil
-                        guard await playFileSearchMacro(search, scope: scope, proof: proof) else {
+                        guard await playFileSearchMacro(search, scope: scope, proof: &proof) else {
                             return
                         }
                     }
