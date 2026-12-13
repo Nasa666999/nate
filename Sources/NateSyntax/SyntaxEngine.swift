@@ -209,7 +209,8 @@ public enum SyntaxEngine {
                 emit(start, i, .text, style: "perl:12")
             }
             else if matches(language.lineComment, at: i) {
-                emit(i, bytes.count, .comment)
+                i = bytes.count
+                emit(start, i, .comment)
                 break
             }
             else if matches(language.blockStart, at: i), !language.blockEnd.isEmpty {

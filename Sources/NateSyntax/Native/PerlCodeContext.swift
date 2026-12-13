@@ -17,16 +17,20 @@ struct PerlCodeContext: Equatable, Sendable {
         case coreName
         case coreQualifier
         case useKeyword
+        case noKeyword
+        case featureImport(enables: Bool, hasArgument: Bool)
         case constantKeyword
         case constantName(Name)
         case packageKeyword
         case packageName(Name?)
         case packageQualifier(Name?)
         case subKeyword
-        case subName
-        case subQualifier
-        case subAttribute
-        case subAttributeName
+        case subNamePrefix(Name?)
+        case subQualifier(Name?)
+        case subName(Subroutine)
+        case subPrototypeStart
+        case subAttribute(Subroutine)
+        case subAttributeName(Subroutine)
         case controlHead
         case loopHead
         case loopVariable
@@ -46,9 +50,15 @@ struct PerlCodeContext: Equatable, Sendable {
         let closing: Tail
     }
 
-    private struct PackageScope: Equatable {
+    private struct LexicalScope: Equatable {
         let depth: Int
-        let previous: Name?
+        let package: Name?
+        let signaturesEnabled: Bool
+    }
+
+    private struct Subroutine: Equatable {
+        let name: Name?
+        var hasEmptyPrototype = false
     }
 
     private var tail: Tail = .statementStart
@@ -58,9 +68,11 @@ struct PerlCodeContext: Equatable, Sendable {
     private var markedBraces: [MarkedBrace] = []
     private static let rootPackage = Name("main".utf8)
     private var currentPackage: Name? = Self.rootPackage
-    private var packageScopes: [PackageScope] = []
+    private var signaturesEnabled = false
+    private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
     private var constants: Set<Name> = []
+    private var nullarySubroutines: Set<Name> = []
 
     /// 业务作用：确认可直接跟引用正文的语句块和打印句柄，保留普通值花括号的左移语义。
     /// 参数说明: 无。
@@ -92,13 +104,14 @@ struct PerlCodeContext: Equatable, Sendable {
             // 打印命令后的包名句柄结束于空白；紧接 :: 的名称仍属于同一限定名称。
             return forPrint && separated
         }
-        if case .packageQualifier = tail {
+        switch tail {
+        case .packageQualifier, .subQualifier, .subAttribute, .subAttributeName:
             return false
+        default:
+            return tail != .methodName && tail != .coreQualifier
+                && tail != .variableName && tail != .fileHandleName
+                && tail != .subKeyword && tail != .packageKeyword
         }
-        return tail != .methodName && tail != .coreQualifier
-            && tail != .variableName && tail != .fileHandleName
-            && tail != .subKeyword && tail != .packageKeyword
-            && tail != .subQualifier && tail != .subAttribute && tail != .subAttributeName
     }
 
     /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
@@ -109,7 +122,7 @@ struct PerlCodeContext: Equatable, Sendable {
         tail == .operand || tail == .indirectHandle && quoteSeparated
     }
 
-    /// 业务作用：沿已扫描的原始代码更新 Perl 续行语境，空白和注释不会改变上一词元的含义。
+    /// 业务作用：沿已扫描的原始代码更新 Perl 续行语境，并保留原型内有无正文的区别。
     /// 参数说明:
     /// - bytes: 当前物理片段的原字节。
     /// - start: 当前词元的起点。
@@ -118,8 +131,33 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
     mutating func consume(in bytes: [UInt8], from start: Int, to end: Int, token: SyntaxToken?) {
         let first = bytes[start]
-        if token?.kind == .comment || NativeBasicCharacters.isSpace(first) {
+        if token?.kind == .comment {
+            if tail == .subPrototypeStart {
+                tail = .other
+            }
             return
+        }
+        if NativeBasicCharacters.isSpace(first) {
+            return
+        }
+        if tail == .useKeyword,
+            let enabled = Self.versionEnablesSignatures(in: bytes, startingAt: start)
+        {
+            selectSignatures(enabled)
+            tail = .other
+            return
+        }
+        if case .featureImport(let enables, _) = tail {
+            if token?.kind == .string {
+                if Self.mentionsSignatures(in: bytes[start..<end], style: token?.nativeStyle) {
+                    selectSignatures(enables)
+                }
+                tail = .featureImport(enables: enables, hasArgument: true)
+                return
+            }
+            if first == 40 || first == 41 || first == 44 {
+                return
+            }
         }
         if case .packageName = tail,
             token?.kind == .number || first == 46 && end < bytes.count && (48...57).contains(bytes[end])
@@ -158,7 +196,8 @@ struct PerlCodeContext: Equatable, Sendable {
                 case .packageKeyword: tail = .packageQualifier(Self.rootPackage)
                 case .packageName(let name): tail = .packageQualifier(name)
                 case .coreName: tail = .coreQualifier
-                case .subKeyword, .subName: tail = .subQualifier
+                case .subKeyword: tail = .subQualifier(Self.rootPackage)
+                case .subNamePrefix(let prefix): tail = .subQualifier(prefix)
                 case .other, .statementStart, .statementEnd:
                     tail = .qualifiedName(Self.rootPackage, forPrint: false)
                 default:
@@ -211,11 +250,24 @@ struct PerlCodeContext: Equatable, Sendable {
             if let closing, markedParentheses.count < 4096 {
                 markedParentheses.append(MarkedParenthesis(depth: parenthesisDepth, closing: closing))
             }
-            tail = tail == .printCommand ? .printArguments : .other
+            if case .subName = tail {
+                tail = .subPrototypeStart
+            }
+            else {
+                tail = tail == .printCommand ? .printArguments : .other
+            }
         case 41:
             if let mark = markedParentheses.last, mark.depth == parenthesisDepth {
                 markedParentheses.removeLast()
-                tail = mark.closing
+                if tail == .subPrototypeStart, !signaturesEnabled,
+                    case .subName(var subroutine) = mark.closing
+                {
+                    subroutine.hasEmptyPrototype = true
+                    tail = .subName(subroutine)
+                }
+                else {
+                    tail = mark.closing
+                }
             }
             else {
                 tail = .operand
@@ -225,8 +277,8 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .operand
         case 58:
             switch tail {
-            case .subName, .subAttributeName:
-                tail = .subAttribute
+            case .subName(let subroutine), .subAttributeName(let subroutine):
+                tail = .subAttribute(subroutine)
             case .labelName:
                 tail = .statementStart
             default:
@@ -236,6 +288,10 @@ struct PerlCodeContext: Equatable, Sendable {
             if case .packageName(let name) = tail {
                 selectPackage(name)
             }
+            if tail == .featureImport(enables: false, hasArgument: false) {
+                selectSignatures(false)
+            }
+            _ = closeSubroutineHeader()
             tail = parenthesisDepth == 0 ? .statementStart : .other
         case 123:
             braceDepth += 1
@@ -246,8 +302,7 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             else {
                 endsStatement =
-                    tail == .controlBody || tail == .subName || tail == .subAttributeName
-                    || tail == .statementStart
+                    closeSubroutineHeader() || tail == .controlBody || tail == .statementStart
                     || tail == .statementEnd
             }
             // 稀疏记录有语法身份的开端；普通花括号仍推进深度，保持外层句柄和语句的配对。
@@ -256,10 +311,11 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             tail = endsStatement ? .statementStart : .other
         case 125:
-            // 包声明只作用于所属块；退出后，裸常量应查询外层的包。
-            if let scope = packageScopes.last, scope.depth == braceDepth {
-                currentPackage = scope.previous
-                packageScopes.removeLast()
+            // 包声明与签名开关只作用于所属块；退出后恢复外层名称及原型解析规则。
+            if let scope = lexicalScopes.last, scope.depth == braceDepth {
+                currentPackage = scope.package
+                signaturesEnabled = scope.signaturesEnabled
+                lexicalScopes.removeLast()
             }
             if let mark = markedBraces.last, mark.depth == braceDepth {
                 markedBraces.removeLast()
@@ -300,14 +356,136 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - name: 已识别的包名；超出名称预算时为空。
     /// 返回：切换当前包，同一深度的多次声明仍恢复到进入该块时的包。
     private mutating func selectPackage(_ name: Name?) {
-        if braceDepth > 0, packageScopes.last?.depth != braceDepth {
-            // 只保存首次进入该深度时的包，后续同层声明共用这一还原点。
-            guard packageScopes.count < 4096 else {
-                return
-            }
-            packageScopes.append(PackageScope(depth: braceDepth, previous: currentPackage))
+        if preserveScope() {
+            currentPackage = name
         }
-        currentPackage = name
+    }
+
+    /// 业务作用：只在当前词法块内更新签名规则，避免把空签名登记成空原型。
+    /// 参数说明:
+    /// - enabled: 当前声明要求启用子程序签名时为真。
+    /// 返回：记录后续子程序声明应使用的语法。
+    private mutating func selectSignatures(_ enabled: Bool) {
+        if enabled != signaturesEnabled, preserveScope() {
+            signaturesEnabled = enabled
+        }
+    }
+
+    /// 业务作用：为作用域内的首个包或语法变更保存外层状态。
+    /// 参数说明: 无。
+    /// 返回：变更可以安全应用时为真；超出保存预算时保留当前状态。
+    private mutating func preserveScope() -> Bool {
+        if braceDepth > 0, lexicalScopes.last?.depth != braceDepth {
+            // 同层多条声明都必须还原到进入该块时的状态。
+            guard lexicalScopes.count < 4096 else {
+                return false
+            }
+            lexicalScopes.append(
+                LexicalScope(depth: braceDepth, package: currentPackage, signaturesEnabled: signaturesEnabled)
+            )
+        }
+        return true
+    }
+
+    /// 业务作用：仅在命名声明到达函数体或分号后登记已确认的空原型。
+    /// 参数说明: 无。
+    /// 返回：当前已识别的词元属于完整命名声明时为真，并按包更新左操作数集合。
+    private mutating func closeSubroutineHeader() -> Bool {
+        let subroutine: Subroutine
+        switch tail {
+        case .subName(let declared), .subAttributeName(let declared):
+            subroutine = declared
+        default:
+            return false
+        }
+        if let name = subroutine.name {
+            if subroutine.hasEmptyPrototype {
+                if nullarySubroutines.count < 4096 {
+                    nullarySubroutines.insert(name)
+                }
+            }
+            else {
+                nullarySubroutines.remove(name)
+            }
+        }
+        return true
+    }
+
+    /// 业务作用：识别 use VERSION 选择的签名语法，未确认的版本外观继续按普通词元读取。
+    /// 参数说明:
+    /// - bytes: 当前物理片段的原字节。
+    /// - start: use 后第一个有效词元的位置。
+    /// 返回：当前版本集是否启用签名；未读到完整版本时为空。
+    private static func versionEnablesSignatures(in bytes: [UInt8], startingAt start: Int) -> Bool? {
+        let dotted = bytes[start] == 118
+        let first = dotted ? start + 1 : start
+        guard first < bytes.count, (48...57).contains(bytes[first]) else {
+            return nil
+        }
+        var end = first + 1
+        while end < bytes.count, end - first < 32, NativeBasicCharacters.isDecimal(bytes[end]) {
+            end += 1
+        }
+        guard end == bytes.count || bytes[end] == 59 || NativeBasicCharacters.isSpace(bytes[end]) else {
+            return nil
+        }
+        return signatureBundle(bytes[first..<end], dotted: dotted)
+    }
+
+    /// 业务作用：按 Perl 主次版本确定预设功能集，区分分段版本与十进制版本。
+    /// 参数说明:
+    /// - version: 无引号的有界版本字节。
+    /// - dotted: 使用分段形式时为真；十进制形式的次版本占小数点后三位。
+    /// 返回：有效版本是否启用签名；缺少有效版本成分时为空。
+    private static func signatureBundle(_ version: ArraySlice<UInt8>, dotted: Bool) -> Bool? {
+        guard version.count <= 32 else {
+            return nil
+        }
+        let parts = version.split(separator: 46, omittingEmptySubsequences: false)
+        guard parts.count >= 2, (dotted || parts.count == 2),
+            let major = Int(String(decoding: parts[0], as: UTF8.self))
+        else {
+            return nil
+        }
+        var minorBytes = Name(dotted ? parts[1] : parts[1].prefix(3))
+        if !dotted, minorBytes.count < 3 {
+            minorBytes.append(contentsOf: repeatElement(48, count: 3 - minorBytes.count))
+        }
+        guard let minor = Int(String(decoding: minorBytes, as: UTF8.self)) else {
+            return nil
+        }
+        return major > 5 || major == 5 && minor >= 36
+    }
+
+    /// 业务作用：从 feature 的字面参数确认签名开关或包含签名的功能集。
+    /// 参数说明:
+    /// - literal: 当前引号词元的原字节。
+    /// - style: 词法样式编号，用来区分引号形式与词组列表。
+    /// 返回：可从当前文字确认声明涉及签名时为真。
+    private static func mentionsSignatures(in literal: ArraySlice<UInt8>, style: UInt8?) -> Bool {
+        guard (3...1024).contains(literal.count), let first = literal.first else {
+            return false
+        }
+        if style == 30 {
+            return literal.split {
+                !NativeBasicCharacters.isIdentifier($0) && $0 != 58 && $0 != 46
+            }.contains(where: isSignatureFeature)
+        }
+        guard first == 34 || first == 39, literal.last == first else {
+            return false
+        }
+        return isSignatureFeature(literal.dropFirst().dropLast())
+    }
+
+    /// 业务作用：判断一个功能名是否直接开启签名或选择包含签名的预设集。
+    /// 参数说明:
+    /// - name: 单个未转义的 Perl 功能名。
+    /// 返回：名称与签名功能相关时为真。
+    private static func isSignatureFeature(_ name: ArraySlice<UInt8>) -> Bool {
+        if name.elementsEqual("signatures".utf8) || name.elementsEqual(":all".utf8) {
+            return true
+        }
+        return name.first == 58 && signatureBundle(name.dropFirst(), dotted: true) == true
     }
 
     /// 业务作用：拼接已扫描的限定名，限制保存名称所需的空间和逐词元处理时间。
@@ -355,7 +533,7 @@ struct PerlCodeContext: Equatable, Sendable {
             if followedByQualifier {
                 tail = .namePrefix(name, forPrint: forPrint)
             }
-            else if let name, constants.contains(name) {
+            else if let name, constants.contains(name) || nullarySubroutines.contains(name) {
                 tail = .operand
             }
             else if forPrint, let last = word.last, (48...57).contains(last) {
@@ -372,6 +550,8 @@ struct PerlCodeContext: Equatable, Sendable {
             break
         case .useKeyword where word.elementsEqual("constant".utf8):
             tail = .constantKeyword
+        case _ where (tail == .useKeyword || tail == .noKeyword) && word.elementsEqual("feature".utf8):
+            tail = .featureImport(enables: tail == .useKeyword, hasArgument: false)
         case .constantKeyword where word.count <= 256:
             tail = .constantName(Name(word))
         case .packageKeyword:
@@ -382,10 +562,20 @@ struct PerlCodeContext: Equatable, Sendable {
         case .packageName
         where word.first == 118 && word.count > 1 && word.dropFirst().allSatisfy({ (48...57).contains($0) }):
             break
-        case .subKeyword, .subQualifier:
-            tail = .subName
-        case .subAttribute, .subAttributeName:
-            tail = .subAttributeName
+        case .subKeyword:
+            if followedByQualifier {
+                tail = .subNamePrefix(word.count <= 256 ? Name(word) : nil)
+            }
+            else {
+                tail = .subName(
+                    Subroutine(name: Self.qualifiedName(word, after: currentPackage, isPackage: false))
+                )
+            }
+        case .subQualifier(let prefix):
+            let name = Self.qualifiedName(word, after: prefix, isPackage: followedByQualifier)
+            tail = followedByQualifier ? .subNamePrefix(name) : .subName(Subroutine(name: name))
+        case .subAttribute(let subroutine), .subAttributeName(let subroutine):
+            tail = .subAttributeName(subroutine)
         default:
             // 仅比较本词元，已扫描的限定符决定名称能否取得内置命令的身份。
             if tail == .coreQualifier || !attachedToPrefix {
@@ -402,6 +592,10 @@ struct PerlCodeContext: Equatable, Sendable {
                 }
                 if word.elementsEqual("use".utf8), tail != .coreQualifier {
                     tail = .useKeyword
+                    return
+                }
+                if word.elementsEqual("no".utf8), tail != .coreQualifier {
+                    tail = .noKeyword
                     return
                 }
                 if (2...8).contains(word.count), tail != .coreQualifier {
@@ -433,8 +627,9 @@ struct PerlCodeContext: Equatable, Sendable {
                 let name = word.count <= 256 ? Name(word) : nil
                 tail = .namePrefix(name, forPrint: false)
             }
-            else if let currentPackage, !constants.isEmpty, word.count <= 256,
-                constants.contains(currentPackage + [58, 58] + word)
+            else if (!constants.isEmpty || !nullarySubroutines.isEmpty), word.count <= 256,
+                let name = Self.qualifiedName(word, after: currentPackage, isPackage: false),
+                constants.contains(name) || nullarySubroutines.contains(name)
             {
                 tail = .operand
             }
