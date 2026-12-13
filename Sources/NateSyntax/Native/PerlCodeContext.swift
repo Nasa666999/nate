@@ -14,18 +14,30 @@ struct PerlCodeContext: Equatable, Sendable {
         case useKeyword
         case constantKeyword
         case constantName(String)
+        case controlHead
+        case loopHead
+        case loopVariable
+        case controlBody
+        case statementEnd
+    }
+
+    private struct MarkedBrace: Equatable {
+        let depth: Int
+        let endsStatement: Bool
     }
 
     private var tail: Tail = .other
+    private var parenthesisDepth = 0
+    private var controlHeadDepths: [Int] = []
     private var braceDepth = 0
-    private var printHandleDepths: [Int] = []
+    private var markedBraces: [MarkedBrace] = []
     private var constants: Set<String> = []
 
-    /// 业务作用：已配对的打印句柄允许开启后续引用正文，即使闭合与命令分处不同物理行。
+    /// 业务作用：打印句柄与控制语句的闭合允许后面开启引用正文，保留普通值花括号的左移语义。
     /// 参数说明: 无。
-    /// 返回：最近的有效词元是打印命令的句柄闭合时为真。
-    var followsBracedHandle: Bool {
-        tail == .bracedHandle
+    /// 返回：最近的有效词元是打印句柄或控制语句闭合时为真。
+    var allowsHeredocAfterBrace: Bool {
+        tail == .bracedHandle || tail == .statementEnd
     }
 
     /// 业务作用：打印命令与标量位于相邻物理行时，后续带引号正文仍可使用已确认的间接句柄。
@@ -98,25 +110,45 @@ struct PerlCodeContext: Equatable, Sendable {
         switch first {
         case 36:
             let separated = start == 0 || NativeBasicCharacters.isSpace(bytes[start - 1])
-            tail = tail == .printCommand && separated ? .fileHandleName : .variableName
+            if tail == .loopHead {
+                tail = .loopVariable
+            }
+            else {
+                tail = tail == .printCommand && separated ? .fileHandleName : .variableName
+            }
         case 37:
             // 已有左操作数时，百分号开启右侧表达式，不能占用下一行引用的名称。
             tail = continuesShift(quoteSeparated: true) ? .other : .variableName
         case 64:
             tail = .variableName
-        case 41, 93:
+        case 40:
+            parenthesisDepth += 1
+            if tail == .controlHead || tail == .loopHead, controlHeadDepths.count < 4096 {
+                controlHeadDepths.append(parenthesisDepth)
+            }
+            tail = .other
+        case 41:
+            if controlHeadDepths.last == parenthesisDepth {
+                controlHeadDepths.removeLast()
+                tail = .controlBody
+            }
+            else {
+                tail = .operand
+            }
+            parenthesisDepth = max(0, parenthesisDepth - 1)
+        case 93:
             tail = .operand
         case 123:
             braceDepth += 1
-            // 只保存有打印语义的开端，普通嵌套仍推进深度，以免内层闭合消费外层句柄。
-            if tail == .printCommand, printHandleDepths.count < 4096 {
-                printHandleDepths.append(braceDepth)
+            // 稀疏记录有语法身份的开端；普通花括号仍推进深度，保持外层句柄和语句的配对。
+            if tail == .printCommand || tail == .controlBody, markedBraces.count < 4096 {
+                markedBraces.append(MarkedBrace(depth: braceDepth, endsStatement: tail == .controlBody))
             }
             tail = .other
         case 125:
-            if printHandleDepths.last == braceDepth {
-                printHandleDepths.removeLast()
-                tail = .bracedHandle
+            if let mark = markedBraces.last, mark.depth == braceDepth {
+                markedBraces.removeLast()
+                tail = mark.endsStatement ? .statementEnd : .bracedHandle
             }
             else {
                 tail = .operand
@@ -145,6 +177,12 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .operand
         case .fileHandleName:
             tail = .indirectHandle
+        case .loopVariable:
+            tail = .loopHead
+        case .loopHead
+        where word.elementsEqual("my".utf8) || word.elementsEqual("our".utf8)
+            || word.elementsEqual("state".utf8):
+            break
         case .qualifiedName:
             tail = .other
         case .useKeyword where word.elementsEqual("constant".utf8):
@@ -168,6 +206,21 @@ struct PerlCodeContext: Equatable, Sendable {
                 if word.elementsEqual("use".utf8), tail != .coreQualifier {
                     tail = .useKeyword
                     return
+                }
+                if (2...8).contains(word.count), tail != .coreQualifier {
+                    switch String(decoding: word, as: UTF8.self) {
+                    case "if", "elsif", "unless", "while", "until", "given", "when":
+                        tail = .controlHead
+                        return
+                    case "for", "foreach":
+                        tail = .loopHead
+                        return
+                    case "else", "continue":
+                        tail = .controlBody
+                        return
+                    default:
+                        break
+                    }
                 }
             }
             if !constants.isEmpty, word.count <= 256,
