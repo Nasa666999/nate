@@ -45,7 +45,8 @@ struct PerlCodeContext: Equatable, Sendable {
     private var controlHeadDepths: [Int] = []
     private var braceDepth = 0
     private var markedBraces: [MarkedBrace] = []
-    private var currentPackage: String? = "main"
+    private static let rootPackage = "main"
+    private var currentPackage: String? = Self.rootPackage
     private var packageScopes: [PackageScope] = []
     private var constants: Set<String> = []
 
@@ -112,6 +113,18 @@ struct PerlCodeContext: Equatable, Sendable {
         {
             return
         }
+        if tail == .constantKeyword, token?.kind == .string, first == 39 || first == 34,
+            (3...258).contains(end - start), bytes[end - 1] == first
+        {
+            let name = bytes[(start + 1)..<(end - 1)]
+            // 只登记无需插值或转义求值的名称，确认胖逗号后才作为常量使用。
+            if SyntaxEngine.isWord(bytes[start + 1]),
+                name.allSatisfy({ SyntaxEngine.isWord($0) || (48...57).contains($0) })
+            {
+                tail = .constantName(String(decoding: name, as: UTF8.self))
+                return
+            }
+        }
         if token?.kind == .string || token?.kind == .number || token?.nativeStyle == 12 {
             tail = .operand
             return
@@ -127,9 +140,13 @@ struct PerlCodeContext: Equatable, Sendable {
                 case .operand: tail = .variableName
                 case .indirectHandle: tail = .fileHandleName
                 case .namePrefix(let name, let forPrint): tail = .qualifiedName(name, forPrint: forPrint)
+                case .packageKeyword: tail = .packageQualifier(Self.rootPackage)
                 case .packageName(let name): tail = .packageQualifier(name)
                 case .coreName: tail = .coreQualifier
-                default: tail = .qualifiedName(nil, forPrint: false)
+                case .other, .statementStart, .statementEnd:
+                    tail = .qualifiedName(Self.rootPackage, forPrint: false)
+                default:
+                    tail = .qualifiedName(nil, forPrint: false)
                 }
                 return
             }
@@ -250,13 +267,17 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - word: 紧接限定符的名称成分。
     /// - prefix: 已确认的左侧包名；为空时表示限定链不完整或超出预算。
-    /// - limit: 当前包声明或限定引用允许保存的最大字节数。
+    /// - isPackage: 当前名称是包时，折叠显式的根包前缀。
     /// 返回：完整且未超预算的名称；无法确认时为空，后续成分不单独当作完整包名。
     private static func qualifiedName(
         _ word: ArraySlice<UInt8>,
         after prefix: String?,
-        limit: Int
+        isPackage: Bool
     ) -> String? {
+        if isPackage, prefix == Self.rootPackage {
+            return word.count <= 256 ? String(decoding: word, as: UTF8.self) : nil
+        }
+        let limit = isPackage ? 256 : 514
         guard let prefix, prefix.utf8.count + 2 + word.count <= limit else {
             return nil
         }
@@ -283,7 +304,7 @@ struct PerlCodeContext: Equatable, Sendable {
             let name = word.count <= 256 ? String(decoding: word, as: UTF8.self) : nil
             tail = .namePrefix(name, forPrint: true)
         case .qualifiedName(let prefix, let forPrint) where !forPrint || attachedToPrefix:
-            let name = Self.qualifiedName(word, after: prefix, limit: followedByQualifier ? 256 : 514)
+            let name = Self.qualifiedName(word, after: prefix, isPackage: followedByQualifier)
             if followedByQualifier {
                 tail = .namePrefix(name, forPrint: forPrint)
             }
@@ -310,7 +331,7 @@ struct PerlCodeContext: Equatable, Sendable {
             let name = word.count <= 256 ? String(decoding: word, as: UTF8.self) : nil
             tail = .packageName(name)
         case .packageQualifier(let prefix):
-            tail = .packageName(Self.qualifiedName(word, after: prefix, limit: 256))
+            tail = .packageName(Self.qualifiedName(word, after: prefix, isPackage: true))
         case .packageName
         where word.first == 118 && word.count > 1 && word.dropFirst().allSatisfy({ (48...57).contains($0) }):
             break
