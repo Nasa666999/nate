@@ -185,6 +185,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         if suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
             delimiter += 1
         }
+        let operatorEnd = delimiter
         while delimiter < bytes.count, bytes[delimiter] == 32 || bytes[delimiter] == 9 {
             delimiter += 1
         }
@@ -193,7 +194,9 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         }
         let marker = bytes[delimiter]
         let paired = closingDelimiter(for: marker)
-        guard paired != nil || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker) else {
+        // Perl 的井号紧接引用操作符时才是分隔符。中间有空白时由行注释规则接手。
+        let perlHash = language == "perl" && marker == 35 && delimiter == operatorEnd
+        guard paired != nil || perlHash || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker) else {
             return nil
         }
         let number: Int
