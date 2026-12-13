@@ -6,9 +6,19 @@ struct PerlCodeContext: Equatable, Sendable {
         case fileHandleName
         case printCommand
         case indirectHandle
+        case bracedHandle
     }
 
     private var tail: Tail = .other
+    private var braceDepth = 0
+    private var printHandleDepths: [Int] = []
+
+    /// 业务作用：已配对的打印句柄允许开启后续引用正文，即使闭合与命令分处不同物理行。
+    /// 参数说明: 无。
+    /// 返回：最近的有效词元是打印命令的句柄闭合时为真。
+    var followsBracedHandle: Bool {
+        tail == .bracedHandle
+    }
 
     /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
     /// 参数说明:
@@ -52,8 +62,24 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = tail == .printCommand ? .fileHandleName : .variableName
         case 37, 64:
             tail = .variableName
-        case 41, 93, 125:
+        case 41, 93:
             tail = .operand
+        case 123:
+            braceDepth += 1
+            // 只保存有打印语义的开端，普通嵌套仍推进深度，以免内层闭合消费外层句柄。
+            if tail == .printCommand, printHandleDepths.count < 4096 {
+                printHandleDepths.append(braceDepth)
+            }
+            tail = .other
+        case 125:
+            if printHandleDepths.last == braceDepth {
+                printHandleDepths.removeLast()
+                tail = .bracedHandle
+            }
+            else {
+                tail = .operand
+            }
+            braceDepth = max(0, braceDepth - 1)
         default:
             if SyntaxEngine.isWord(first), tail == .variableName || tail == .fileHandleName {
                 tail = tail == .fileHandleName ? .indirectHandle : .operand

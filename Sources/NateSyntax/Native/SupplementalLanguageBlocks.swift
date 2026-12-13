@@ -322,6 +322,9 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         quoteAt quote: Int,
         context: PerlCodeContext
     ) -> Bool {
+        if context.followsBracedHandle {
+            return false
+        }
         var end = start
         while end > 0, bytes[end - 1] == 32 || bytes[end - 1] == 9 {
             end -= 1
@@ -346,9 +349,6 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
             if previous == 62, end >= 2, bytes[end - 2] == 61 {
                 return false
             }
-            if previous == 125, perlBracedPrintHandle(in: bytes, before: end) {
-                return false
-            }
             return (48...57).contains(previous) || [34, 39, 41, 62, 93, 96, 125].contains(previous)
         }
         let sigil = name - 1
@@ -359,41 +359,6 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
             return true
         }
         return !perlPrintCommand(in: bytes, before: sigil)
-    }
-
-    /// 业务作用：区分打印命令的显式文件句柄与普通哈希访问，闭合前的引号内容不参与花括号配对。
-    /// 参数说明:
-    /// - bytes: 同一代码行的原字节。
-    /// - end: 紧随右花括号的字节边界。
-    /// 返回：相配左花括号紧随 Perl 打印命令时为真。
-    private static func perlBracedPrintHandle(in bytes: [UInt8], before end: Int) -> Bool {
-        var cursor = end - 1
-        var depth = 1
-        var quoted: UInt8?
-        while cursor > 0 {
-            cursor -= 1
-            let byte = bytes[cursor]
-            if byte == quoted || quoted == nil && [34, 39, 96].contains(byte) {
-                var preceding = cursor
-                while preceding > 0, bytes[preceding - 1] == 92 {
-                    preceding -= 1
-                }
-                if (cursor - preceding).isMultiple(of: 2) {
-                    quoted = quoted == nil ? byte : nil
-                }
-                cursor = preceding
-            }
-            else if quoted == nil, byte == 125 {
-                depth += 1
-            }
-            else if quoted == nil, byte == 123 {
-                depth -= 1
-                if depth == 0 {
-                    return perlPrintCommand(in: bytes, before: cursor)
-                }
-            }
-        }
-        return false
     }
 
     /// 业务作用：只有 Perl 内置打印命令能给后续标量或花括号表达式赋予文件句柄角色。
