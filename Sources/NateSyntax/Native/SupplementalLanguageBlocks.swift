@@ -180,6 +180,13 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         else {
             return nil
         }
+        if language == "perl" {
+            let prefix = bytes[..<start].reversed().drop(while: { $0 == 32 || $0 == 9 }).prefix(2)
+            // 包限定和方法箭头后的名称属于调用，随后的井号仍可开始行注释。
+            if prefix.elementsEqual([58, 58]) || prefix.elementsEqual([62, 45]) {
+                return nil
+            }
+        }
         var delimiter = start + 1
         let suffix = bytes[delimiter]
         if suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
