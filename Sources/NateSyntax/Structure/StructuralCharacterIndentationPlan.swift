@@ -99,7 +99,8 @@ public struct StructuralCharacterIndentationPlan: Sendable {
             let source = Array(snapshot.text.bytes(in: range))
             let initial = lexical
             let startsOpaque =
-                !lexical.blockEnd.isEmpty || lexical.c.blockComment || lexical.c.lineComment
+                !lexical.blockEnd.isEmpty || lexical.phpFragmentLiteral != nil
+                || lexical.c.blockComment || lexical.c.lineComment
                 || lexical.c.quote != nil || lexical.c.regex || lexical.c.header
                 || !lexical.c.rawEnding.isEmpty || lexical.c.preprocessor
                 || lexical.json.blockComment || lexical.json.quote != nil
