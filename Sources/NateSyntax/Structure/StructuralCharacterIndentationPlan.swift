@@ -164,6 +164,19 @@ public struct StructuralCharacterIndentationPlan: Sendable {
                     else {
                         continue
                     }
+                    if template == true,
+                        try !StructuralInsertionContext.isCode(
+                            source: source,
+                            offset: offset,
+                            base: range.lower,
+                            initial: initial,
+                            scanner: scanner,
+                            language: language,
+                            template: template
+                        )
+                    {
+                        continue
+                    }
                     origin = previous
                 }
                 else if let opening = stack.last,
@@ -181,7 +194,8 @@ public struct StructuralCharacterIndentationPlan: Sendable {
                             base: range.lower,
                             initial: initial,
                             scanner: scanner,
-                            language: language
+                            language: language,
+                            template: template
                         )
                     else {
                         continue

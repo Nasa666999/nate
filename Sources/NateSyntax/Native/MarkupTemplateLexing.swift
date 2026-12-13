@@ -22,6 +22,13 @@ struct MarkupTemplateLexing: Equatable, Sendable {
     /// 返回：当前服务器范围属于 EL 表达式时为真。
     var isJSPExpression: Bool { expressionDepth != nil }
 
+    /// 业务作用：只有服务器代码主体可授权结构字符调整，宿主、EL 与字面状态沿用实际输入。
+    /// 参数说明: 无。
+    /// 返回：当前词法位置属于可参与括号结构的服务器代码时为真。
+    var isStructuralCode: Bool {
+        mode == .code && expressionDepth == nil
+    }
+
     private static let jspExpressionKeywords: Set<String> = [
         "and", "div", "empty", "eq", "false", "ge", "gt", "instanceof", "le", "lt", "mod", "ne", "not",
         "null",
