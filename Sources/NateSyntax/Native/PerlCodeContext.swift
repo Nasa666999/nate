@@ -31,7 +31,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case subName(Subroutine)
         case subPrototypeStart
         case subAttribute(Subroutine)
-        case subAttributeName(Subroutine)
+        case subAttributeName(Subroutine, isPrototype: Bool)
         case controlHead
         case loopHead
         case loopVariable
@@ -50,6 +50,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private struct MarkedParenthesis: Equatable {
         let depth: Int
         let closing: Tail
+        let readsPrototype: Bool
     }
 
     private struct LexicalScope: Equatable {
@@ -61,7 +62,13 @@ struct PerlCodeContext: Equatable, Sendable {
     private struct Subroutine: Equatable {
         let name: Name?
         var lexicalDepth: Int? = nil
-        var hasEmptyPrototype = false
+        var prototype: Prototype = .unspecified
+    }
+
+    private enum Prototype: Equatable {
+        case unspecified
+        case empty
+        case nonempty
     }
 
     private struct LexicalPrototype: Equatable {
@@ -254,19 +261,36 @@ struct PerlCodeContext: Equatable, Sendable {
         case 40:
             parenthesisDepth += 1
             let closing: Tail?
+            var readsPrototype = false
             switch tail {
             case .controlHead, .loopHead:
                 closing = .controlBody
-            case .subName, .subAttributeName:
+            case .subName:
                 closing = tail
+                readsPrototype = !signaturesEnabled
+            case .subAttributeName(let declaration, let isPrototype):
+                // 显式原型属性可和签名并存；属性闭合后，下一组括号仍由签名语境解释。
+                if isPrototype {
+                    closing = .subName(declaration)
+                    readsPrototype = true
+                }
+                else {
+                    closing = tail
+                }
             default:
                 closing = nil
             }
             // 返回命名声明时保留其身份，属性仍可延续到真正的函数体。
             if let closing, markedParentheses.count < 4096 {
-                markedParentheses.append(MarkedParenthesis(depth: parenthesisDepth, closing: closing))
+                markedParentheses.append(
+                    MarkedParenthesis(
+                        depth: parenthesisDepth,
+                        closing: closing,
+                        readsPrototype: readsPrototype
+                    )
+                )
             }
-            if case .subName = tail {
+            if readsPrototype {
                 tail = .subPrototypeStart
             }
             else {
@@ -275,10 +299,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case 41:
             if let mark = markedParentheses.last, mark.depth == parenthesisDepth {
                 markedParentheses.removeLast()
-                if tail == .subPrototypeStart, !signaturesEnabled,
-                    case .subName(var subroutine) = mark.closing
-                {
-                    subroutine.hasEmptyPrototype = true
+                if mark.readsPrototype, case .subName(var subroutine) = mark.closing {
+                    subroutine.prototype = tail == .subPrototypeStart ? .empty : .nonempty
                     tail = .subName(subroutine)
                 }
                 else {
@@ -293,7 +315,7 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .operand
         case 58:
             switch tail {
-            case .subName(let subroutine), .subAttributeName(let subroutine):
+            case .subName(let subroutine), .subAttributeName(let subroutine, _):
                 tail = .subAttribute(subroutine)
             case .labelName:
                 tail = .statementStart
@@ -308,7 +330,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 selectSignatures(false)
             }
             if let subroutine = declaredSubroutine {
-                registerPrototype(of: subroutine)
+                registerPrototype(of: subroutine, isDefinition: false)
             }
             tail = parenthesisDepth == 0 ? .statementStart : .other
         case 123:
@@ -350,7 +372,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 markedBraces.removeLast()
                 // 函数体解析完成后才发布声明。递归调用在此前只能使用已经生效的前置原型。
                 if let subroutine = mark.subroutine {
-                    registerPrototype(of: subroutine)
+                    registerPrototype(of: subroutine, isDefinition: true)
                 }
                 tail = mark.endsStatement ? .statementEnd : .bracedHandle
             }
@@ -425,7 +447,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：已读完的声明，其他词元无声明。
     private var declaredSubroutine: Subroutine? {
         switch tail {
-        case .subName(let declared), .subAttributeName(let declared):
+        case .subName(let declared), .subAttributeName(let declared, _):
             return declared
         default:
             return nil
@@ -435,18 +457,24 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：在前置声明或函数体闭合后登记词法及包级原型。
     /// 参数说明:
     /// - subroutine: 已到达有效结束边界的子程序声明。
+    /// - isDefinition: 函数体实际闭合时为真；仅有分号的声明可保留既有原型。
     /// 返回：按实际生效的声明更新后续裸名称的解释。
-    private mutating func registerPrototype(of subroutine: Subroutine) {
+    private mutating func registerPrototype(of subroutine: Subroutine, isDefinition: Bool) {
         if let name = subroutine.name {
             if let depth = subroutine.lexicalDepth {
-                setLexicalPrototype(name, depth: depth, isNullary: subroutine.hasEmptyPrototype)
+                // 同一绑定的无原型前置声明沿用当前原型；新词法绑定仍须遮盖外层名称。
+                if isDefinition || subroutine.prototype != .unspecified
+                    || lexicalSubroutines[name]?.depth != depth
+                {
+                    setLexicalPrototype(name, depth: depth, isNullary: subroutine.prototype == .empty)
+                }
             }
-            else if subroutine.hasEmptyPrototype {
+            else if subroutine.prototype == .empty {
                 if nullarySubroutines.count < 4096 {
                     nullarySubroutines.insert(name)
                 }
             }
-            else {
+            else if isDefinition || subroutine.prototype == .nonempty {
                 nullarySubroutines.remove(name)
             }
         }
@@ -701,8 +729,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case .subQualifier(let prefix):
             let name = Self.qualifiedName(word, after: prefix, isPackage: followedByQualifier)
             tail = followedByQualifier ? .subNamePrefix(name) : .subName(Subroutine(name: name))
-        case .subAttribute(let subroutine), .subAttributeName(let subroutine):
-            tail = .subAttributeName(subroutine)
+        case .subAttribute(let subroutine), .subAttributeName(let subroutine, _):
+            tail = .subAttributeName(subroutine, isPrototype: word.elementsEqual("prototype".utf8))
         default:
             // 仅比较本词元，已扫描的限定符决定名称能否取得内置命令的身份。
             if tail == .coreQualifier || !attachedToPrefix {
