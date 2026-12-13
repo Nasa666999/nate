@@ -152,6 +152,10 @@ public enum SyntaxEngine {
                 i = end
                 emit(start, i, .string, style: "coffeescript:14")
             }
+            else if language.id == "perl", let end = perlLastIndexEnd(in: bytes, at: i) {
+                i = end
+                emit(start, i, .text, style: "perl:12")
+            }
             else if matches(language.lineComment, at: i) {
                 emit(i, bytes.count, .comment)
                 break
@@ -249,6 +253,39 @@ public enum SyntaxEngine {
             }
         }
         return result
+    }
+
+    /// 业务作用：Perl 的数组末索引是单个标量，内部井号不开始注释。
+    /// 参数说明:
+    /// - bytes: 当前已进入代码区的物理片段。
+    /// - start: 标量前缀的候选起点。
+    /// 返回：确认包含名称的完整数组末索引边界，无有效名称时交回通用词法。
+    private static func perlLastIndexEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        guard bytes[start] == 36, start + 2 < bytes.count, bytes[start + 1] == 35 else {
+            return nil
+        }
+        var end = start + 2
+        if end + 1 < bytes.count, bytes[end] == 58, bytes[end + 1] == 58 {
+            end += 2
+        }
+        guard end < bytes.count, isWord(bytes[end]) else {
+            return nil
+        }
+        end += 1
+        while end < bytes.count {
+            if isWord(bytes[end]) || (48...57).contains(bytes[end]) {
+                end += 1
+            }
+            else if end + 2 < bytes.count, bytes[end] == 58, bytes[end + 1] == 58,
+                isWord(bytes[end + 2])
+            {
+                end += 3
+            }
+            else {
+                break
+            }
+        }
+        return end
     }
 
     /// 业务作用：识别词法标识符边界，UTF-8 非 ASCII 字节不被当成标点截断。

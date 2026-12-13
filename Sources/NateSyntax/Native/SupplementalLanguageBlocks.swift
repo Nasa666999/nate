@@ -319,7 +319,15 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         if end > 1, bytes[end - 2] == 36, [33, 36, 63].contains(bytes[end - 1]) {
             return true
         }
+        if end >= 2, [43, 45].contains(bytes[end - 1]), bytes[end - 2] == bytes[end - 1],
+            end == 2 || bytes[end - 3] != bytes[end - 1]
+        {
+            return true
+        }
         let name = perlNameStart(in: bytes, before: end)
+        if name < end, name >= 2, bytes[name - 2] == 36, bytes[name - 1] == 35 {
+            return true
+        }
         guard name < end, name > 0, [36, 64, 37].contains(bytes[name - 1]) else {
             let previous = bytes[end - 1]
             return (48...57).contains(previous) || [34, 39, 41, 62, 93, 96, 125].contains(previous)
