@@ -24,7 +24,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case packageKeyword
         case packageName(Name?)
         case packageQualifier(Name?)
-        case subKeyword
+        case lexicalDeclarator
+        case subKeyword(lexical: Bool)
         case subNamePrefix(Name?)
         case subQualifier(Name?)
         case subName(Subroutine)
@@ -58,7 +59,18 @@ struct PerlCodeContext: Equatable, Sendable {
 
     private struct Subroutine: Equatable {
         let name: Name?
+        var lexicalDepth: Int? = nil
         var hasEmptyPrototype = false
+    }
+
+    private struct LexicalPrototype: Equatable {
+        let depth: Int
+        let isNullary: Bool
+    }
+
+    private struct LexicalPrototypes: Equatable {
+        let depth: Int
+        var previous: [Name: LexicalPrototype?] = [:]
     }
 
     private var tail: Tail = .statementStart
@@ -73,6 +85,9 @@ struct PerlCodeContext: Equatable, Sendable {
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
     private var constants: Set<Name> = []
     private var nullarySubroutines: Set<Name> = []
+    private var lexicalSubroutines: [Name: LexicalPrototype] = [:]
+    private var lexicalPrototypeScopes: [LexicalPrototypes] = []
+    private var lexicalBindingCount = 0
 
     /// 业务作用：确认可直接跟引用正文的语句块和打印句柄，保留普通值花括号的左移语义。
     /// 参数说明: 无。
@@ -105,12 +120,12 @@ struct PerlCodeContext: Equatable, Sendable {
             return forPrint && separated
         }
         switch tail {
-        case .packageQualifier, .subQualifier, .subAttribute, .subAttributeName:
+        case .packageQualifier, .subKeyword, .subQualifier, .subAttribute, .subAttributeName:
             return false
         default:
             return tail != .methodName && tail != .coreQualifier
                 && tail != .variableName && tail != .fileHandleName
-                && tail != .subKeyword && tail != .packageKeyword
+                && tail != .packageKeyword
         }
     }
 
@@ -311,6 +326,14 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             tail = endsStatement ? .statementStart : .other
         case 125:
+            // 词法绑定随声明块退出，同名包子程序及外层词法子程序重新参与裸名称解析。
+            if let scope = lexicalPrototypeScopes.last, scope.depth == braceDepth {
+                lexicalPrototypeScopes.removeLast()
+                lexicalBindingCount -= scope.previous.count
+                for (name, previous) in scope.previous {
+                    lexicalSubroutines[name] = previous
+                }
+            }
             // 包声明与签名开关只作用于所属块；退出后恢复外层名称及原型解析规则。
             if let scope = lexicalScopes.last, scope.depth == braceDepth {
                 currentPackage = scope.package
@@ -399,7 +422,10 @@ struct PerlCodeContext: Equatable, Sendable {
             return false
         }
         if let name = subroutine.name {
-            if subroutine.hasEmptyPrototype {
+            if let depth = subroutine.lexicalDepth {
+                setLexicalPrototype(name, depth: depth, isNullary: subroutine.hasEmptyPrototype)
+            }
+            else if subroutine.hasEmptyPrototype {
                 if nullarySubroutines.count < 4096 {
                     nullarySubroutines.insert(name)
                 }
@@ -409,6 +435,29 @@ struct PerlCodeContext: Equatable, Sendable {
             }
         }
         return true
+    }
+
+    /// 业务作用：登记词法子程序并保存遮盖前的绑定，限定名称的包记录独立维护。
+    /// 参数说明:
+    /// - name: 词法子程序未限定的原始名称。
+    /// - depth: 该声明所属的词法块深度。
+    /// - isNullary: 当前绑定具有空原型时为真。
+    /// 返回：后续裸名称使用该声明，退出所属块时恢复此前的绑定。
+    private mutating func setLexicalPrototype(_ name: Name, depth: Int, isNullary: Bool) {
+        let previous = lexicalSubroutines[name]
+        if previous?.depth != depth {
+            // 同一作用域的重声明复用原恢复点。有参数的绑定也必须保留，才能遮盖外层空原型。
+            guard lexicalBindingCount < 4096 else {
+                return
+            }
+            if lexicalPrototypeScopes.last?.depth != depth {
+                lexicalPrototypeScopes.append(LexicalPrototypes(depth: depth))
+            }
+            let index = lexicalPrototypeScopes.count - 1
+            lexicalPrototypeScopes[index].previous.updateValue(previous, forKey: name)
+            lexicalBindingCount += 1
+        }
+        lexicalSubroutines[name] = LexicalPrototype(depth: depth, isNullary: isNullary)
     }
 
     /// 业务作用：识别 use VERSION 选择的签名语法，未确认的版本外观继续按普通词元读取。
@@ -509,6 +558,25 @@ struct PerlCodeContext: Equatable, Sendable {
         return prefix + [58, 58] + word
     }
 
+    /// 业务作用：按词法子程序优先、当前包其次的顺序判断裸名称能否作为左操作数。
+    /// 参数说明:
+    /// - word: 当前未限定的名称原字节。
+    /// 返回：名称绑定到空原型或已声明常量时为真。
+    private func isBareShiftOperand(_ word: ArraySlice<UInt8>) -> Bool {
+        guard word.count <= 256 else {
+            return false
+        }
+        if !lexicalSubroutines.isEmpty, let binding = lexicalSubroutines[Name(word)] {
+            return binding.isNullary
+        }
+        guard !constants.isEmpty || !nullarySubroutines.isEmpty,
+            let name = Self.qualifiedName(word, after: currentPackage, isPackage: false)
+        else {
+            return false
+        }
+        return constants.contains(name) || nullarySubroutines.contains(name)
+    }
+
     /// 业务作用：在已知词元边界区分变量、裸方法、已声明常量与可开启文件句柄的内置命令。
     /// 参数说明:
     /// - word: 当前完整名称的原字节。
@@ -562,9 +630,20 @@ struct PerlCodeContext: Equatable, Sendable {
         case .packageName
         where word.first == 118 && word.count > 1 && word.dropFirst().allSatisfy({ (48...57).contains($0) }):
             break
-        case .subKeyword:
+        case .subKeyword(let lexical):
             if followedByQualifier {
                 tail = .subNamePrefix(word.count <= 256 ? Name(word) : nil)
+            }
+            else if word.count <= 256, lexical || !lexicalSubroutines.isEmpty {
+                let name = Name(word)
+                if let depth = lexical ? braceDepth : lexicalSubroutines[name]?.depth {
+                    tail = .subName(Subroutine(name: name, lexicalDepth: depth))
+                }
+                else {
+                    tail = .subName(
+                        Subroutine(name: Self.qualifiedName(word, after: currentPackage, isPackage: false))
+                    )
+                }
             }
             else {
                 tail = .subName(
@@ -616,7 +695,10 @@ struct PerlCodeContext: Equatable, Sendable {
                         tail = .packageKeyword
                         return
                     case "sub":
-                        tail = .subKeyword
+                        tail = .subKeyword(lexical: tail == .lexicalDeclarator)
+                        return
+                    case "my", "state":
+                        tail = .lexicalDeclarator
                         return
                     default:
                         break
@@ -627,10 +709,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 let name = word.count <= 256 ? Name(word) : nil
                 tail = .namePrefix(name, forPrint: false)
             }
-            else if (!constants.isEmpty || !nullarySubroutines.isEmpty), word.count <= 256,
-                let name = Self.qualifiedName(word, after: currentPackage, isPackage: false),
-                constants.contains(name) || nullarySubroutines.contains(name)
-            {
+            else if isBareShiftOperand(word) {
                 tail = .operand
             }
             else if isPrintPrefix, let last = word.last, (48...57).contains(last) {
