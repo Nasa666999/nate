@@ -10,7 +10,7 @@ enum StructuralInsertionContext {
     /// - initial: 本行开始前已确认的词法状态。
     /// - scanner: 与完整来源及当前语言绑定的词法扫描器。
     /// - language: 当前内置语言的注释及字面规则。
-    /// - template: PHP 或 JSP 整行分析采用的模板形态，其它语言为空。
+    /// - template: PHP 或 JSP 整行分析采用的模板形态，其它语言使用普通词法。
     /// 返回：前缀完整扫描后确在代码区时为真，不透明区为假；词法证据不足时抛错。
     static func isCode(
         source: [UInt8],
@@ -19,7 +19,7 @@ enum StructuralInsertionContext {
         initial: SyntaxState,
         scanner: SyntaxScanner,
         language: LanguageDefinition,
-        template: Bool? = nil
+        template: StructuralTemplateContext = .otherLanguage
     ) throws -> Bool {
         if language.id == "css" {
             return try CSSLexing.isCode(
@@ -114,7 +114,7 @@ enum StructuralInsertionContext {
         guard state.diagnostic == nil else {
             throw NateError.message(state.diagnostic ?? "结构字符的插入点缺少完整词法证据。")
         }
-        if template == true {
+        if template == .template {
             // 宿主空行和标记区可以没有词元，只有延续到光标处的服务器代码才可调整原前缀。
             return state.markupHighlight?.template?.isStructuralCode == true
         }
