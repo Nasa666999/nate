@@ -166,14 +166,15 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         return end
     }
 
-    /// 业务作用：Perl 和 Raku 的引用操作符占用完整定界范围，内部井号不会开始行注释。
+    /// 业务作用：引用和 Perl 匹配操作符占用完整定界范围，内部标点不参与注释及花括号配对。
     /// 参数说明:
     /// - bytes: 当前实际代码片段。
     /// - start: 可用操作符的首字节。
     /// - language: 决定词法编号和引用形态的语言标识。
     /// 返回：已确认的引用状态与开端长度，普通标识符仍由通用词法处理。
     private static func quotedOperator(in bytes: [UInt8], at start: Int, language: String) -> (Self, Int)? {
-        guard bytes[start] == 113, start + 1 < bytes.count,
+        let perlMatch = language == "perl" && bytes[start] == 109
+        guard bytes[start] == 113 || perlMatch, start + 1 < bytes.count,
             start == 0
                 || !NativeBasicCharacters.isIdentifier(bytes[start - 1])
                     && ![36, 37, 38, 64].contains(bytes[start - 1])
@@ -182,7 +183,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         }
         var delimiter = start + 1
         let suffix = bytes[delimiter]
-        if suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
+        if !perlMatch, suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
             delimiter += 1
         }
         let operatorEnd = delimiter
@@ -196,11 +197,17 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         let paired = closingDelimiter(for: marker)
         // Perl 的井号紧接引用操作符时才是分隔符。中间有空白时由行注释规则接手。
         let perlHash = language == "perl" && marker == 35 && delimiter == operatorEnd
-        guard paired != nil || perlHash || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker) else {
+        let perlComma = language == "perl" && marker == 44
+        guard
+            paired != nil || perlHash || perlComma || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker)
+        else {
             return nil
         }
         let number: Int
-        if language == "raku" {
+        if perlMatch {
+            number = 17
+        }
+        else if language == "raku" {
             number = suffix == 113 ? 10 : 9
         }
         else {
