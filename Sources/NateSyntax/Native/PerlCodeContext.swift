@@ -28,6 +28,13 @@ struct PerlCodeContext: Equatable, Sendable {
         tail == .bracedHandle
     }
 
+    /// 业务作用：打印命令与标量位于相邻物理行时，后续带引号正文仍可使用已确认的间接句柄。
+    /// 参数说明: 无。
+    /// 返回：最近的有效词元是打印命令的间接标量句柄时为真。
+    var followsIndirectHandle: Bool {
+        tail == .indirectHandle
+    }
+
     /// 业务作用：限定符及变量前缀后的名称继续按代码读取，跨行时也不能取得引用操作符的身份。
     /// 参数说明: 无。
     /// 返回：当前位置可以尝试识别独立 Perl 引用操作符时为真。
@@ -90,7 +97,8 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         switch first {
         case 36:
-            tail = tail == .printCommand ? .fileHandleName : .variableName
+            let separated = start == 0 || NativeBasicCharacters.isSpace(bytes[start - 1])
+            tail = tail == .printCommand && separated ? .fileHandleName : .variableName
         case 37:
             // 已有左操作数时，百分号开启右侧表达式，不能占用下一行引用的名称。
             tail = continuesShift(quoteSeparated: true) ? .other : .variableName
