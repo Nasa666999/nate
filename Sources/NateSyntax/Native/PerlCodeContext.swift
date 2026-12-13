@@ -1,4 +1,6 @@
 struct PerlCodeContext: Equatable, Sendable {
+    private typealias Name = [UInt8]
+
     private enum Tail: Equatable {
         case other
         case operand
@@ -9,17 +11,17 @@ struct PerlCodeContext: Equatable, Sendable {
         case indirectHandle
         case bareHandle
         case bracedHandle
-        case namePrefix(String?, forPrint: Bool)
-        case qualifiedName(String?, forPrint: Bool)
+        case namePrefix(Name?, forPrint: Bool)
+        case qualifiedName(Name?, forPrint: Bool)
         case methodName
         case coreName
         case coreQualifier
         case useKeyword
         case constantKeyword
-        case constantName(String)
+        case constantName(Name)
         case packageKeyword
-        case packageName(String?)
-        case packageQualifier(String?)
+        case packageName(Name?)
+        case packageQualifier(Name?)
         case subKeyword
         case subName
         case controlHead
@@ -37,7 +39,7 @@ struct PerlCodeContext: Equatable, Sendable {
 
     private struct PackageScope: Equatable {
         let depth: Int
-        let previous: String?
+        let previous: Name?
     }
 
     private var tail: Tail = .statementStart
@@ -45,10 +47,11 @@ struct PerlCodeContext: Equatable, Sendable {
     private var controlHeadDepths: [Int] = []
     private var braceDepth = 0
     private var markedBraces: [MarkedBrace] = []
-    private static let rootPackage = "main"
-    private var currentPackage: String? = Self.rootPackage
+    private static let rootPackage = Name("main".utf8)
+    private var currentPackage: Name? = Self.rootPackage
     private var packageScopes: [PackageScope] = []
-    private var constants: Set<String> = []
+    // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
+    private var constants: Set<Name> = []
 
     /// 业务作用：确认可直接跟引用正文的语句块和打印句柄，保留普通值花括号的左移语义。
     /// 参数说明: 无。
@@ -121,7 +124,7 @@ struct PerlCodeContext: Equatable, Sendable {
             if SyntaxEngine.isWord(bytes[start + 1]),
                 name.allSatisfy({ SyntaxEngine.isWord($0) || (48...57).contains($0) })
             {
-                tail = .constantName(String(decoding: name, as: UTF8.self))
+                tail = .constantName(Name(name))
                 return
             }
         }
@@ -157,7 +160,7 @@ struct PerlCodeContext: Equatable, Sendable {
             if first == 61, following == 62 {
                 // 只有完整的 use constant 名称及定界符才注册操作数，普通裸词不能借此吞掉引用正文。
                 if case .constantName(let name) = tail, let currentPackage, constants.count < 4096 {
-                    constants.insert(currentPackage + "::" + name)
+                    constants.insert(currentPackage + [58, 58] + name)
                 }
                 tail = .other
                 return
@@ -252,7 +255,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - name: 已识别的包名；超出名称预算时为空。
     /// 返回：切换当前包，同一深度的多次声明仍恢复到进入该块时的包。
-    private mutating func selectPackage(_ name: String?) {
+    private mutating func selectPackage(_ name: Name?) {
         if braceDepth > 0, packageScopes.last?.depth != braceDepth {
             // 只保存首次进入该深度时的包，后续同层声明共用这一还原点。
             guard packageScopes.count < 4096 else {
@@ -271,17 +274,17 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：完整且未超预算的名称；无法确认时为空，后续成分不单独当作完整包名。
     private static func qualifiedName(
         _ word: ArraySlice<UInt8>,
-        after prefix: String?,
+        after prefix: Name?,
         isPackage: Bool
-    ) -> String? {
+    ) -> Name? {
         if isPackage, prefix == Self.rootPackage {
-            return word.count <= 256 ? String(decoding: word, as: UTF8.self) : nil
+            return word.count <= 256 ? Name(word) : nil
         }
         let limit = isPackage ? 256 : 514
-        guard let prefix, prefix.utf8.count + 2 + word.count <= limit else {
+        guard let prefix, prefix.count + 2 + word.count <= limit else {
             return nil
         }
-        return prefix + "::" + String(decoding: word, as: UTF8.self)
+        return prefix + [58, 58] + word
     }
 
     /// 业务作用：在已知词元边界区分变量、裸方法、已声明常量与可开启文件句柄的内置命令。
@@ -301,7 +304,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case .fileHandleName:
             tail = .indirectHandle
         case _ where isPrintPrefix && followedByQualifier:
-            let name = word.count <= 256 ? String(decoding: word, as: UTF8.self) : nil
+            let name = word.count <= 256 ? Name(word) : nil
             tail = .namePrefix(name, forPrint: true)
         case .qualifiedName(let prefix, let forPrint) where !forPrint || attachedToPrefix:
             let name = Self.qualifiedName(word, after: prefix, isPackage: followedByQualifier)
@@ -326,9 +329,9 @@ struct PerlCodeContext: Equatable, Sendable {
         case .useKeyword where word.elementsEqual("constant".utf8):
             tail = .constantKeyword
         case .constantKeyword where word.count <= 256:
-            tail = .constantName(String(decoding: word, as: UTF8.self))
+            tail = .constantName(Name(word))
         case .packageKeyword:
-            let name = word.count <= 256 ? String(decoding: word, as: UTF8.self) : nil
+            let name = word.count <= 256 ? Name(word) : nil
             tail = .packageName(name)
         case .packageQualifier(let prefix):
             tail = .packageName(Self.qualifiedName(word, after: prefix, isPackage: true))
@@ -381,11 +384,11 @@ struct PerlCodeContext: Equatable, Sendable {
                 }
             }
             if followedByQualifier {
-                let name = word.count <= 256 ? String(decoding: word, as: UTF8.self) : nil
+                let name = word.count <= 256 ? Name(word) : nil
                 tail = .namePrefix(name, forPrint: false)
             }
             else if let currentPackage, !constants.isEmpty, word.count <= 256,
-                constants.contains(currentPackage + "::" + String(decoding: word, as: UTF8.self))
+                constants.contains(currentPackage + [58, 58] + word)
             {
                 tail = .operand
             }
