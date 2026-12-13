@@ -339,7 +339,7 @@ public struct StructuralIndentationPlan: Sendable {
         }
         let scanner = SyntaxScanner(language: language, snapshot: snapshot, deadline: deadline)
         let rust = identifier == "rust"
-        let template = try scanner.structuralTemplateContext(through: lastLine, permit: permit)
+        let template = try scanner.structuralTemplateContext(permit: permit)
         let supportsControlLines =
             !["perl", "rust", "powershell", "json", "json5", "lua", "sql", "css"].contains(identifier)
         var state = SyntaxState()

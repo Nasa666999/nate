@@ -1,27 +1,30 @@
 import NateCore
 
 extension SyntaxScanner {
-    /// 业务作用：PHP 与 JSP 结构输入先确认真实模板边界，独立代码片段沿当前语言的注释和字面规则处理。
+    /// 业务作用：从固定正文确认 PHP 与 JSP 模板，首个服务器区之前的宿主也采用模板规则。
     /// 参数说明:
-    /// - lastLine: 本次输入所需的末个物理行。
     /// - permit: 当前原文与操作仍有分析资格。
-    /// 返回：其它语言为空，PHP 与 JSP 分别返回是否存在实际宿主标记。
-    func structuralTemplateContext(through lastLine: Int, permit: @Sendable () -> Bool) throws -> Bool? {
+    /// 返回：其它语言为空，找到实际模板标记时为真，完整正文确认是独立片段时为假；失去证据时抛错。
+    func structuralTemplateContext(permit: @Sendable () -> Bool) throws -> Bool? {
         guard language.id == "php" || language.id == "jsp", let snapshot else {
             return nil
         }
         var lexical = SyntaxState()
         var firstContent = true
-        var budget = ANSILexingBudget(deadline: deadline, maximumSteps: 67_108_864)
-        for line in 0...lastLine {
+        let maximumBytes = 67_108_864
+        var remainingBytes = maximumBytes
+        var budget = ANSILexingBudget(deadline: deadline, maximumSteps: maximumBytes)
+        // 光标位置不能限定模板判定范围。找到定界符前，后续行仍可能确认当前光标属于宿主。
+        for line in 0..<snapshot.text.lineCount {
             try budget.check()
             guard permit() else {
                 throw CancellationError()
             }
             let row = snapshot.text.lineRange(line)
-            guard row.count <= 1_048_576 else {
-                throw NateError.message("模板结构的前置词法超过单行 1 MiB。")
+            guard line < 1_048_576, row.count <= 1_048_576, row.count <= remainingBytes else {
+                throw NateError.message("模板结构判定超过单行 1 MiB、64 MiB 原文或一百万行。")
             }
+            remainingBytes -= row.count
             let source = snapshot.text.text(in: row)
             let bytes = Array(source.utf8)
             let opaque = SyntaxEngine.scan(
@@ -60,6 +63,10 @@ extension SyntaxScanner {
                     firstContent = false
                 }
             }
+        }
+        try budget.check()
+        guard permit() else {
+            throw CancellationError()
         }
         return false
     }
