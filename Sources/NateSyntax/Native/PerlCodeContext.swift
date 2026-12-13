@@ -153,6 +153,8 @@ struct PerlCodeContext: Equatable, Sendable {
                 case .operand: tail = .variableName
                 case .indirectHandle: tail = .fileHandleName
                 case .namePrefix(let name, let forPrint): tail = .qualifiedName(name, forPrint: forPrint)
+                case .printCommand, .printArguments:
+                    tail = .qualifiedName(Self.rootPackage, forPrint: true)
                 case .packageKeyword: tail = .packageQualifier(Self.rootPackage)
                 case .packageName(let name): tail = .packageQualifier(name)
                 case .coreName: tail = .coreQualifier
