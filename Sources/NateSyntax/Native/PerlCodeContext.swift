@@ -487,7 +487,9 @@ struct PerlCodeContext: Equatable, Sendable {
             return nil
         }
         var end = first + 1
-        while end < bytes.count, end - first < 32, NativeBasicCharacters.isDecimal(bytes[end]) {
+        while end < bytes.count, end - first < 32,
+            NativeBasicCharacters.isDecimal(bytes[end]) || bytes[end] == 95
+        {
             end += 1
         }
         guard end == bytes.count || bytes[end] == 59 || NativeBasicCharacters.isSpace(bytes[end]) else {
@@ -505,7 +507,10 @@ struct PerlCodeContext: Equatable, Sendable {
         guard version.count <= 32 else {
             return nil
         }
-        let parts = version.split(separator: 46, omittingEmptySubsequences: false)
+        let digitsAndSeparators = version.filter {
+            $0 != 95
+        }
+        let parts = digitsAndSeparators.split(separator: 46, omittingEmptySubsequences: false)
         guard parts.count >= 2, (dotted || parts.count == 2),
             let major = Int(String(decoding: parts[0], as: UTF8.self))
         else {
@@ -521,13 +526,13 @@ struct PerlCodeContext: Equatable, Sendable {
         return major > 5 || major == 5 && minor >= 36
     }
 
-    /// 业务作用：从 feature 的字面参数确认签名开关或包含签名的功能集。
+    /// 业务作用：从 feature 或 experimental 的字面参数确认签名开关。
     /// 参数说明:
     /// - literal: 当前引号词元的原字节。
     /// - style: 词法样式编号，用来区分引号形式与词组列表。
     /// 返回：可从当前文字确认声明涉及签名时为真。
     private static func mentionsSignatures(in literal: ArraySlice<UInt8>, style: UInt8?) -> Bool {
-        guard (3...1024).contains(literal.count), let first = literal.first else {
+        guard (3...1024).contains(literal.count) else {
             return false
         }
         if style == 30 {
@@ -535,10 +540,36 @@ struct PerlCodeContext: Equatable, Sendable {
                 !NativeBasicCharacters.isIdentifier($0) && $0 != 58 && $0 != 46
             }.contains(where: isSignatureFeature)
         }
-        guard first == 34 || first == 39, literal.last == first else {
+        guard let value = quotedValue(in: literal, style: style) else {
             return false
         }
-        return isSignatureFeature(literal.dropFirst().dropLast())
+        return isSignatureFeature(value)
+    }
+
+    /// 业务作用：读取已确认引号词元的字面内容，为声明识别保留原字节。
+    /// 参数说明:
+    /// - literal: 含定界符的单个词元。
+    /// - style: 词法编号，用于区别普通引号、q 和 qq。
+    /// 返回：原始内容的范围；未闭合或其它类型的词元为空。
+    private static func quotedValue(in literal: ArraySlice<UInt8>, style: UInt8?) -> ArraySlice<UInt8>? {
+        guard literal.count >= 2, let first = literal.first else {
+            return nil
+        }
+        if first == 34 || first == 39 {
+            return literal.last == first ? literal.dropFirst().dropLast() : nil
+        }
+        guard first == 113, style == 26 || style == 27 else {
+            return nil
+        }
+        let delimitersAndValue = literal.dropFirst(style == 27 ? 2 : 1).drop {
+            $0 == 32 || $0 == 9
+        }
+        guard delimitersAndValue.count >= 2, let open = delimitersAndValue.first,
+            delimitersAndValue.last == (SupplementalLanguageBlock.closingDelimiter(for: open) ?? open)
+        else {
+            return nil
+        }
+        return delimitersAndValue.dropFirst().dropLast()
     }
 
     /// 业务作用：判断一个功能名是否直接开启签名或选择包含签名的预设集。
@@ -633,7 +664,9 @@ struct PerlCodeContext: Equatable, Sendable {
             break
         case .useKeyword where word.elementsEqual("constant".utf8):
             tail = .constantKeyword
-        case _ where (tail == .useKeyword || tail == .noKeyword) && word.elementsEqual("feature".utf8):
+        case _
+        where (tail == .useKeyword || tail == .noKeyword)
+            && (word.elementsEqual("feature".utf8) || word.elementsEqual("experimental".utf8)):
             tail = .featureImport(enables: tail == .useKeyword, hasArgument: false)
         case .constantKeyword where word.count <= 256:
             tail = .constantName(Name(word))

@@ -235,7 +235,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// 参数说明:
     /// - marker: 当前确认的左分隔符。
     /// 返回：成对定界符的右半部分，非成对标记为空。
-    private static func closingDelimiter(for marker: UInt8) -> UInt8? {
+    static func closingDelimiter(for marker: UInt8) -> UInt8? {
         switch marker {
         case 40: return 41
         case 60: return 62
