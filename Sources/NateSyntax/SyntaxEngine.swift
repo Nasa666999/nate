@@ -331,8 +331,11 @@ public enum SyntaxEngine {
         guard bytes[start] == 36, start + 1 < bytes.count else {
             return nil
         }
-        if [33, 45, 63, 124].contains(bytes[start + 1]) {
+        if [33, 45, 63, 64, 124].contains(bytes[start + 1]) {
             return start + 2
+        }
+        if bytes[start + 1] == 94, start + 2 < bytes.count, (65...90).contains(bytes[start + 2]) {
+            return start + 3
         }
         if bytes[start + 1] == 36,
             start + 2 == bytes.count || !isWord(bytes[start + 2]) && bytes[start + 2] != 123
