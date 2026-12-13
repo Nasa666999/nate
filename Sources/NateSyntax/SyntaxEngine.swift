@@ -324,7 +324,7 @@ public enum SyntaxEngine {
     /// 参数说明:
     /// - bytes: 当前已进入代码区的物理片段。
     /// - start: 标量前缀的候选起点。
-    /// 返回：命名数组的完整标量边界，或花括号解引用的标量前缀边界。
+    /// 返回：命名数组或短解引用的完整标量边界，或花括号解引用的标量前缀边界。
     private static func perlLastIndexEnd(in bytes: [UInt8], at start: Int) -> Int? {
         guard bytes[start] == 36, start + 2 < bytes.count, bytes[start + 1] == 35 else {
             return nil
@@ -334,6 +334,9 @@ public enum SyntaxEngine {
             return start + 2
         }
         var end = start + 2
+        if bytes[end] == 36 {
+            end += 1
+        }
         if end + 1 < bytes.count, bytes[end] == 58, bytes[end + 1] == 58 {
             end += 2
         }
