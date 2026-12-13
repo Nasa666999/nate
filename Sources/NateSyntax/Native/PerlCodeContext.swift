@@ -24,6 +24,9 @@ struct PerlCodeContext: Equatable, Sendable {
         case packageQualifier(Name?)
         case subKeyword
         case subName
+        case subQualifier
+        case subAttribute
+        case subAttributeName
         case controlHead
         case loopHead
         case loopVariable
@@ -37,6 +40,11 @@ struct PerlCodeContext: Equatable, Sendable {
         let endsStatement: Bool
     }
 
+    private struct MarkedParenthesis: Equatable {
+        let depth: Int
+        let closing: Tail
+    }
+
     private struct PackageScope: Equatable {
         let depth: Int
         let previous: Name?
@@ -44,7 +52,7 @@ struct PerlCodeContext: Equatable, Sendable {
 
     private var tail: Tail = .statementStart
     private var parenthesisDepth = 0
-    private var controlHeadDepths: [Int] = []
+    private var markedParentheses: [MarkedParenthesis] = []
     private var braceDepth = 0
     private var markedBraces: [MarkedBrace] = []
     private static let rootPackage = Name("main".utf8)
@@ -89,6 +97,7 @@ struct PerlCodeContext: Equatable, Sendable {
         return tail != .methodName && tail != .coreQualifier
             && tail != .variableName && tail != .fileHandleName
             && tail != .subKeyword && tail != .packageKeyword
+            && tail != .subQualifier && tail != .subAttribute && tail != .subAttributeName
     }
 
     /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
@@ -146,6 +155,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 case .packageKeyword: tail = .packageQualifier(Self.rootPackage)
                 case .packageName(let name): tail = .packageQualifier(name)
                 case .coreName: tail = .coreQualifier
+                case .subKeyword, .subName: tail = .subQualifier
                 case .other, .statementStart, .statementEnd:
                     tail = .qualifiedName(Self.rootPackage, forPrint: false)
                 default:
@@ -185,16 +195,24 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .variableName
         case 40:
             parenthesisDepth += 1
-            if tail == .controlHead || tail == .loopHead || tail == .subName,
-                controlHeadDepths.count < 4096
-            {
-                controlHeadDepths.append(parenthesisDepth)
+            let closing: Tail?
+            switch tail {
+            case .controlHead, .loopHead:
+                closing = .controlBody
+            case .subName, .subAttributeName:
+                closing = tail
+            default:
+                closing = nil
+            }
+            // 返回命名声明时保留其身份，属性仍可延续到真正的函数体。
+            if let closing, markedParentheses.count < 4096 {
+                markedParentheses.append(MarkedParenthesis(depth: parenthesisDepth, closing: closing))
             }
             tail = tail == .printCommand ? .printArguments : .other
         case 41:
-            if controlHeadDepths.last == parenthesisDepth {
-                controlHeadDepths.removeLast()
-                tail = .controlBody
+            if let mark = markedParentheses.last, mark.depth == parenthesisDepth {
+                markedParentheses.removeLast()
+                tail = mark.closing
             }
             else {
                 tail = .operand
@@ -202,6 +220,8 @@ struct PerlCodeContext: Equatable, Sendable {
             parenthesisDepth = max(0, parenthesisDepth - 1)
         case 93:
             tail = .operand
+        case 58:
+            tail = tail == .subName || tail == .subAttributeName ? .subAttribute : .other
         case 59:
             if case .packageName(let name) = tail {
                 selectPackage(name)
@@ -216,7 +236,8 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             else {
                 endsStatement =
-                    tail == .controlBody || tail == .subName || tail == .statementStart
+                    tail == .controlBody || tail == .subName || tail == .subAttributeName
+                    || tail == .statementStart
                     || tail == .statementEnd
             }
             // 稀疏记录有语法身份的开端；普通花括号仍推进深度，保持外层句柄和语句的配对。
@@ -338,8 +359,10 @@ struct PerlCodeContext: Equatable, Sendable {
         case .packageName
         where word.first == 118 && word.count > 1 && word.dropFirst().allSatisfy({ (48...57).contains($0) }):
             break
-        case .subKeyword:
+        case .subKeyword, .subQualifier:
             tail = .subName
+        case .subAttribute, .subAttributeName:
+            tail = .subAttributeName
         default:
             // 仅比较本词元，已扫描的限定符决定名称能否取得内置命令的身份。
             if tail == .coreQualifier || !attachedToPrefix {
