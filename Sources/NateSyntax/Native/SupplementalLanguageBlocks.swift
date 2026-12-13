@@ -256,13 +256,6 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         guard bytes[start] == 60, start + 2 < bytes.count, bytes[start + 1] == 60 else {
             return nil
         }
-        let prefix = bytes[..<start].reversed().drop(while: { $0 == 32 || $0 == 9 })
-        if let previous = prefix.first,
-            (48...57).contains(previous) || [34, 39, 41, 62, 93, 96, 125].contains(previous)
-        {
-            // 常见值的右侧移位仍保留代码身份，避免将后续普通 Perl 代码吞入正文状态。
-            return nil
-        }
         var cursor = start + 2
         while cursor < bytes.count, bytes[cursor] == 32 || bytes[cursor] == 9 {
             cursor += 1
@@ -277,6 +270,10 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         case 34: number = 24
         case 96: number = 25
         default: return nil
+        }
+        // 只有值起始位置能够开启引用正文；把左操作数当成定界符上下文会改变之后每行的词法。
+        guard !perlFollowsShiftOperand(in: bytes, at: start, quoteAt: cursor) else {
+            return nil
         }
         let opener = cursor + 1
         cursor = opener
@@ -299,6 +296,67 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
             ),
             cursor + 1
         )
+    }
+
+    /// 业务作用：区分 Perl 的左移操作数和打印语句可选的文件句柄，按代码上下文决定能否开启引用正文。
+    /// 参数说明:
+    /// - bytes: 当前已识别到候选指令的原始代码行。
+    /// - start: 两个左尖括号的首字节。
+    /// - quote: 候选定界符起始引号的位置。
+    /// 返回：已有左移操作数时为真；可在当前位置开始引用表达式时为假。
+    private static func perlFollowsShiftOperand(in bytes: [UInt8], at start: Int, quoteAt quote: Int) -> Bool
+    {
+        var end = start
+        while end > 0, bytes[end - 1] == 32 || bytes[end - 1] == 9 {
+            end -= 1
+        }
+        guard end > 0 else {
+            return false
+        }
+        if end > 1, bytes[end - 2] == 36, [33, 36, 63].contains(bytes[end - 1]) {
+            return true
+        }
+        let name = perlNameStart(in: bytes, before: end)
+        guard name < end, name > 0, [36, 64, 37].contains(bytes[name - 1]) else {
+            let previous = bytes[end - 1]
+            return (48...57).contains(previous) || [34, 39, 41, 62, 93, 96, 125].contains(previous)
+        }
+        var commandEnd = name - 1
+        // 只有与打印命令分隔的标量且引号紧接 << 时，才能采用间接文件句柄形态。
+        guard bytes[commandEnd] == 36, end < start, quote == start + 2, commandEnd > 0,
+            bytes[commandEnd - 1] == 32 || bytes[commandEnd - 1] == 9
+        else {
+            return true
+        }
+        while commandEnd > 0, bytes[commandEnd - 1] == 32 || bytes[commandEnd - 1] == 9 {
+            commandEnd -= 1
+        }
+        let commandStart = perlNameStart(in: bytes, before: commandEnd)
+        let command = String(decoding: bytes[commandStart..<commandEnd], as: UTF8.self)
+        return !["print", "printf", "say", "CORE::print", "CORE::printf", "CORE::say"].contains(command)
+            || commandStart > 0 && [36, 37, 38, 58, 62, 64].contains(bytes[commandStart - 1])
+    }
+
+    /// 业务作用：沿 Perl 名称的原字节识别变量或关键字边界，包限定和 UTF-8 名称作为同一词元处理。
+    /// 参数说明:
+    /// - bytes: 当前代码行。
+    /// - end: 候选名称的排他终点。
+    /// 返回：名称的下界；末尾没有名称成分时返回原终点。
+    private static func perlNameStart(in bytes: [UInt8], before end: Int) -> Int {
+        var start = end
+        while start > 0 {
+            let byte = bytes[start - 1]
+            if SyntaxEngine.isWord(byte) || (48...57).contains(byte) {
+                start -= 1
+            }
+            else if byte == 58, start > 1, bytes[start - 2] == 58 {
+                start -= 2
+            }
+            else {
+                break
+            }
+        }
+        return start
     }
 
     /// 业务作用：区分 Perl 正文与 POD、Raku 文档块及 txt2tags 整行文字，块内标记不冒充代码关键词。
