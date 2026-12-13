@@ -1,5 +1,5 @@
 struct PerlCodeContext: Equatable, Sendable {
-    private enum Tail {
+    private enum Tail: Equatable {
         case other
         case operand
         case variableName
@@ -8,13 +8,18 @@ struct PerlCodeContext: Equatable, Sendable {
         case indirectHandle
         case bracedHandle
         case qualifiedName
+        case methodName
         case coreName
         case coreQualifier
+        case useKeyword
+        case constantKeyword
+        case constantName(String)
     }
 
     private var tail: Tail = .other
     private var braceDepth = 0
     private var printHandleDepths: [Int] = []
+    private var constants: Set<String> = []
 
     /// 业务作用：已配对的打印句柄允许开启后续引用正文，即使闭合与命令分处不同物理行。
     /// 参数说明: 无。
@@ -27,7 +32,8 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明: 无。
     /// 返回：当前位置可以尝试识别独立 Perl 引用操作符时为真。
     var allowsQuoteOperator: Bool {
-        tail != .qualifiedName && tail != .coreQualifier && tail != .variableName && tail != .fileHandleName
+        tail != .qualifiedName && tail != .methodName && tail != .coreQualifier
+            && tail != .variableName && tail != .fileHandleName
     }
 
     /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
@@ -70,7 +76,15 @@ struct PerlCodeContext: Equatable, Sendable {
                 return
             }
             if first == 45, following == 62 {
-                tail = .qualifiedName
+                tail = .methodName
+                return
+            }
+            if first == 61, following == 62 {
+                // 只有完整的 use constant 名称及定界符才注册操作数，普通裸词不能借此吞掉引用正文。
+                if case .constantName(let name) = tail, constants.count < 4096 {
+                    constants.insert(name)
+                }
+                tail = .other
                 return
             }
         }
@@ -101,24 +115,57 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             braceDepth = max(0, braceDepth - 1)
         default:
-            if SyntaxEngine.isWord(first), tail == .variableName || tail == .fileHandleName {
-                tail = tail == .fileHandleName ? .indirectHandle : .operand
+            if !SyntaxEngine.isWord(first) {
+                tail = .other
+                return
             }
-            else if tail == .coreQualifier
-                || tail != .qualifiedName
-                    && (start == 0 || ![36, 37, 38, 58, 62, 64].contains(bytes[start - 1]))
-            {
-                let word = bytes[start..<end]
-                // 仅依据已扫描的限定符识别内置命令，长名称的每段都只比较当前词元。
+            consumeWord(
+                bytes[start..<end],
+                attachedToPrefix: start > 0 && [36, 37, 38, 58, 62, 64].contains(bytes[start - 1])
+            )
+        }
+    }
+
+    /// 业务作用：在已知词元边界区分变量、裸方法、已声明常量与可开启文件句柄的内置命令。
+    /// 参数说明:
+    /// - word: 当前完整名称的原字节。
+    /// - attachedToPrefix: 名称紧随可能改变其解释的标点时为真。
+    /// 返回：更新续行状态，不查询或执行 Perl 代码。
+    private mutating func consumeWord(_ word: ArraySlice<UInt8>, attachedToPrefix: Bool) {
+        switch tail {
+        case .variableName, .methodName:
+            tail = .operand
+        case .fileHandleName:
+            tail = .indirectHandle
+        case .qualifiedName:
+            tail = .other
+        case .useKeyword where word.elementsEqual("constant".utf8):
+            tail = .constantKeyword
+        case .constantKeyword where word.count <= 256:
+            tail = .constantName(String(decoding: word, as: UTF8.self))
+        default:
+            // 仅比较本词元，已扫描的限定符决定名称能否取得内置命令的身份。
+            if tail == .coreQualifier || !attachedToPrefix {
                 if (3...6).contains(word.count),
                     word.elementsEqual("print".utf8) || word.elementsEqual("printf".utf8)
                         || word.elementsEqual("say".utf8)
                 {
                     tail = .printCommand
+                    return
                 }
-                else {
-                    tail = word.elementsEqual("CORE".utf8) && tail != .coreQualifier ? .coreName : .other
+                if word.elementsEqual("CORE".utf8), tail != .coreQualifier {
+                    tail = .coreName
+                    return
                 }
+                if word.elementsEqual("use".utf8), tail != .coreQualifier {
+                    tail = .useKeyword
+                    return
+                }
+            }
+            if !constants.isEmpty, word.count <= 256,
+                constants.contains(String(decoding: word, as: UTF8.self))
+            {
+                tail = .operand
             }
             else {
                 tail = .other

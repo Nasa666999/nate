@@ -202,7 +202,7 @@ public enum SyntaxEngine {
                 i = end
                 emit(start, i, .string, style: "coffeescript:14")
             }
-            else if language.id == "perl", let end = perlLastIndexEnd(in: bytes, at: i) {
+            else if language.id == "perl", let end = perlScalarEnd(in: bytes, at: i) {
                 i = end
                 emit(start, i, .text, style: "perl:12")
             }
@@ -301,7 +301,7 @@ public enum SyntaxEngine {
             else {
                 if perlContext != nil, i + 1 < bytes.count,
                     bytes[i] == bytes[i + 1] && [43, 45, 58].contains(bytes[i])
-                        || bytes[i] == 45 && bytes[i + 1] == 62
+                        || (bytes[i] == 45 || bytes[i] == 61) && bytes[i + 1] == 62
                 {
                     i += 2
                 }
@@ -320,13 +320,24 @@ public enum SyntaxEngine {
         return result
     }
 
-    /// 业务作用：Perl 的数组末索引是单个标量，内部井号不开始注释。
+    /// 业务作用：识别 Perl 特殊标量及数组末索引，后继续行可保留左操作数身份。
     /// 参数说明:
     /// - bytes: 当前已进入代码区的物理片段。
     /// - start: 标量前缀的候选起点。
-    /// 返回：命名数组或短解引用的完整标量边界，或花括号解引用的标量前缀边界。
-    private static func perlLastIndexEnd(in bytes: [UInt8], at start: Int) -> Int? {
-        guard bytes[start] == 36, start + 2 < bytes.count, bytes[start + 1] == 35 else {
+    /// 返回：已确认的特殊标量或数组末索引范围，花括号解引用只占用标量前缀。
+    private static func perlScalarEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        guard bytes[start] == 36, start + 1 < bytes.count else {
+            return nil
+        }
+        if bytes[start + 1] == 33 || bytes[start + 1] == 63 {
+            return start + 2
+        }
+        if bytes[start + 1] == 36,
+            start + 2 == bytes.count || !isWord(bytes[start + 2]) && bytes[start + 2] != 123
+        {
+            return start + 2
+        }
+        guard start + 2 < bytes.count, bytes[start + 1] == 35 else {
             return nil
         }
         if bytes[start + 2] == 123 {

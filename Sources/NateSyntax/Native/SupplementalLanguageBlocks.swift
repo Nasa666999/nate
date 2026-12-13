@@ -325,6 +325,9 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         if context.followsBracedHandle {
             return false
         }
+        if context.continuesShift(quoteSeparated: false) {
+            return true
+        }
         var end = start
         while end > 0, bytes[end - 1] == 32 || bytes[end - 1] == 9 {
             end -= 1
