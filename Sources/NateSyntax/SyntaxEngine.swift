@@ -322,7 +322,7 @@ public enum SyntaxEngine {
         return result
     }
 
-    /// 业务作用：识别 Perl 特殊标量及数组末索引，后继续行可保留左操作数身份。
+    /// 业务作用：识别 Perl 特殊标量及数组末索引，保留它们在续行中的左操作数身份。
     /// 参数说明:
     /// - bytes: 当前已进入代码区的物理片段。
     /// - start: 标量前缀的候选起点。
@@ -331,7 +331,7 @@ public enum SyntaxEngine {
         guard bytes[start] == 36, start + 1 < bytes.count else {
             return nil
         }
-        if bytes[start + 1] == 33 || bytes[start + 1] == 63 {
+        if [33, 45, 63, 124].contains(bytes[start + 1]) {
             return start + 2
         }
         if bytes[start + 1] == 36,
