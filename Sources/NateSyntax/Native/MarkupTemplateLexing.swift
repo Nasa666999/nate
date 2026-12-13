@@ -243,11 +243,51 @@ struct MarkupTemplateLexing: Equatable, Sendable {
     }
 }
 
-private struct PHPDocumentString: Equatable, Sendable {
+struct PHPDocumentString: Equatable, Sendable {
     let delimiter: [UInt8]
     let style: MarkupTemplateLexing.Style
     private var atLineStart = false
     private var complexVariable = false
+
+    /// 业务作用：独立 PHP 片段借用服务器区的文档字符串边界，字面中的标记及括号不能开启模板或代码块。
+    /// 参数说明:
+    /// - bytes: 当前物理片段的原字节。
+    /// - start: 尚未被常规词法消费的位置。
+    /// - deadline: 当前结构分析的共同截止。
+    /// - state: 跨物理行保留的实际文档字符串。
+    /// 返回：已确认字面范围的排他终点；普通代码为空，超出词法额度时抛错。
+    static func fragmentEnd(
+        in bytes: [UInt8],
+        at start: Int,
+        deadline: ContinuousClock.Instant,
+        state: inout Self?
+    ) throws -> Int? {
+        var cursor = start
+        var budget = ANSILexingBudget(deadline: deadline, maximumSteps: 8_388_608)
+        if state == nil {
+            guard bytes.count - start >= 3, bytes[start..<(start + 3)].elementsEqual([60, 60, 60]),
+                let (opener, end) = try open(in: bytes, after: start + 3, budget: &budget)
+            else {
+                return nil
+            }
+            state = opener
+            cursor = end
+        }
+        guard var literal = state else {
+            return nil
+        }
+        while cursor < bytes.count {
+            try budget.consume()
+            let span = try literal.read(in: bytes, at: cursor, budget: &budget)
+            cursor = span.end
+            if span.finished {
+                state = nil
+                return cursor
+            }
+        }
+        state = literal
+        return cursor
+    }
 
     /// 业务作用：只在 PHP 代码中确认带物理换行的 heredoc 或 nowdoc 引用，引用名比较保留原字节。
     /// 参数说明:

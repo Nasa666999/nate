@@ -98,6 +98,7 @@ public struct SyntaxState: Sendable, Equatable {
     var supplementalDocumentBlock: SupplementalDocumentBlock?
     var pendingPerlHeredocs: [SupplementalDocumentBlock] = []
     var markupHighlight: MarkupHighlightState?
+    var phpFragmentLiteral: PHPDocumentString?
     var python = PythonLexicalState()
     var json = JSONLexicalState()
     var c = CLexicalState()
@@ -473,7 +474,8 @@ public struct SyntaxScanner: Sendable {
             base: base,
             language: language,
             keywords: keywords,
-            state: &state
+            state: &state,
+            deadline: deadline
         )
     }
 }

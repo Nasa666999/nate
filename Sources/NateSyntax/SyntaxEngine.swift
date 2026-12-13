@@ -25,6 +25,7 @@ public enum SyntaxEngine {
     /// - language: 固定语言定义。
     /// - keywords: 与该定义一同建立的关键字集合。
     /// - state: 本流程独立词法状态。
+    /// - deadline: 需要扫描跨行文档字符串时采用的共同截止。
     /// - allowsCoffeeInterpolation: 允许在外层字符串内单独扫描插值；表达式内部禁用重复进入。
     /// 返回：原始坐标中的样式片段，不产生编辑事务。
     static func scan(
@@ -33,6 +34,7 @@ public enum SyntaxEngine {
         language: LanguageDefinition,
         keywords: Set<String>,
         state: inout SyntaxState,
+        deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(5)),
         allowsCoffeeInterpolation: Bool = true
     ) -> [SyntaxToken] {
         if ["normal", "nfo"].contains(language.id) {
@@ -99,6 +101,27 @@ public enum SyntaxEngine {
         }
         while i < bytes.count {
             let start = i
+            if language.id == "php",
+                state.phpFragmentLiteral != nil || state.blockEnd.isEmpty && bytes[i] == 60
+            {
+                do {
+                    if let end = try PHPDocumentString.fragmentEnd(
+                        in: bytes,
+                        at: i,
+                        deadline: deadline,
+                        state: &state.phpFragmentLiteral
+                    ) {
+                        i = end
+                        emit(start, i, .string)
+                        continue
+                    }
+                }
+                catch {
+                    // 无法确定字面终点时停止发布，余下标记不能取得结构资格。
+                    state.diagnostic = error.localizedDescription
+                    return []
+                }
+            }
             if var block = state.supplementalLanguageBlock {
                 i = block.consume(in: bytes, from: i)
                 result.append(

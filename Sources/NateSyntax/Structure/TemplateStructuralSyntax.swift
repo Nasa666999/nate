@@ -47,8 +47,13 @@ extension SyntaxScanner {
                 base: row.lower,
                 language: language,
                 keywords: keywords,
-                state: &lexical
+                state: &lexical,
+                deadline: deadline
             ).filter(\.isStructureOpaque)
+            // 不完整的字面词法不能证明后续服务器标记属于宿主。
+            if let diagnostic = lexical.diagnostic {
+                throw NateError.message(diagnostic)
+            }
             var token = opaque.startIndex
             for index in bytes.indices {
                 try budget.consume()
@@ -103,7 +108,14 @@ extension SyntaxScanner {
         case .otherLanguage:
             return highlight(text, base: base, state: &state)
         case .fragment:
-            return SyntaxEngine.scan(text, base: base, language: language, keywords: keywords, state: &state)
+            return SyntaxEngine.scan(
+                text,
+                base: base,
+                language: language,
+                keywords: keywords,
+                state: &state,
+                deadline: deadline
+            )
         case .undetermined:
             return []
         case .template:

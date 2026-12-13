@@ -118,7 +118,8 @@ enum StructuralInsertionContext {
             // 宿主空行和标记区可以没有词元，只有延续到光标处的服务器代码才可调整原前缀。
             return state.markupHighlight?.template?.isStructuralCode == true
         }
-        guard state.blockEnd.isEmpty, !state.c.blockComment, !state.c.lineComment,
+        guard state.blockEnd.isEmpty, state.phpFragmentLiteral == nil, !state.c.blockComment,
+            !state.c.lineComment,
             state.c.quote == nil, state.c.rawEnding.isEmpty, !state.c.regex, !state.c.header,
             !state.c.preprocessor, !state.json.blockComment, !state.json.lineComment,
             state.json.quote == nil
