@@ -44,6 +44,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private struct MarkedBrace: Equatable {
         let depth: Int
         let endsStatement: Bool
+        let subroutine: Subroutine?
     }
 
     private struct MarkedParenthesis: Equatable {
@@ -306,10 +307,13 @@ struct PerlCodeContext: Equatable, Sendable {
             if tail == .featureImport(enables: false, hasArgument: false) {
                 selectSignatures(false)
             }
-            _ = closeSubroutineHeader()
+            if let subroutine = declaredSubroutine {
+                registerPrototype(of: subroutine)
+            }
             tail = parenthesisDepth == 0 ? .statementStart : .other
         case 123:
             braceDepth += 1
+            let subroutine = declaredSubroutine
             let endsStatement: Bool
             if case .packageName(let name) = tail {
                 selectPackage(name)
@@ -317,12 +321,14 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             else {
                 endsStatement =
-                    closeSubroutineHeader() || tail == .controlBody || tail == .statementStart
+                    subroutine != nil || tail == .controlBody || tail == .statementStart
                     || tail == .statementEnd
             }
             // 稀疏记录有语法身份的开端；普通花括号仍推进深度，保持外层句柄和语句的配对。
             if isPrintPrefix || endsStatement, markedBraces.count < 4096 {
-                markedBraces.append(MarkedBrace(depth: braceDepth, endsStatement: endsStatement))
+                markedBraces.append(
+                    MarkedBrace(depth: braceDepth, endsStatement: endsStatement, subroutine: subroutine)
+                )
             }
             tail = endsStatement ? .statementStart : .other
         case 125:
@@ -342,6 +348,10 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             if let mark = markedBraces.last, mark.depth == braceDepth {
                 markedBraces.removeLast()
+                // 函数体解析完成后才发布声明。递归调用在此前只能使用已经生效的前置原型。
+                if let subroutine = mark.subroutine {
+                    registerPrototype(of: subroutine)
+                }
                 tail = mark.endsStatement ? .statementEnd : .bracedHandle
             }
             else {
@@ -410,17 +420,23 @@ struct PerlCodeContext: Equatable, Sendable {
         return true
     }
 
-    /// 业务作用：仅在命名声明到达函数体或分号后登记已确认的空原型。
+    /// 业务作用：保留命名声明在分号或函数体边界处的身份。
     /// 参数说明: 无。
-    /// 返回：当前已识别的词元属于完整命名声明时为真，并按包更新左操作数集合。
-    private mutating func closeSubroutineHeader() -> Bool {
-        let subroutine: Subroutine
+    /// 返回：已读完的声明，其他词元无声明。
+    private var declaredSubroutine: Subroutine? {
         switch tail {
         case .subName(let declared), .subAttributeName(let declared):
-            subroutine = declared
+            return declared
         default:
-            return false
+            return nil
         }
+    }
+
+    /// 业务作用：在前置声明或函数体闭合后登记词法及包级原型。
+    /// 参数说明:
+    /// - subroutine: 已到达有效结束边界的子程序声明。
+    /// 返回：按实际生效的声明更新后续裸名称的解释。
+    private mutating func registerPrototype(of subroutine: Subroutine) {
         if let name = subroutine.name {
             if let depth = subroutine.lexicalDepth {
                 setLexicalPrototype(name, depth: depth, isNullary: subroutine.hasEmptyPrototype)
@@ -434,7 +450,6 @@ struct PerlCodeContext: Equatable, Sendable {
                 nullarySubroutines.remove(name)
             }
         }
-        return true
     }
 
     /// 业务作用：登记词法子程序并保存遮盖前的绑定，限定名称的包记录独立维护。
