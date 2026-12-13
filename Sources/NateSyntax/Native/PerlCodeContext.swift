@@ -7,6 +7,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case printCommand
         case indirectHandle
         case bracedHandle
+        case qualifiedName
     }
 
     private var tail: Tail = .other
@@ -18,6 +19,13 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：最近的有效词元是打印命令的句柄闭合时为真。
     var followsBracedHandle: Bool {
         tail == .bracedHandle
+    }
+
+    /// 业务作用：限定符及变量前缀后的名称继续按代码读取，跨行时也不能取得引用操作符的身份。
+    /// 参数说明: 无。
+    /// 返回：当前位置可以尝试识别独立 Perl 引用操作符时为真。
+    var allowsQuoteOperator: Bool {
+        tail != .qualifiedName && tail != .variableName && tail != .fileHandleName
     }
 
     /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
@@ -51,10 +59,16 @@ struct PerlCodeContext: Equatable, Sendable {
                 return
             }
             if first == 58, following == 58 {
-                if tail == .operand || tail == .indirectHandle {
-                    tail = tail == .indirectHandle ? .fileHandleName : .variableName
-                    return
+                switch tail {
+                case .operand: tail = .variableName
+                case .indirectHandle: tail = .fileHandleName
+                default: tail = .qualifiedName
                 }
+                return
+            }
+            if first == 45, following == 62 {
+                tail = .qualifiedName
+                return
             }
         }
         switch first {
@@ -85,6 +99,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 tail = tail == .fileHandleName ? .indirectHandle : .operand
             }
             else if (first == 112 || first == 115),
+                tail != .qualifiedName || start >= 2 && bytes[start - 2] == 58 && bytes[start - 1] == 58,
                 SupplementalDocumentBlock.perlPrintCommand(in: bytes, before: end)
             {
                 tail = .printCommand

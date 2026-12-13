@@ -154,11 +154,13 @@ public enum SyntaxEngine {
                 }
                 emit(start, i, .comment)
             }
-            else if let (block, length) = SupplementalLanguageBlock.beginning(
-                in: bytes,
-                at: i,
-                language: language.id
-            ) {
+            else if perlContext?.allowsQuoteOperator != false,
+                let (block, length) = SupplementalLanguageBlock.beginning(
+                    in: bytes,
+                    at: i,
+                    language: language.id
+                )
+            {
                 var block = block
                 i = block.consume(in: bytes, from: i + length)
                 result.append(
@@ -288,7 +290,8 @@ public enum SyntaxEngine {
             }
             else {
                 if perlContext != nil, i + 1 < bytes.count,
-                    matches("++", at: i) || matches("--", at: i) || matches("::", at: i)
+                    bytes[i] == bytes[i + 1] && [43, 45, 58].contains(bytes[i])
+                        || bytes[i] == 45 && bytes[i + 1] == 62
                 {
                     i += 2
                 }
