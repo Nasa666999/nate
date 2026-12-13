@@ -77,7 +77,10 @@ struct PerlCodeContext: Equatable, Sendable {
         switch first {
         case 36:
             tail = tail == .printCommand ? .fileHandleName : .variableName
-        case 37, 64:
+        case 37:
+            // 已有左操作数时，百分号开启右侧表达式，不能占用下一行引用的名称。
+            tail = continuesShift(quoteSeparated: true) ? .other : .variableName
+        case 64:
             tail = .variableName
         case 41, 93:
             tail = .operand
