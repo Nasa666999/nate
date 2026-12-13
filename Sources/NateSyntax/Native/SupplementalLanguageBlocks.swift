@@ -150,6 +150,12 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                     {
                         end += 1
                     }
+                    // 匹配修饰符与闭合定界符共同构成左操作数，续行移位需要看到完整匹配。
+                    if style == "perl:17" {
+                        while end < bytes.count, "msixpodualngc".utf8.contains(bytes[end]) {
+                            end += 1
+                        }
+                    }
                     break
                 }
             }
