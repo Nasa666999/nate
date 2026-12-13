@@ -5,6 +5,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case variableName
         case fileHandleName
         case printCommand
+        case printPackageName
+        case packageHandleQualifier
         case indirectHandle
         case bracedHandle
         case qualifiedName
@@ -48,10 +50,15 @@ struct PerlCodeContext: Equatable, Sendable {
     }
 
     /// 业务作用：限定符及变量前缀后的名称继续按代码读取，跨行时也不能取得引用操作符的身份。
-    /// 参数说明: 无。
+    /// 参数说明:
+    /// - separated: 当前词元与前一词元之间有空白或物理行边界时为真。
     /// 返回：当前位置可以尝试识别独立 Perl 引用操作符时为真。
-    var allowsQuoteOperator: Bool {
-        tail != .qualifiedName && tail != .methodName && tail != .coreQualifier
+    func allowsQuoteOperator(separated: Bool) -> Bool {
+        if tail == .packageHandleQualifier {
+            // 打印命令后的包名句柄结束于空白；紧接 :: 的名称仍属于同一限定名称。
+            return separated
+        }
+        return tail != .qualifiedName && tail != .methodName && tail != .coreQualifier
             && tail != .variableName && tail != .fileHandleName
     }
 
@@ -89,6 +96,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 switch tail {
                 case .operand: tail = .variableName
                 case .indirectHandle: tail = .fileHandleName
+                case .printPackageName: tail = .packageHandleQualifier
                 case .coreName: tail = .coreQualifier
                 default: tail = .qualifiedName
                 }
@@ -161,7 +169,8 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             consumeWord(
                 bytes[start..<end],
-                attachedToPrefix: start > 0 && [36, 37, 38, 58, 62, 64].contains(bytes[start - 1])
+                attachedToPrefix: start > 0 && [36, 37, 38, 58, 62, 64].contains(bytes[start - 1]),
+                followedByQualifier: end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
             )
         }
     }
@@ -170,13 +179,24 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - word: 当前完整名称的原字节。
     /// - attachedToPrefix: 名称紧随可能改变其解释的标点时为真。
+    /// - followedByQualifier: 同一名称后直接接有双冒号时为真。
     /// 返回：更新续行状态，不查询或执行 Perl 代码。
-    private mutating func consumeWord(_ word: ArraySlice<UInt8>, attachedToPrefix: Bool) {
+    private mutating func consumeWord(
+        _ word: ArraySlice<UInt8>,
+        attachedToPrefix: Bool,
+        followedByQualifier: Bool
+    ) {
         switch tail {
         case .variableName, .methodName:
             tail = .operand
         case .fileHandleName:
             tail = .indirectHandle
+        case .printCommand where followedByQualifier:
+            tail = .printPackageName
+        case .packageHandleQualifier where attachedToPrefix && followedByQualifier:
+            tail = .printPackageName
+        case .packageHandleQualifier where attachedToPrefix:
+            tail = .other
         case .loopVariable:
             tail = .loopHead
         case .loopHead

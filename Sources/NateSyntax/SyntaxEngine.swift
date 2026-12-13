@@ -164,7 +164,9 @@ public enum SyntaxEngine {
                 }
                 emit(start, i, .comment)
             }
-            else if perlContext?.allowsQuoteOperator != false,
+            else if perlContext?.allowsQuoteOperator(
+                separated: i == 0 || NativeBasicCharacters.isSpace(bytes[i - 1])
+            ) != false,
                 let (block, length) = SupplementalLanguageBlock.beginning(
                     in: bytes,
                     at: i,
