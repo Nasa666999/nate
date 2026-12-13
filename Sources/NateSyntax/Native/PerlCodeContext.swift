@@ -31,6 +31,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case loopHead
         case loopVariable
         case controlBody
+        case labelName
         case statementStart
         case statementEnd
     }
@@ -221,7 +222,14 @@ struct PerlCodeContext: Equatable, Sendable {
         case 93:
             tail = .operand
         case 58:
-            tail = tail == .subName || tail == .subAttributeName ? .subAttribute : .other
+            switch tail {
+            case .subName, .subAttributeName:
+                tail = .subAttribute
+            case .labelName:
+                tail = .statementStart
+            default:
+                tail = .other
+            }
         case 59:
             if case .packageName(let name) = tail {
                 selectPackage(name)
@@ -263,6 +271,19 @@ struct PerlCodeContext: Equatable, Sendable {
             if !SyntaxEngine.isWord(first) {
                 tail = .other
                 return
+            }
+            if tail == .statementStart || tail == .statementEnd {
+                // 标签和冒号属于同一物理行，双冒号和表达式里的冒号仍使用各自的语义。
+                var separator = end
+                while separator < bytes.count, bytes[separator] == 32 || bytes[separator] == 9 {
+                    separator += 1
+                }
+                if separator < bytes.count, bytes[separator] == 58,
+                    separator + 1 == bytes.count || bytes[separator + 1] != 58
+                {
+                    tail = .labelName
+                    return
+                }
             }
             consumeWord(
                 bytes[start..<end],
