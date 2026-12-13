@@ -1,0 +1,71 @@
+struct PerlCodeContext: Equatable, Sendable {
+    private enum Tail {
+        case other
+        case operand
+        case variableName
+        case fileHandleName
+        case printCommand
+        case indirectHandle
+    }
+
+    private var tail: Tail = .other
+
+    /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
+    /// 参数说明:
+    /// - quoteSeparated: 引号与两个尖括号之间存在水平空白时为真。
+    /// 返回：前一行已有左操作数时为真；紧接引用定界符的间接文件句柄仍可开启正文。
+    func continuesShift(quoteSeparated: Bool) -> Bool {
+        tail == .operand || tail == .indirectHandle && quoteSeparated
+    }
+
+    /// 业务作用：沿已扫描的原始代码更新 Perl 续行语境，空白和注释不会改变上一词元的含义。
+    /// 参数说明:
+    /// - bytes: 当前物理片段的原字节。
+    /// - start: 当前词元的起点。
+    /// - end: 当前词元的排他终点。
+    /// - token: 已确认的呈现词元；没有独立样式的源码仍按原字节更新状态。
+    /// 返回：保留随后判断移位和文件句柄所需的词元状态。
+    mutating func consume(in bytes: [UInt8], from start: Int, to end: Int, token: SyntaxToken?) {
+        let first = bytes[start]
+        if token?.kind == .comment || NativeBasicCharacters.isSpace(first) {
+            return
+        }
+        if token?.kind == .string || token?.kind == .number || token?.nativeStyle == 12 {
+            tail = .operand
+            return
+        }
+        if end - start == 2 {
+            let following = bytes[start + 1]
+            if first == following, first == 43 || first == 45 {
+                tail = tail == .operand || tail == .indirectHandle ? .operand : .other
+                return
+            }
+            if first == 58, following == 58 {
+                if tail == .operand || tail == .indirectHandle {
+                    tail = tail == .indirectHandle ? .fileHandleName : .variableName
+                    return
+                }
+            }
+        }
+        switch first {
+        case 36:
+            tail = tail == .printCommand ? .fileHandleName : .variableName
+        case 37, 64:
+            tail = .variableName
+        case 41, 93, 125:
+            tail = .operand
+        default:
+            if SyntaxEngine.isWord(first), tail == .variableName || tail == .fileHandleName {
+                tail = tail == .fileHandleName ? .indirectHandle : .operand
+            }
+            else if (first == 112 || first == 115),
+                SupplementalDocumentBlock.perlPrintCommand(in: bytes, before: end)
+            {
+                tail = .printCommand
+            }
+            else {
+                tail = .other
+            }
+        }
+    }
+}

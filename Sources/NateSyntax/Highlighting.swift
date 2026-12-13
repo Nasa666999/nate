@@ -97,6 +97,7 @@ public struct SyntaxState: Sendable, Equatable {
     var supplementalLanguageBlock: SupplementalLanguageBlock?
     var supplementalDocumentBlock: SupplementalDocumentBlock?
     var pendingPerlHeredocs: [SupplementalDocumentBlock] = []
+    var perlCodeContext = PerlCodeContext()
     var markupHighlight: MarkupHighlightState?
     var phpFragmentLiteral: PHPDocumentString?
     var python = PythonLexicalState()

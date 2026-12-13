@@ -261,8 +261,9 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
     /// 参数说明:
     /// - bytes: 尚在扫描的代码行原字节。
     /// - start: 当前可识别代码词元的位置。
+    /// - context: 扫描至当前位置的 Perl 续行语境。
     /// 返回：确认的正文状态及开端的排他终点；普通移位运算交回常规词法。
-    static func perlHeredoc(in bytes: [UInt8], at start: Int) -> (Self, Int)? {
+    static func perlHeredoc(in bytes: [UInt8], at start: Int, context: PerlCodeContext) -> (Self, Int)? {
         guard bytes[start] == 60, start + 2 < bytes.count, bytes[start + 1] == 60 else {
             return nil
         }
@@ -282,7 +283,7 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         default: return nil
         }
         // 只有值起始位置能够开启引用正文；把左操作数当成定界符上下文会改变之后每行的词法。
-        guard !perlFollowsShiftOperand(in: bytes, at: start, quoteAt: cursor) else {
+        guard !perlFollowsShiftOperand(in: bytes, at: start, quoteAt: cursor, context: context) else {
             return nil
         }
         let opener = cursor + 1
@@ -313,15 +314,20 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
     /// - bytes: 当前已识别到候选指令的原始代码行。
     /// - start: 两个左尖括号的首字节。
     /// - quote: 候选定界符起始引号的位置。
+    /// - context: 当前原字节边界之前已扫描的代码语境。
     /// 返回：已有左移操作数时为真；可在当前位置开始引用表达式时为假。
-    private static func perlFollowsShiftOperand(in bytes: [UInt8], at start: Int, quoteAt quote: Int) -> Bool
-    {
+    private static func perlFollowsShiftOperand(
+        in bytes: [UInt8],
+        at start: Int,
+        quoteAt quote: Int,
+        context: PerlCodeContext
+    ) -> Bool {
         var end = start
         while end > 0, bytes[end - 1] == 32 || bytes[end - 1] == 9 {
             end -= 1
         }
         guard end > 0 else {
-            return false
+            return context.continuesShift(quoteSeparated: quote != start + 2)
         }
         if end > 1, bytes[end - 2] == 36, [33, 36, 63].contains(bytes[end - 1]) {
             return true
@@ -395,7 +401,7 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
     /// - bytes: 当前代码行。
     /// - end: 文件句柄表达式的起始位置。
     /// 返回：相邻命令是裸写或 CORE 限定的内置打印命令时为真。
-    private static func perlPrintCommand(in bytes: [UInt8], before end: Int) -> Bool {
+    static func perlPrintCommand(in bytes: [UInt8], before end: Int) -> Bool {
         var commandEnd = end
         while commandEnd > 0, bytes[commandEnd - 1] == 32 || bytes[commandEnd - 1] == 9 {
             commandEnd -= 1

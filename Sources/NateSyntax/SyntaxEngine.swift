@@ -45,6 +45,7 @@ public enum SyntaxEngine {
         }
         if language.id != "perl" {
             state.pendingPerlHeredocs.removeAll()
+            state.perlCodeContext = PerlCodeContext()
         }
         else if state.supplementalDocumentBlock == nil, !state.pendingPerlHeredocs.isEmpty {
             // 引用正文从下一物理行开始，同一开端行的多个定界符按声明顺序交接。
@@ -64,6 +65,7 @@ public enum SyntaxEngine {
         let bytes = Array(text.utf8)
         var result: [SyntaxToken] = []
         var i = 0
+        var perlContext = language.id == "perl" ? state.perlCodeContext : nil
         /// 业务作用：只在当前片段内比较词法起止标记，拒绝越界读取。
         /// 参数说明:
         /// - value: 待匹配的字面标记。
@@ -101,6 +103,15 @@ public enum SyntaxEngine {
         }
         while i < bytes.count {
             let start = i
+            defer {
+                if i > start, perlContext != nil {
+                    let token = result.last.flatMap { candidate in
+                        candidate.range.lower == base + start && candidate.range.upper == base + i
+                            ? candidate : nil
+                    }
+                    perlContext?.consume(in: bytes, from: start, to: i, token: token)
+                }
+            }
             if language.id == "php",
                 state.phpFragmentLiteral != nil || state.blockEnd.isEmpty && bytes[i] == 60
             {
@@ -159,8 +170,12 @@ public enum SyntaxEngine {
                 )
                 state.supplementalLanguageBlock = block.depth == 0 ? nil : block
             }
-            else if language.id == "perl",
-                let (body, end) = SupplementalDocumentBlock.perlHeredoc(in: bytes, at: i)
+            else if let perlContext,
+                let (body, end) = SupplementalDocumentBlock.perlHeredoc(
+                    in: bytes,
+                    at: i,
+                    context: perlContext
+                )
             {
                 i = end
                 if state.pendingPerlHeredocs.count < 64 {
@@ -272,8 +287,18 @@ public enum SyntaxEngine {
                 emit(start, i, .tag)
             }
             else {
-                i += 1
+                if perlContext != nil, i + 1 < bytes.count,
+                    matches("++", at: i) || matches("--", at: i) || matches("::", at: i)
+                {
+                    i += 2
+                }
+                else {
+                    i += 1
+                }
             }
+        }
+        if let perlContext {
+            state.perlCodeContext = perlContext
         }
         return result
     }
