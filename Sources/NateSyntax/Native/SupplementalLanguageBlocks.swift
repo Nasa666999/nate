@@ -285,7 +285,7 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         {
             cursor += 1
         }
-        guard cursor < bytes.count, bytes[cursor] == quote, cursor > opener else {
+        guard cursor < bytes.count, bytes[cursor] == quote else {
             return nil
         }
         let label = String(decoding: bytes[opener..<cursor], as: UTF8.self)
@@ -330,22 +330,73 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         }
         guard name < end, name > 0, [36, 64, 37].contains(bytes[name - 1]) else {
             let previous = bytes[end - 1]
+            if previous == 62, end >= 2, bytes[end - 2] == 61 {
+                return false
+            }
+            if previous == 125, perlBracedPrintHandle(in: bytes, before: end) {
+                return false
+            }
             return (48...57).contains(previous) || [34, 39, 41, 62, 93, 96, 125].contains(previous)
         }
-        var commandEnd = name - 1
+        let sigil = name - 1
         // 只有与打印命令分隔的标量且引号紧接 << 时，才能采用间接文件句柄形态。
-        guard bytes[commandEnd] == 36, end < start, quote == start + 2, commandEnd > 0,
-            bytes[commandEnd - 1] == 32 || bytes[commandEnd - 1] == 9
+        guard bytes[sigil] == 36, end < start, quote == start + 2, sigil > 0,
+            bytes[sigil - 1] == 32 || bytes[sigil - 1] == 9
         else {
             return true
         }
+        return !perlPrintCommand(in: bytes, before: sigil)
+    }
+
+    /// 业务作用：区分打印命令的显式文件句柄与普通哈希访问，闭合前的引号内容不参与花括号配对。
+    /// 参数说明:
+    /// - bytes: 同一代码行的原字节。
+    /// - end: 紧随右花括号的字节边界。
+    /// 返回：相配左花括号紧随 Perl 打印命令时为真。
+    private static func perlBracedPrintHandle(in bytes: [UInt8], before end: Int) -> Bool {
+        var cursor = end - 1
+        var depth = 1
+        var quoted: UInt8?
+        while cursor > 0 {
+            cursor -= 1
+            let byte = bytes[cursor]
+            if byte == quoted || quoted == nil && [34, 39, 96].contains(byte) {
+                var preceding = cursor
+                while preceding > 0, bytes[preceding - 1] == 92 {
+                    preceding -= 1
+                }
+                if (cursor - preceding).isMultiple(of: 2) {
+                    quoted = quoted == nil ? byte : nil
+                }
+                cursor = preceding
+            }
+            else if quoted == nil, byte == 125 {
+                depth += 1
+            }
+            else if quoted == nil, byte == 123 {
+                depth -= 1
+                if depth == 0 {
+                    return perlPrintCommand(in: bytes, before: cursor)
+                }
+            }
+        }
+        return false
+    }
+
+    /// 业务作用：只有 Perl 内置打印命令能给后续标量或花括号表达式赋予文件句柄角色。
+    /// 参数说明:
+    /// - bytes: 当前代码行。
+    /// - end: 文件句柄表达式的起始位置。
+    /// 返回：相邻命令是裸写或 CORE 限定的内置打印命令时为真。
+    private static func perlPrintCommand(in bytes: [UInt8], before end: Int) -> Bool {
+        var commandEnd = end
         while commandEnd > 0, bytes[commandEnd - 1] == 32 || bytes[commandEnd - 1] == 9 {
             commandEnd -= 1
         }
         let commandStart = perlNameStart(in: bytes, before: commandEnd)
         let command = String(decoding: bytes[commandStart..<commandEnd], as: UTF8.self)
-        return !["print", "printf", "say", "CORE::print", "CORE::printf", "CORE::say"].contains(command)
-            || commandStart > 0 && [36, 37, 38, 58, 62, 64].contains(bytes[commandStart - 1])
+        return ["print", "printf", "say", "CORE::print", "CORE::printf", "CORE::say"].contains(command)
+            && (commandStart == 0 || ![36, 37, 38, 58, 62, 64].contains(bytes[commandStart - 1]))
     }
 
     /// 业务作用：沿 Perl 名称的原字节识别变量或关键字边界，包限定和 UTF-8 名称作为同一词元处理。
