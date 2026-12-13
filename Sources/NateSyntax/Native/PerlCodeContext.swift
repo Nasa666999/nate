@@ -16,10 +16,15 @@ struct PerlCodeContext: Equatable, Sendable {
         case useKeyword
         case constantKeyword
         case constantName(String)
+        case packageKeyword
+        case packageName
+        case subKeyword
+        case subName
         case controlHead
         case loopHead
         case loopVariable
         case controlBody
+        case statementStart
         case statementEnd
     }
 
@@ -28,16 +33,16 @@ struct PerlCodeContext: Equatable, Sendable {
         let endsStatement: Bool
     }
 
-    private var tail: Tail = .other
+    private var tail: Tail = .statementStart
     private var parenthesisDepth = 0
     private var controlHeadDepths: [Int] = []
     private var braceDepth = 0
     private var markedBraces: [MarkedBrace] = []
     private var constants: Set<String> = []
 
-    /// 业务作用：打印句柄与控制语句的闭合允许后面开启引用正文，保留普通值花括号的左移语义。
+    /// 业务作用：打印句柄与语句块的闭合允许后面开启引用正文，保留普通值花括号的左移语义。
     /// 参数说明: 无。
-    /// 返回：最近的有效词元是打印句柄或控制语句闭合时为真。
+    /// 返回：最近的有效词元是打印句柄或语句块闭合时为真。
     var allowsHeredocAfterBrace: Bool {
         tail == .bracedHandle || tail == .statementEnd
     }
@@ -60,6 +65,7 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         return tail != .qualifiedName && tail != .methodName && tail != .coreQualifier
             && tail != .variableName && tail != .fileHandleName
+            && tail != .subKeyword && tail != .packageKeyword
     }
 
     /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
@@ -131,7 +137,9 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .variableName
         case 40:
             parenthesisDepth += 1
-            if tail == .controlHead || tail == .loopHead, controlHeadDepths.count < 4096 {
+            if tail == .controlHead || tail == .loopHead || tail == .subName,
+                controlHeadDepths.count < 4096
+            {
                 controlHeadDepths.append(parenthesisDepth)
             }
             tail = .other
@@ -146,13 +154,18 @@ struct PerlCodeContext: Equatable, Sendable {
             parenthesisDepth = max(0, parenthesisDepth - 1)
         case 93:
             tail = .operand
+        case 59:
+            tail = parenthesisDepth == 0 ? .statementStart : .other
         case 123:
             braceDepth += 1
+            let endsStatement =
+                tail == .controlBody || tail == .subName || tail == .packageName
+                || tail == .statementStart || tail == .statementEnd
             // 稀疏记录有语法身份的开端；普通花括号仍推进深度，保持外层句柄和语句的配对。
-            if tail == .printCommand || tail == .controlBody, markedBraces.count < 4096 {
-                markedBraces.append(MarkedBrace(depth: braceDepth, endsStatement: tail == .controlBody))
+            if tail == .printCommand || endsStatement, markedBraces.count < 4096 {
+                markedBraces.append(MarkedBrace(depth: braceDepth, endsStatement: endsStatement))
             }
-            tail = .other
+            tail = endsStatement ? .statementStart : .other
         case 125:
             if let mark = markedBraces.last, mark.depth == braceDepth {
                 markedBraces.removeLast()
@@ -209,6 +222,10 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .constantKeyword
         case .constantKeyword where word.count <= 256:
             tail = .constantName(String(decoding: word, as: UTF8.self))
+        case .packageKeyword:
+            tail = .packageName
+        case .subKeyword:
+            tail = .subName
         default:
             // 仅比较本词元，已扫描的限定符决定名称能否取得内置命令的身份。
             if tail == .coreQualifier || !attachedToPrefix {
@@ -237,6 +254,15 @@ struct PerlCodeContext: Equatable, Sendable {
                         return
                     case "else", "continue":
                         tail = .controlBody
+                        return
+                    case "BEGIN", "END", "CHECK", "INIT", "UNITCHECK":
+                        tail = .controlBody
+                        return
+                    case "package":
+                        tail = .packageKeyword
+                        return
+                    case "sub":
+                        tail = .subKeyword
                         return
                     default:
                         break
