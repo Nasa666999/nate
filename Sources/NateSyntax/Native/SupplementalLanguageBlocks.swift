@@ -328,7 +328,7 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         quoteAt quote: Int,
         context: PerlCodeContext
     ) -> Bool {
-        if context.allowsHeredocAfterBrace {
+        if context.allowsHeredocAfterPrefix {
             return false
         }
         if context.followsIndirectHandle {

@@ -5,7 +5,9 @@ struct PerlCodeContext: Equatable, Sendable {
         case variableName
         case fileHandleName
         case printCommand
+        case printArguments
         case indirectHandle
+        case bareHandle
         case bracedHandle
         case namePrefix(String?, forPrint: Bool)
         case qualifiedName(String?, forPrint: Bool)
@@ -47,11 +49,18 @@ struct PerlCodeContext: Equatable, Sendable {
     private var packageScopes: [PackageScope] = []
     private var constants: Set<String> = []
 
-    /// 业务作用：打印句柄与语句块的闭合允许后面开启引用正文，保留普通值花括号的左移语义。
+    /// 业务作用：确认可直接跟引用正文的语句块和打印句柄，保留普通值花括号的左移语义。
     /// 参数说明: 无。
-    /// 返回：最近的有效词元是打印句柄或语句块闭合时为真。
-    var allowsHeredocAfterBrace: Bool {
-        tail == .bracedHandle || tail == .statementEnd
+    /// 返回：裸句柄、花括号句柄或语句块结束后为真。
+    var allowsHeredocAfterPrefix: Bool {
+        tail == .bracedHandle || tail == .bareHandle || tail == .statementEnd
+    }
+
+    /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。
+    /// 参数说明: 无。
+    /// 返回：最近词元是打印命令或该命令的首个左圆括号时为真。
+    private var isPrintPrefix: Bool {
+        tail == .printCommand || tail == .printArguments
     }
 
     /// 业务作用：打印命令与标量位于相邻物理行时，后续带引号正文仍可使用已确认的间接句柄。
@@ -143,8 +152,11 @@ struct PerlCodeContext: Equatable, Sendable {
             if tail == .loopHead {
                 tail = .loopVariable
             }
+            else if tail == .printArguments || tail == .printCommand && separated {
+                tail = .fileHandleName
+            }
             else {
-                tail = tail == .printCommand && separated ? .fileHandleName : .variableName
+                tail = .variableName
             }
         case 37:
             // 已有左操作数时，百分号开启右侧表达式，不能占用下一行引用的名称。
@@ -158,7 +170,7 @@ struct PerlCodeContext: Equatable, Sendable {
             {
                 controlHeadDepths.append(parenthesisDepth)
             }
-            tail = .other
+            tail = tail == .printCommand ? .printArguments : .other
         case 41:
             if controlHeadDepths.last == parenthesisDepth {
                 controlHeadDepths.removeLast()
@@ -188,7 +200,7 @@ struct PerlCodeContext: Equatable, Sendable {
                     || tail == .statementEnd
             }
             // 稀疏记录有语法身份的开端；普通花括号仍推进深度，保持外层句柄和语句的配对。
-            if tail == .printCommand || endsStatement, markedBraces.count < 4096 {
+            if isPrintPrefix || endsStatement, markedBraces.count < 4096 {
                 markedBraces.append(MarkedBrace(depth: braceDepth, endsStatement: endsStatement))
             }
             tail = endsStatement ? .statementStart : .other
@@ -267,7 +279,7 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .operand
         case .fileHandleName:
             tail = .indirectHandle
-        case .printCommand where followedByQualifier:
+        case _ where isPrintPrefix && followedByQualifier:
             let name = word.count <= 256 ? String(decoding: word, as: UTF8.self) : nil
             tail = .namePrefix(name, forPrint: true)
         case .qualifiedName(let prefix, let forPrint) where !forPrint || attachedToPrefix:
@@ -277,6 +289,9 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             else if let name, constants.contains(name) {
                 tail = .operand
+            }
+            else if forPrint, let last = word.last, (48...57).contains(last) {
+                tail = .bareHandle
             }
             else {
                 tail = .other
@@ -352,6 +367,10 @@ struct PerlCodeContext: Equatable, Sendable {
                 constants.contains(currentPackage + "::" + String(decoding: word, as: UTF8.self))
             {
                 tail = .operand
+            }
+            else if isPrintPrefix, let last = word.last, (48...57).contains(last) {
+                // 名称末尾的数字属于裸句柄，声明过的常量已在上方保留操作数身份。
+                tail = .bareHandle
             }
             else {
                 tail = .other
