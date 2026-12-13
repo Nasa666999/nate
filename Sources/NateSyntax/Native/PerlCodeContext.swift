@@ -8,6 +8,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case indirectHandle
         case bracedHandle
         case qualifiedName
+        case coreName
+        case coreQualifier
     }
 
     private var tail: Tail = .other
@@ -25,7 +27,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明: 无。
     /// 返回：当前位置可以尝试识别独立 Perl 引用操作符时为真。
     var allowsQuoteOperator: Bool {
-        tail != .qualifiedName && tail != .variableName && tail != .fileHandleName
+        tail != .qualifiedName && tail != .coreQualifier && tail != .variableName && tail != .fileHandleName
     }
 
     /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
@@ -62,6 +64,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 switch tail {
                 case .operand: tail = .variableName
                 case .indirectHandle: tail = .fileHandleName
+                case .coreName: tail = .coreQualifier
                 default: tail = .qualifiedName
                 }
                 return
@@ -98,11 +101,21 @@ struct PerlCodeContext: Equatable, Sendable {
             if SyntaxEngine.isWord(first), tail == .variableName || tail == .fileHandleName {
                 tail = tail == .fileHandleName ? .indirectHandle : .operand
             }
-            else if (first == 112 || first == 115),
-                tail != .qualifiedName || start >= 2 && bytes[start - 2] == 58 && bytes[start - 1] == 58,
-                SupplementalDocumentBlock.perlPrintCommand(in: bytes, before: end)
+            else if tail == .coreQualifier
+                || tail != .qualifiedName
+                    && (start == 0 || ![36, 37, 38, 58, 62, 64].contains(bytes[start - 1]))
             {
-                tail = .printCommand
+                let word = bytes[start..<end]
+                // 仅依据已扫描的限定符识别内置命令，长名称的每段都只比较当前词元。
+                if (3...6).contains(word.count),
+                    word.elementsEqual("print".utf8) || word.elementsEqual("printf".utf8)
+                        || word.elementsEqual("say".utf8)
+                {
+                    tail = .printCommand
+                }
+                else {
+                    tail = word.elementsEqual("CORE".utf8) && tail != .coreQualifier ? .coreName : .other
+                }
             }
             else {
                 tail = .other

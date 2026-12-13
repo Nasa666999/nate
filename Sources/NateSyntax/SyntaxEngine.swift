@@ -25,7 +25,7 @@ public enum SyntaxEngine {
     /// - language: 固定语言定义。
     /// - keywords: 与该定义一同建立的关键字集合。
     /// - state: 本流程独立词法状态。
-    /// - deadline: 需要扫描跨行文档字符串时采用的共同截止。
+    /// - deadline: 跨行字符串与 Perl 词法采用的共同截止。
     /// - allowsCoffeeInterpolation: 允许在外层字符串内单独扫描插值；表达式内部禁用重复进入。
     /// 返回：原始坐标中的样式片段，不产生编辑事务。
     static func scan(
@@ -66,6 +66,8 @@ public enum SyntaxEngine {
         var result: [SyntaxToken] = []
         var i = 0
         var perlContext = language.id == "perl" ? state.perlCodeContext : nil
+        var nextPerlDeadlineCheck = 0
+        let perlDeadlineMessage = "Perl 高亮已超过共同截止，未发布部分样式。"
         /// 业务作用：只在当前片段内比较词法起止标记，拒绝越界读取。
         /// 参数说明:
         /// - value: 待匹配的字面标记。
@@ -102,6 +104,14 @@ public enum SyntaxEngine {
             return result
         }
         while i < bytes.count {
+            if perlContext != nil, i >= nextPerlDeadlineCheck {
+                // 长行不必等到处理完成才发现取消或截止；失败时整行样式都不发布。
+                guard !Task.isCancelled, ContinuousClock.now < deadline else {
+                    state.diagnostic = perlDeadlineMessage
+                    return []
+                }
+                nextPerlDeadlineCheck = i + 4096
+            }
             let start = i
             defer {
                 if i > start, perlContext != nil {
@@ -301,6 +311,10 @@ public enum SyntaxEngine {
             }
         }
         if let perlContext {
+            guard !Task.isCancelled, ContinuousClock.now < deadline else {
+                state.diagnostic = perlDeadlineMessage
+                return []
+            }
             state.perlCodeContext = perlContext
         }
         return result
