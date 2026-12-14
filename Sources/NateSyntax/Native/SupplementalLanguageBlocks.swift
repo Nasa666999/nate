@@ -53,8 +53,9 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - language: 当前固定内置语言。
     /// - bytes: 当前扫描片段的原始 UTF-8。
     /// - start: 尚未被其他字面或注释占用的候选位置。
+    /// - inHashSubscript: 当前候选位置是哈希下标的第一个有效词元时为真。
     /// 返回：匹配的语法及应消耗的开端字节长度，无法证明时继续普通词法。
-    static func beginning(in bytes: [UInt8], at start: Int, language: String)
+    static func beginning(in bytes: [UInt8], at start: Int, language: String, inHashSubscript: Bool = false)
         -> (SupplementalLanguageBlock, Int)?
     {
         switch language {
@@ -122,7 +123,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 return (Self(language: language, closing: "\"", kind: .string, style: "d:19"), 2)
             }
         case "perl", "raku":
-            return quotedOperator(in: bytes, at: start, language: language)
+            return quotedOperator(in: bytes, at: start, language: language, inHashSubscript: inHashSubscript)
         default:
             break
         }
@@ -215,8 +216,14 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - bytes: 当前实际代码片段。
     /// - start: 可用操作符的首字节。
     /// - language: 决定词法编号和引用形态的语言标识。
+    /// - inHashSubscript: 当前候选位置是哈希下标的第一个有效词元时为真。
     /// 返回：已确认的引用状态与开端长度，普通标识符仍由通用词法处理。
-    private static func quotedOperator(in bytes: [UInt8], at start: Int, language: String) -> (Self, Int)? {
+    private static func quotedOperator(
+        in bytes: [UInt8],
+        at start: Int,
+        language: String,
+        inHashSubscript: Bool
+    ) -> (Self, Int)? {
         let perlMatch = language == "perl" && bytes[start] == 109
         let perlSubstitution = language == "perl" && bytes[start] == 115
         guard bytes[start] == 113 || perlMatch || perlSubstitution, start + 1 < bytes.count,
@@ -239,6 +246,13 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             return nil
         }
         let marker = bytes[delimiter]
+        if perlSubstitution,
+            (marker == 61 && delimiter + 1 < bytes.count && bytes[delimiter + 1] == 62)
+                || (inHashSubscript && marker == 125)
+        {
+            // 胖逗号自动引用裸键，直接闭合的哈希下标也把 s 作为键读取。
+            return nil
+        }
         let paired = closingDelimiter(for: marker)
         // Perl 的井号紧接引用操作符时才是分隔符。中间有空白时由行注释规则接手。
         let perlHash = language == "perl" && marker == 35 && delimiter == operatorEnd

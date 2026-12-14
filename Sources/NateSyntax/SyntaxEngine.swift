@@ -179,7 +179,8 @@ public enum SyntaxEngine {
                 let (block, length) = SupplementalLanguageBlock.beginning(
                     in: bytes,
                     at: i,
-                    language: language.id
+                    language: language.id,
+                    inHashSubscript: perlContext?.expectsHashSubscriptKey == true
                 )
             {
                 var block = block

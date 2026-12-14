@@ -11,6 +11,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case indirectHandle
         case bareHandle
         case bracedHandle
+        case hashSubscriptKey
         case argumentTakingSubroutine
         case namePrefix(Name?, forPrint: Bool)
         case qualifiedName(Name?, forPrint: Bool)
@@ -160,6 +161,13 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：最近的有效词元是打印命令的间接标量句柄时为真。
     var followsIndirectHandle: Bool {
         tail == .indirectHandle
+    }
+
+    /// 业务作用：保留刚进入哈希下标的语境，让单字裸键可以在右花括号前闭合。
+    /// 参数说明: 无。
+    /// 返回：当前位置仍是哈希下标的第一个有效词元时为真。
+    var expectsHashSubscriptKey: Bool {
+        tail == .hashSubscriptKey
     }
 
     /// 业务作用：限定符及变量前缀后的名称继续按代码读取，跨行时也不能取得引用操作符的身份。
@@ -429,6 +437,7 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             tail = parenthesisDepth == 0 ? .statementStart : .other
         case 123:
+            let startsHashSubscript = tail == .operand || tail == .methodName || tail == .indirectHandle
             braceDepth += 1
             if tail == .constantKeyword, constantHashes.count < 4096 {
                 constantHashes.append(
@@ -458,7 +467,12 @@ struct PerlCodeContext: Equatable, Sendable {
                     MarkedBrace(depth: braceDepth, endsStatement: endsStatement, subroutine: subroutine)
                 )
             }
-            tail = endsStatement ? .statementStart : .other
+            if endsStatement {
+                tail = .statementStart
+            }
+            else {
+                tail = startsHashSubscript ? .hashSubscriptKey : .other
+            }
         case 125:
             // Perl 允许省略块内最后一条语句的分号，先确认导入边界再退出包和词法作用域。
             finishConstantImport()
