@@ -298,7 +298,7 @@ public enum SyntaxEngine {
                     // 确认过的名称语境优先，独立内置命令后的单引号仍可开启实际字面值。
                     nextIsApostropheQualifier =
                         perlContext.expectsQualifiedNameComponent(separated: separated)
-                        || !language.keywords.contains(word)
+                        || !keywords.contains(word)
                 }
                 if keywords.contains(word) || keywords.contains(word.lowercased()) {
                     emit(start, i, .keyword)
