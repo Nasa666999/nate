@@ -92,13 +92,13 @@ struct PerlCodeContext: Equatable, Sendable {
         case nonempty
     }
 
-    private struct PackagePrototype: Equatable {
+    private struct SubroutinePrototype: Equatable {
         let isNullary: Bool
         let isDefined: Bool
     }
 
     private enum LexicalTarget: Equatable {
-        case prototype(Bool)
+        case prototype(SubroutinePrototype)
         case package(Name)
     }
 
@@ -147,8 +147,8 @@ struct PerlCodeContext: Equatable, Sendable {
     private var acceptsModuleVersion = false
     private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
-    private var nullaryPackagePrototypes: [Name: PackagePrototype] = [:]
-    private var argumentPackagePrototypes: [Name: PackagePrototype] = [:]
+    private var nullaryPackagePrototypes: [Name: SubroutinePrototype] = [:]
+    private var argumentPackagePrototypes: [Name: SubroutinePrototype] = [:]
     private(set) var packagePrototypeBudgetExceeded = false
     private var constantHashes: [ConstantHash] = []
     private var constantHashKeyCount = 0
@@ -697,12 +697,22 @@ struct PerlCodeContext: Equatable, Sendable {
                 setLexicalBinding(alias.name, depth: alias.depth, target: .package(name))
             }
             if let depth = subroutine.lexicalDepth {
-                // 同一绑定的无原型前置声明沿用当前原型；新词法绑定仍须遮盖外层名称。
-                if isDefinition || subroutine.prototype != .unspecified
-                    || lexicalSubroutines[name]?.depth != depth
+                // 前置声明不能覆盖已定义的词法子程序；新作用域的声明仍可遮盖外层绑定。
+                if !isDefinition, let previous = lexicalSubroutines[name], previous.depth == depth,
+                    case .prototype(let prototype) = previous.target, prototype.isDefined
                 {
-                    setLexicalBinding(name, depth: depth, target: .prototype(subroutine.prototype == .empty))
+                    return
                 }
+                setLexicalBinding(
+                    name,
+                    depth: depth,
+                    target: .prototype(
+                        SubroutinePrototype(
+                            isNullary: subroutine.prototype == .empty,
+                            isDefined: isDefinition
+                        )
+                    )
+                )
             }
             else {
                 let previous = packagePrototype(named: name)
@@ -711,7 +721,7 @@ struct PerlCodeContext: Equatable, Sendable {
                     || (previous?.isDefined == false && subroutine.prototype != .unspecified)
                 {
                     publishPackagePrototype(
-                        PackagePrototype(
+                        SubroutinePrototype(
                             isNullary: subroutine.prototype == .empty,
                             isDefined: isDefinition
                         ),
@@ -726,7 +736,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - name: 含包前缀的实际名称。
     /// 返回：当前生效的原型信息；名称未登记时为空。
-    private func packagePrototype(named name: Name) -> PackagePrototype? {
+    private func packagePrototype(named name: Name) -> SubroutinePrototype? {
         nullaryPackagePrototypes[name] ?? argumentPackagePrototypes[name]
     }
 
@@ -735,7 +745,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - prototype: 已确认生效的包原型。
     /// - name: 含包前缀的实际名称。
     /// 返回：容量可用时登记原型；超出独立容量时记录停止发布的原因。
-    private mutating func publishPackagePrototype(_ prototype: PackagePrototype, named name: Name) {
+    private mutating func publishPackagePrototype(_ prototype: SubroutinePrototype, named name: Name) {
         if prototype.isNullary {
             guard nullaryPackagePrototypes[name] != nil || nullaryPackagePrototypes.count < 4096 else {
                 packagePrototypeBudgetExceeded = true
@@ -932,7 +942,7 @@ struct PerlCodeContext: Equatable, Sendable {
         pendingConstantCount -= declaration.names.count
         // 只有完整导入能替换旧子程序。值表达式里的调用在此前使用原符号。
         for name in declaration.names {
-            publishPackagePrototype(PackagePrototype(isNullary: true, isDefined: true), named: name)
+            publishPackagePrototype(SubroutinePrototype(isNullary: true, isDefined: true), named: name)
         }
     }
 
@@ -1146,8 +1156,8 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if !lexicalSubroutines.isEmpty, let binding = lexicalSubroutines[Name(word)] {
             switch binding.target {
-            case .prototype(let isNullary):
-                return isNullary
+            case .prototype(let prototype):
+                return prototype.isNullary
             case .package(let name):
                 return packagePrototype(named: name)?.isNullary
             }
