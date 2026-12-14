@@ -1108,18 +1108,30 @@ struct PerlCodeContext: Equatable, Sendable {
         style: UInt8?,
         quote: PerlQuotedFragment?
     ) -> Features {
-        guard (3...1024).contains(literal.count) else {
-            return []
-        }
         if style == 30, let quote {
-            return literal[quote.body].split(whereSeparator: isWhitespace).reduce(into: Features()) {
-                result,
-                word in
-                let decoded = quote.unescape(word)
-                result.formUnion(namedFeatures(decoded[...]))
+            // 逐个读取词条，沿用物理行的统一预算。长列表中后面的有效功能名仍可生效。
+            var result: Features = []
+            var start = quote.body.lowerBound
+            while start < quote.body.upperBound {
+                if isWhitespace(literal[start]) {
+                    start += 1
+                    continue
+                }
+                var end = start + 1
+                while end < quote.body.upperBound, !isWhitespace(literal[end]) {
+                    end += 1
+                }
+                if end - start <= 1024 {
+                    let decoded = quote.unescape(literal[start..<end])
+                    result.formUnion(namedFeatures(decoded[...]))
+                }
+                start = end
             }
+            return result
         }
-        guard let value = quotedValue(in: literal, style: style, quote: quote) else {
+        guard (3...1024).contains(literal.count),
+            let value = quotedValue(in: literal, style: style, quote: quote)
+        else {
             return []
         }
         let direct = namedFeatures(value)
