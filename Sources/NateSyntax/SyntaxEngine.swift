@@ -291,9 +291,12 @@ public enum SyntaxEngine {
                     i += 1
                 }
                 let word = String(decoding: bytes[start..<i], as: UTF8.self)
-                if perlContext != nil, i + 1 < bytes.count, bytes[i] == 39, isWord(bytes[i + 1]) {
-                    // 内置命令和引用操作符后的单引号仍可开启字面值，用户配色词表不改变此判断。
-                    nextIsApostropheQualifier = !language.keywords.contains(word)
+                if i + 1 < bytes.count, bytes[i] == 39, isWord(bytes[i + 1]), let perlContext {
+                    let separated = start == 0 || NativeBasicCharacters.isSpace(bytes[start - 1])
+                    // 确认过的名称语境优先，独立内置命令后的单引号仍可开启实际字面值。
+                    nextIsApostropheQualifier =
+                        perlContext.expectsQualifiedNameComponent(separated: separated)
+                        || !language.keywords.contains(word)
                 }
                 if keywords.contains(word) || keywords.contains(word.lowercased()) {
                     emit(start, i, .keyword)

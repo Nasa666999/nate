@@ -200,6 +200,21 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
+    /// 业务作用：在声明和已经限定的名称中继续读取包名成分，即使该成分和内置词同名。
+    /// 参数说明:
+    /// - separated: 当前词元与前一词元之间存在空白或物理行边界时为真。
+    /// 返回：词法语境已确认当前位置可读取名称成分时为真。
+    func expectsQualifiedNameComponent(separated: Bool) -> Bool {
+        switch tail {
+        case .packageKeyword, .packageQualifier, .subKeyword, .subQualifier, .variableName, .fileHandleName:
+            return true
+        case .qualifiedName(_, let forPrint):
+            return !forPrint || !separated
+        default:
+            return false
+        }
+    }
+
     /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
     /// 参数说明:
     /// - quoteSeparated: 引号与两个尖括号之间存在水平空白时为真。
@@ -861,7 +876,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - word: 当前完整名称的原字节。
     /// - attachedToPrefix: 名称紧随可能改变其解释的标点时为真。
-    /// - followedByQualifier: 同一名称后直接接有双冒号时为真。
+    /// - followedByQualifier: 同一名称后直接接有包限定符时为真。
     /// 返回：更新续行状态，不查询或执行 Perl 代码。
     private mutating func consumeWord(
         _ word: ArraySlice<UInt8>,
@@ -945,6 +960,17 @@ struct PerlCodeContext: Equatable, Sendable {
         case .subAttribute(let subroutine), .subAttributeName(let subroutine, _):
             tail = .subAttributeName(subroutine, isPrototype: word.elementsEqual("prototype".utf8))
         default:
+            if followedByQualifier {
+                // 已确认的包名先于命令词解释，CORE 保留专用的内置命令入口。
+                if !attachedToPrefix, word.elementsEqual("CORE".utf8) {
+                    tail = .coreName
+                }
+                else {
+                    let name = word.count <= 256 ? Name(word) : nil
+                    tail = .namePrefix(name, forPrint: false)
+                }
+                return
+            }
             // 仅比较本词元，已扫描的限定符决定名称能否取得内置命令的身份。
             if tail == .coreQualifier || !attachedToPrefix {
                 if (3...6).contains(word.count),
@@ -1002,11 +1028,7 @@ struct PerlCodeContext: Equatable, Sendable {
                     }
                 }
             }
-            if followedByQualifier {
-                let name = word.count <= 256 ? Name(word) : nil
-                tail = .namePrefix(name, forPrint: false)
-            }
-            else if let isNullary = bareNameHasEmptyPrototype(word) {
+            if let isNullary = bareNameHasEmptyPrototype(word) {
                 tail = isNullary ? .operand : .argumentTakingSubroutine
             }
             else if isPrintPrefix, let last = word.last, (48...57).contains(last) {
