@@ -1,6 +1,35 @@
 import Foundation
 import NateCore
 
+struct PerlQuotedFragment {
+    let body: Range<Int>
+    let opening: [UInt8]
+    let closing: [UInt8]
+    let startsLiteral: Bool
+    let endsLiteral: Bool
+
+    /// 业务作用：还原单引号型引用中被转义的分隔符及反斜杠，保留其它反斜杠的字面身份。
+    /// 参数说明:
+    /// - word: 已去掉外层分隔符的原字节。
+    /// 返回：可供静态声明识别的字节，保留未经解释器求值的原文。
+    func unescape(_ word: ArraySlice<UInt8>) -> [UInt8] {
+        var index = word.startIndex
+        var decoded: [UInt8] = []
+        while index < word.endIndex {
+            if word[index] == 92, index + 1 < word.endIndex {
+                let following = word[(index + 1)...]
+                if following.first == 92 || following.starts(with: opening) || following.starts(with: closing)
+                {
+                    index += 1
+                }
+            }
+            decoded.append(word[index])
+            index += 1
+        }
+        return decoded
+    }
+}
+
 struct SupplementalLanguageBlock: Equatable, Sendable {
     private enum SubstitutionStage: Equatable {
         case patternDelimiter(inHashSubscript: Bool)
@@ -18,6 +47,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     let needsClosingQuote: Bool
     var depth: Int
     private var substitution: SubstitutionStage?
+    private var pendingQuoteInHashSubscript: Bool?
     private var usesExtendedPerlDelimiters = false
 
     /// 业务作用：区分可跨物理行的语言专有词元，避免其内的普通注释、引号和关键词覆盖原类别。
@@ -143,24 +173,57 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         return nil
     }
 
-    /// 业务作用：把 Perl 替换两段之前的行注释交还给普通注释着色，保留等待中的定界状态。
+    /// 业务作用：把 Perl 定界符前的行注释交给普通注释着色，并保留等待状态。
     /// 参数说明:
     /// - bytes: 当前物理片段。
     /// - offset: 尚未消费的候选位置。
-    /// 返回：当前位置的井号处在定界符之前的分隔空白中时为真。
-    func hasSubstitutionGapComment(in bytes: [UInt8], at offset: Int) -> Bool {
+    /// 返回：井号处在引用或替换定界符之前的分隔空白中时为真。
+    func hasPerlDelimiterGapComment(in bytes: [UInt8], at offset: Int) -> Bool {
         bytes[offset] == 35 && (offset == 0 || PerlCodeContext.isWhitespace(bytes[offset - 1]))
-            && awaitsSubstitutionDelimiter
+            && (awaitsSubstitutionDelimiter || awaitsPerlQuoteDelimiter)
     }
 
-    /// 业务作用：在后续行确认模式前，让可能成为裸键的 s 保留名称身份。
+    /// 业务作用：区分跨行引用操作符的等待状态和正在扫描的字面正文。
     /// 参数说明: 无。
-    /// 返回：仍在等待首个模式定界符时为真。
-    var awaitsPerlPatternDelimiter: Bool {
+    /// 返回：q、qq 或 qw 仍未读到开启定界符时为真。
+    var awaitsPerlQuoteDelimiter: Bool {
+        pendingQuoteInHashSubscript != nil
+    }
+
+    /// 业务作用：在后续行确认首个定界符前保留可能成为裸键的名称。
+    /// 参数说明: 无。
+    /// 返回：仍在等待引用或替换模式的首个定界符时为真。
+    var awaitsFirstPerlDelimiter: Bool {
         if case .patternDelimiter = substitution {
             return true
         }
-        return false
+        return awaitsPerlQuoteDelimiter
+    }
+
+    /// 业务作用：向静态声明提供扫描器已经确认的正文范围及原始分隔符。
+    /// 参数说明:
+    /// - range: 当前词元的局部范围；同一行的操作符开端由调用方跳过。
+    /// - startsLiteral: 本片段首次读取实际定界符及正文时为真。
+    /// - includesOpeningDelimiter: 跨行等待结束后，范围还包含开启定界符时为真。
+    /// 返回：排除实际定界符的 q、qq 或 qw 片段，其它跨行词元为空。
+    func perlQuotedFragment(
+        in range: Range<Int>,
+        startsLiteral: Bool,
+        includesOpeningDelimiter: Bool = false
+    ) -> PerlQuotedFragment? {
+        guard style == "perl:26" || style == "perl:27" || style == "perl:30", !closing.isEmpty else {
+            return nil
+        }
+        let opener = opening ?? closing
+        let start = range.lowerBound + (includesOpeningDelimiter ? opener.count : 0)
+        let end = range.upperBound - (depth == 0 ? closing.count : 0)
+        return PerlQuotedFragment(
+            body: start..<end,
+            opening: opener,
+            closing: closing,
+            startsLiteral: startsLiteral,
+            endsLiteral: depth == 0
+        )
     }
 
     /// 业务作用：区分分隔空白和已经开始的替换字面正文。
@@ -181,28 +244,30 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     mutating func consume(in bytes: [UInt8], from cursor: Int) -> Int {
         var end = cursor
         while end < bytes.count {
-            if awaitsSubstitutionDelimiter {
+            if awaitsSubstitutionDelimiter || awaitsPerlQuoteDelimiter {
                 let marker = bytes[end]
                 if PerlCodeContext.isWhitespace(marker) {
                     end += 1
                     continue
                 }
-                if hasSubstitutionGapComment(in: bytes, at: end) {
+                if hasPerlDelimiterGapComment(in: bytes, at: end) {
                     break
                 }
-                let stage: SubstitutionStage
+                let firstDelimiterInHashSubscript: Bool?
                 if case .patternDelimiter(let inHashSubscript) = substitution {
-                    // 即使换行，胖逗号或哈希下标的闭合仍优先于 s 的模式定界符。
-                    if Self.endsBareSubstitutionKey(in: bytes, at: end, inHashSubscript: inHashSubscript) {
-                        depth = 0
-                        break
-                    }
-                    stage = .pattern
+                    firstDelimiterInHashSubscript = inHashSubscript
                 }
                 else {
-                    stage = .replacement
+                    firstDelimiterInHashSubscript = pendingQuoteInHashSubscript
                 }
-                guard let delimiter = Self.perlSubstitutionDelimiter(in: bytes, at: end, allowsWord: true)
+                // 即使换行，胖逗号或哈希下标的闭合仍可确认前面的词元是裸键。
+                if let inHashSubscript = firstDelimiterInHashSubscript,
+                    Self.endsBarePerlQuoteKey(in: bytes, at: end, inHashSubscript: inHashSubscript)
+                {
+                    depth = 0
+                    break
+                }
+                guard let delimiter = Self.perlQuoteDelimiter(in: bytes, at: end, allowsWord: true)
                 else {
                     depth = 0
                     break
@@ -210,7 +275,10 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 let paired = Self.closingPerlDelimiter(for: delimiter, extended: usesExtendedPerlDelimiters)
                 opening = paired.map { _ in Array(delimiter.utf8) }
                 closing = Array((paired ?? delimiter).utf8)
-                substitution = stage
+                if substitution != nil {
+                    substitution = firstDelimiterInHashSubscript == nil ? .replacement : .pattern
+                }
+                pendingQuoteInHashSubscript = nil
                 end += delimiter.utf8.count
             }
             else if let opening, Self.matches(opening, in: bytes, at: end) {
@@ -292,67 +360,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         if bytes[start] == 113, suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
             delimiter += 1
         }
-        let operatorEnd = delimiter
-        while delimiter < bytes.count,
-            (language == "perl" ? PerlCodeContext.isWhitespace : NativeBasicCharacters.isSpace)(
-                bytes[delimiter]
-            )
-        {
-            delimiter += 1
-        }
-        if perlSubstitution,
-            delimiter == bytes.count || (delimiter > operatorEnd && bytes[delimiter] == 35)
-        {
-            // 注释和空行可分隔 s 与模式；继续保存等待状态，直至读到第一个真正的定界符。
-            var block = Self(
-                language: language,
-                closing: "",
-                kind: .string,
-                style: "perl:18",
-                skipsEscapes: true
-            )
-            block.substitution = .patternDelimiter(inHashSubscript: inHashSubscript)
-            block.usesExtendedPerlDelimiters = usesExtendedPerlDelimiters
-            return (block, operatorEnd - start)
-        }
-        guard delimiter < bytes.count else {
-            return nil
-        }
-        let marker = bytes[delimiter]
-        if perlSubstitution,
-            endsBareSubstitutionKey(in: bytes, at: delimiter, inHashSubscript: inHashSubscript)
-        {
-            return nil
-        }
-        let paired = closingDelimiter(for: marker)
-        // Perl 的井号紧接引用操作符时才是分隔符。中间有空白时由行注释规则接手。
-        let perlHash = language == "perl" && marker == 35 && delimiter == operatorEnd
-        let perlComma = language == "perl" && marker == 44
-        let perlWordListDelimiter =
-            language == "perl" && bytes[start] == 113 && suffix == 119 && delimiter > operatorEnd
-            && NativeBasicCharacters.isIdentifier(marker)
-        let markerText: String
-        if perlSubstitution {
-            guard marker != 35 || perlHash,
-                let substitutionDelimiter = perlSubstitutionDelimiter(
-                    in: bytes,
-                    at: delimiter,
-                    allowsWord: delimiter > operatorEnd
-                )
-            else {
-                return nil
-            }
-            markerText = substitutionDelimiter
-        }
-        else {
-            guard
-                paired != nil || perlHash || perlComma || perlWordListDelimiter
-                    || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker)
-            else {
-                return nil
-            }
-            markerText = String(UnicodeScalar(marker))
-        }
+        let perlQuote = language == "perl" && bytes[start] == 113 && suffix != 114 && suffix != 120
         let number: Int
         if perlSubstitution {
             number = 18
@@ -366,8 +374,68 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         else {
             number = [113: 27, 120: 28, 114: 29, 119: 30][suffix] ?? 26
         }
+        let operatorEnd = delimiter
+        let isSpace = language == "perl" ? PerlCodeContext.isWhitespace : NativeBasicCharacters.isSpace
+        while delimiter < bytes.count, isSpace(bytes[delimiter]) {
+            delimiter += 1
+        }
+        if perlSubstitution || perlQuote,
+            delimiter == bytes.count || (delimiter > operatorEnd && bytes[delimiter] == 35)
+        {
+            // 注释和空行可以分隔操作符与首个定界符，需等待后继片段确认其字面范围。
+            var block = Self(
+                language: language,
+                closing: "",
+                kind: .string,
+                style: "perl:\(number)",
+                skipsEscapes: true
+            )
+            if perlSubstitution {
+                block.substitution = .patternDelimiter(inHashSubscript: inHashSubscript)
+            }
+            else {
+                block.pendingQuoteInHashSubscript = inHashSubscript
+            }
+            block.usesExtendedPerlDelimiters = usesExtendedPerlDelimiters
+            return (block, operatorEnd - start)
+        }
+        guard delimiter < bytes.count else {
+            return nil
+        }
+        let marker = bytes[delimiter]
+        if perlSubstitution || perlQuote,
+            endsBarePerlQuoteKey(in: bytes, at: delimiter, inHashSubscript: inHashSubscript)
+        {
+            return nil
+        }
+        let paired = closingDelimiter(for: marker)
+        // Perl 的井号紧接引用操作符时才是分隔符。中间有空白时由行注释规则接手。
+        let perlHash = language == "perl" && marker == 35 && delimiter == operatorEnd
+        let perlComma = language == "perl" && marker == 44
+        let markerText: String
+        if perlSubstitution || perlQuote {
+            guard marker != 35 || perlHash,
+                let detected = perlQuoteDelimiter(
+                    in: bytes,
+                    at: delimiter,
+                    allowsWord: delimiter > operatorEnd
+                )
+            else {
+                return nil
+            }
+            markerText = detected
+        }
+        else {
+            guard
+                paired != nil || perlHash || perlComma
+                    || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker)
+            else {
+                return nil
+            }
+            markerText = String(UnicodeScalar(marker))
+        }
         let pairedText =
-            perlSubstitution
+            perlSubstitution || perlQuote
             ? closingPerlDelimiter(for: markerText, extended: usesExtendedPerlDelimiters)
             : paired.map { String(UnicodeScalar($0)) }
         var block = Self(
@@ -382,27 +450,27 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         return (block, delimiter - start + markerText.utf8.count)
     }
 
-    /// 业务作用：保留与替换操作符同名的裸哈希键。
+    /// 业务作用：保留与引用或替换操作符同名的裸哈希键。
     /// 参数说明:
     /// - bytes: 当前扫描片段。
-    /// - offset: s 后的非空白候选定界位置。
-    /// - inHashSubscript: s 是哈希下标的第一个有效词元时为真。
-    /// 返回：后续胖逗号或下标闭合使 s 成为裸键时为真。
-    private static func endsBareSubstitutionKey(in bytes: [UInt8], at offset: Int, inHashSubscript: Bool)
+    /// - offset: 操作符后的非空白候选定界位置。
+    /// - inHashSubscript: 当前名称是哈希下标的第一个有效词元时为真。
+    /// 返回：后续胖逗号或下标闭合使该名称成为裸键时为真。
+    private static func endsBarePerlQuoteKey(in bytes: [UInt8], at offset: Int, inHashSubscript: Bool)
         -> Bool
     {
-        // 胖逗号自动引用裸键，直接闭合的哈希下标也把 s 作为键读取。
+        // 胖逗号自动引用裸键，直接闭合的哈希下标也保留裸键身份。
         (bytes[offset] == 61 && offset + 1 < bytes.count && bytes[offset + 1] == 62)
             || (inHashSubscript && bytes[offset] == 125)
     }
 
-    /// 业务作用：读取一个完整的 Perl 替换分隔符，紧接运算符的标识符成分仍属于名称。
+    /// 业务作用：读取一个完整的 Perl 引用或替换分隔符，紧接运算符的标识符成分仍属于名称。
     /// 参数说明:
     /// - bytes: 当前物理片段。
     /// - offset: 分隔符首字节。
     /// - allowsWord: 有空白区分运算符与分隔符，或已经进入替换段时为真。
     /// 返回：完整的 Unicode 标量；空白、控制符或不完整序列为空。
-    private static func perlSubstitutionDelimiter(
+    private static func perlQuoteDelimiter(
         in bytes: [UInt8],
         at offset: Int,
         allowsWord: Bool
@@ -443,10 +511,10 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         }
     }
 
-    /// 业务作用：读取 Perl 替换段实际采用的成对定界符，额外字符受词法功能约束。
+    /// 业务作用：读取 Perl 引用或替换段实际采用的成对定界符，额外字符受词法功能约束。
     /// 参数说明:
     /// - marker: 已验证的单个分隔标量。
-    /// - extended: 当前替换操作采用额外成对定界符时为真。
+    /// - extended: 当前引用或替换操作采用额外成对定界符时为真。
     /// 返回：对应的关闭标量，非成对标记为空。
     private static func closingPerlDelimiter(for marker: String, extended: Bool) -> String? {
         guard let scalar = marker.unicodeScalars.first else {

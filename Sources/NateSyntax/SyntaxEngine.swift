@@ -116,6 +116,8 @@ public enum SyntaxEngine {
             }
             let start = i
             var nextIsApostropheQualifier = false
+            var pendingPerlQuote = false
+            var perlQuote: PerlQuotedFragment?
             defer {
                 if i > start, perlContext != nil {
                     let token = result.last.flatMap { candidate in
@@ -128,7 +130,9 @@ public enum SyntaxEngine {
                         to: i,
                         token: token,
                         nextIsApostropheQualifier: nextIsApostropheQualifier,
-                        literalContinues: state.supplementalLanguageBlock != nil
+                        literalContinues: state.supplementalLanguageBlock != nil,
+                        pendingPerlQuote: pendingPerlQuote,
+                        perlQuote: perlQuote
                     )
                 }
             }
@@ -154,17 +158,23 @@ public enum SyntaxEngine {
                 }
             }
             if var block = state.supplementalLanguageBlock {
-                if block.awaitsPerlPatternDelimiter, PerlCodeContext.isWhitespace(bytes[i]) {
+                if block.awaitsFirstPerlDelimiter, PerlCodeContext.isWhitespace(bytes[i]) {
                     i += 1
                     continue
                 }
-                if block.hasSubstitutionGapComment(in: bytes, at: i) {
+                if block.hasPerlDelimiterGapComment(in: bytes, at: i) {
                     i = bytes.count
                     emit(start, i, .comment)
                     break
                 }
+                let opensPerlQuote = block.awaitsPerlQuoteDelimiter
                 i = block.consume(in: bytes, from: i)
                 if i > start {
+                    perlQuote = block.perlQuotedFragment(
+                        in: start..<i,
+                        startsLiteral: opensPerlQuote,
+                        includesOpeningDelimiter: opensPerlQuote
+                    )
                     result.append(
                         SyntaxToken(
                             range: ByteRange(base + start, base + i),
@@ -197,16 +207,19 @@ public enum SyntaxEngine {
                 )
             {
                 var block = block
-                if block.awaitsPerlPatternDelimiter {
-                    // 后续行仍可能用胖逗号确认裸键，先按普通名称保留 s 的语境。
+                if block.awaitsFirstPerlDelimiter {
+                    // 后继定界符可决定引用身份，胖逗号仍可确认同名裸键。
                     i += length
-                    if keywords.contains("s") {
+                    pendingPerlQuote = block.awaitsPerlQuoteDelimiter
+                    if keywords.contains(String(decoding: bytes[start..<i], as: UTF8.self)) {
                         emit(start, i, .keyword)
                     }
                     state.supplementalLanguageBlock = block
                     continue
                 }
-                i = block.consume(in: bytes, from: i + length)
+                let bodyStart = i + length
+                i = block.consume(in: bytes, from: bodyStart)
+                perlQuote = block.perlQuotedFragment(in: bodyStart..<i, startsLiteral: true)
                 result.append(
                     SyntaxToken(
                         range: ByteRange(base + start, base + i),

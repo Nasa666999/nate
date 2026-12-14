@@ -154,6 +154,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private static let rootPackage = Name("main".utf8)
     private var currentPackage: Name? = Self.rootPackage
     private var features: Features = []
+    private var deferredQuoteName: Name?
     private var acceptsModuleVersion = false
     private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
@@ -294,6 +295,8 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - token: 已确认的呈现词元；没有独立样式的源码仍按原字节更新状态。
     /// - nextIsApostropheQualifier: 当前原始名称后紧接可作旧式限定符的单引号。
     /// - literalContinues: 当前字面词元尚未到达结束分隔符时为真。
+    /// - pendingPerlQuote: 当前名称可能为等待跨行定界符的引用操作符时为真。
+    /// - perlQuote: 扫描器已验证的引用正文范围及定界符。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
     mutating func consume(
         in bytes: [UInt8],
@@ -301,7 +304,9 @@ struct PerlCodeContext: Equatable, Sendable {
         to end: Int,
         token: SyntaxToken?,
         nextIsApostropheQualifier: Bool,
-        literalContinues: Bool
+        literalContinues: Bool,
+        pendingPerlQuote: Bool,
+        perlQuote: PerlQuotedFragment?
     ) {
         let first = bytes[start]
         if token?.kind == .comment {
@@ -310,7 +315,27 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             return
         }
-        if Self.isWhitespace(first), token?.nativeStyle != 30 {
+        if Self.isWhitespace(first), perlQuote == nil, token?.nativeStyle != 30 {
+            return
+        }
+        if let name = deferredQuoteName {
+            deferredQuoteName = nil
+            // 只有扫描器确认了开启定界符，先前等待的名称才取得引用身份。
+            if perlQuote == nil {
+                consume(
+                    in: name,
+                    from: 0,
+                    to: name.count,
+                    token: nil,
+                    nextIsApostropheQualifier: false,
+                    literalContinues: false,
+                    pendingPerlQuote: false,
+                    perlQuote: nil
+                )
+            }
+        }
+        if pendingPerlQuote {
+            deferredQuoteName = Name(bytes[start..<end])
             return
         }
         if acceptsModuleVersion {
@@ -347,7 +372,11 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if case .featureImport(let action, _) = tail {
             if token?.kind == .string {
-                let mentioned = Self.literalFeatures(in: bytes[start..<end], style: token?.nativeStyle)
+                let mentioned = Self.literalFeatures(
+                    in: bytes[start..<end],
+                    style: token?.nativeStyle,
+                    quote: perlQuote
+                )
                 selectFeatures(
                     action == .enable ? features.union(mentioned) : features.subtracting(mentioned)
                 )
@@ -370,7 +399,7 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if tail == .constantKeyword || tail == .constantHashKey,
             token?.kind == .string, (3...1024).contains(end - start),
-            let name = Self.quotedValue(in: bytes[start..<end], style: token?.nativeStyle),
+            let name = Self.quotedValue(in: bytes[start..<end], style: token?.nativeStyle, quote: perlQuote),
             (1...256).contains(name.count), let initial = name.first, SyntaxEngine.isWord(initial)
         {
             // 只登记无需插值或转义求值的名称，并等到参数分隔符确认当前键的完整范围。
@@ -1127,36 +1156,34 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - literal: 当前引号词元的原字节。
     /// - style: 词法样式编号，用来区分引号形式与词组列表。
+    /// - quote: 确认后的引用正文和定界符；普通引号为空。
     /// 返回：在字面容量内可静态确认的功能集。
-    private static func literalFeatures(in literal: ArraySlice<UInt8>, style: UInt8?) -> Features {
+    private static func literalFeatures(
+        in literal: ArraySlice<UInt8>,
+        style: UInt8?,
+        quote: PerlQuotedFragment?
+    ) -> Features {
         guard (3...1024).contains(literal.count) else {
             return []
         }
-        if style == 30 {
-            var words = literal
-            if words.starts(with: "qw".utf8) {
-                let quoted = words.dropFirst(2).drop {
-                    $0 == 32 || $0 == 9
-                }
-                if let delimiter = quoted.first, NativeBasicCharacters.isIdentifier(delimiter) {
-                    words = quoted.dropFirst()
-                    if words.last == delimiter {
-                        words = words.dropLast()
-                    }
-                }
-            }
-            return words.split {
-                !NativeBasicCharacters.isIdentifier($0) && $0 != 58 && $0 != 46
-            }.reduce(into: Features()) { result, name in
-                result.formUnion(namedFeatures(name))
+        if style == 30, let quote {
+            return literal[quote.body].split(whereSeparator: isWhitespace).reduce(into: Features()) {
+                result,
+                word in
+                let decoded = quote.unescape(word)
+                result.formUnion(namedFeatures(decoded[...]))
             }
         }
-        guard let value = quotedValue(in: literal, style: style) else {
+        guard let value = quotedValue(in: literal, style: style, quote: quote) else {
             return []
         }
         let direct = namedFeatures(value)
         if !direct.isEmpty {
             return direct
+        }
+        if style == 26, let quote {
+            let decoded = quote.unescape(value)
+            return namedFeatures(decoded[...])
         }
         guard literal.first == 34 || style == 27, let decoded = decodeFeatureEscapes(value) else {
             return []
@@ -1260,30 +1287,29 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
-    /// 业务作用：读取已确认引号词元的字面内容，为声明识别保留原字节。
+    /// 业务作用：读取已闭合引号词元的字面内容，为声明识别保留原字节。
     /// 参数说明:
     /// - literal: 含定界符的单个词元。
     /// - style: 词法编号，用于区别普通引号、q 和 qq。
+    /// - quote: 扫描器已经确认的引用正文和定界符。
     /// 返回：原始内容的范围；未闭合或其它类型的词元为空。
-    private static func quotedValue(in literal: ArraySlice<UInt8>, style: UInt8?) -> ArraySlice<UInt8>? {
-        guard literal.count >= 2, let first = literal.first else {
-            return nil
+    private static func quotedValue(
+        in literal: ArraySlice<UInt8>,
+        style: UInt8?,
+        quote: PerlQuotedFragment?
+    ) -> ArraySlice<UInt8>? {
+        if let quote {
+            guard style == 26 || style == 27, quote.startsLiteral, quote.endsLiteral else {
+                return nil
+            }
+            return literal[quote.body]
         }
-        if first == 34 || first == 39 {
-            return literal.last == first ? literal.dropFirst().dropLast() : nil
-        }
-        guard first == 113, style == 26 || style == 27 else {
-            return nil
-        }
-        let delimitersAndValue = literal.dropFirst(style == 27 ? 2 : 1).drop {
-            $0 == 32 || $0 == 9
-        }
-        guard delimitersAndValue.count >= 2, let open = delimitersAndValue.first,
-            delimitersAndValue.last == (SupplementalLanguageBlock.closingDelimiter(for: open) ?? open)
+        guard literal.count >= 2, let first = literal.first, first == 34 || first == 39,
+            literal.last == first
         else {
             return nil
         }
-        return delimitersAndValue.dropFirst().dropLast()
+        return literal.dropFirst().dropLast()
     }
 
     /// 业务作用：将 Perl 字面功能名或功能集映射到高亮需要的词法功能。
