@@ -59,7 +59,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private struct LexicalScope: Equatable {
         let depth: Int
         let package: Name?
-        let signaturesEnabled: Bool
+        let features: Features
     }
 
     private struct Subroutine: Equatable {
@@ -79,6 +79,14 @@ struct PerlCodeContext: Equatable, Sendable {
         case enable
         case disableFeatures
         case disableExperimental
+    }
+
+    private struct Features: OptionSet, Sendable {
+        let rawValue: UInt8
+
+        static let signatures = Self(rawValue: 1 << 0)
+        static let extraPairedDelimiters = Self(rawValue: 1 << 1)
+        static let all: Self = [.signatures, .extraPairedDelimiters]
     }
 
     private struct PackageAlias: Equatable {
@@ -145,7 +153,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private var markedBraces: [MarkedBrace] = []
     private static let rootPackage = Name("main".utf8)
     private var currentPackage: Name? = Self.rootPackage
-    private var signaturesEnabled = false
+    private var features: Features = []
     private var acceptsModuleVersion = false
     private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
@@ -159,6 +167,13 @@ struct PerlCodeContext: Equatable, Sendable {
     private var lexicalSubroutines: [Name: LexicalBinding] = [:]
     private var lexicalBindingScopes: [LexicalBindingScope] = []
     private var lexicalBindingCount = 0
+
+    /// 业务作用：向替换扫描提供当前词法块适用的额外成对定界规则。
+    /// 参数说明: 无。
+    /// 返回：当前 Perl 作用域已启用 extra_paired_delimiters 时为真。
+    var usesExtendedPerlDelimiters: Bool {
+        features.contains(.extraPairedDelimiters)
+    }
 
     /// 业务作用：确认可直接跟引用正文的语句边界、文件句柄或调用。
     /// 参数说明: 无。
@@ -317,15 +332,16 @@ struct PerlCodeContext: Equatable, Sendable {
         if tail == .useKeyword,
             let enabled = Self.versionEnablesSignatures(in: bytes, startingAt: start)
         {
-            selectSignatures(enabled)
+            selectFeatures(enabled ? .signatures : [])
             tail = .other
             return
         }
         if case .featureImport(let action, _) = tail {
             if token?.kind == .string {
-                if Self.mentionsSignatures(in: bytes[start..<end], style: token?.nativeStyle) {
-                    selectSignatures(action == .enable)
-                }
+                let mentioned = Self.literalFeatures(in: bytes[start..<end], style: token?.nativeStyle)
+                selectFeatures(
+                    action == .enable ? features.union(mentioned) : features.subtracting(mentioned)
+                )
                 tail = .featureImport(action, hasExplicitArguments: true)
                 return
             }
@@ -436,7 +452,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 closing = .controlBody
             case .subName:
                 closing = tail
-                readsPrototype = !signaturesEnabled
+                readsPrototype = !features.contains(.signatures)
             case .subAttributeName(let declaration, let isPrototype):
                 // 显式原型属性可和签名并存；属性闭合后，下一组括号仍由签名语境解释。
                 if isPrototype {
@@ -510,7 +526,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 selectPackage(name)
             }
             if tail == .featureImport(.disableFeatures, hasExplicitArguments: false) {
-                selectSignatures(false)
+                selectFeatures([])
             }
             if let subroutine = declaredSubroutine {
                 registerPrototype(of: subroutine, isDefinition: false)
@@ -584,10 +600,10 @@ struct PerlCodeContext: Equatable, Sendable {
                     lexicalSubroutines[name] = previous
                 }
             }
-            // 包声明与签名开关只作用于所属块；退出后恢复外层名称及原型解析规则。
+            // 包和功能声明只作用于所属块；退出时恢复外层包、签名及定界符语法。
             if let scope = lexicalScopes.last, scope.depth == braceDepth {
                 currentPackage = scope.package
-                signaturesEnabled = scope.signaturesEnabled
+                features = scope.features
                 lexicalScopes.removeLast()
             }
             if let mark = markedBraces.last, mark.depth == braceDepth {
@@ -661,13 +677,13 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
-    /// 业务作用：只在当前词法块内更新签名规则，避免把空签名登记成空原型。
+    /// 业务作用：在当前词法块内更新影响子程序原型及替换定界符的语法开关。
     /// 参数说明:
-    /// - enabled: 当前声明要求启用子程序签名时为真。
-    /// 返回：记录后续子程序声明应使用的语法。
-    private mutating func selectSignatures(_ enabled: Bool) {
-        if enabled != signaturesEnabled, preserveScope() {
-            signaturesEnabled = enabled
+    /// - selection: 当前词法块生效的功能集。
+    /// 返回：为后续代码保存功能配置；状态不变时沿用当前作用域。
+    private mutating func selectFeatures(_ selection: Features) {
+        if selection != features, preserveScope() {
+            features = selection
         }
     }
 
@@ -681,7 +697,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 return false
             }
             lexicalScopes.append(
-                LexicalScope(depth: braceDepth, package: currentPackage, signaturesEnabled: signaturesEnabled)
+                LexicalScope(depth: braceDepth, package: currentPackage, features: features)
             )
         }
         return true
@@ -1095,30 +1111,45 @@ struct PerlCodeContext: Equatable, Sendable {
         return major > 5 || major == 5 && minor >= 36
     }
 
-    /// 业务作用：从 feature 或 experimental 的字面参数确认签名开关。
+    /// 业务作用：从 feature 或 experimental 的静态参数确认受影响的词法功能。
     /// 参数说明:
     /// - literal: 当前引号词元的原字节。
     /// - style: 词法样式编号，用来区分引号形式与词组列表。
-    /// 返回：可从当前文字确认声明涉及签名时为真。
-    private static func mentionsSignatures(in literal: ArraySlice<UInt8>, style: UInt8?) -> Bool {
+    /// 返回：在字面容量内可静态确认的功能集。
+    private static func literalFeatures(in literal: ArraySlice<UInt8>, style: UInt8?) -> Features {
         guard (3...1024).contains(literal.count) else {
-            return false
+            return []
         }
         if style == 30 {
-            return literal.split {
+            var words = literal
+            if words.starts(with: "qw".utf8) {
+                let quoted = words.dropFirst(2).drop {
+                    $0 == 32 || $0 == 9
+                }
+                if let delimiter = quoted.first, NativeBasicCharacters.isIdentifier(delimiter) {
+                    words = quoted.dropFirst()
+                    if words.last == delimiter {
+                        words = words.dropLast()
+                    }
+                }
+            }
+            return words.split {
                 !NativeBasicCharacters.isIdentifier($0) && $0 != 58 && $0 != 46
-            }.contains(where: isSignatureFeature)
+            }.reduce(into: Features()) { result, name in
+                result.formUnion(namedFeatures(name))
+            }
         }
         guard let value = quotedValue(in: literal, style: style) else {
-            return false
+            return []
         }
-        if isSignatureFeature(value) {
-            return true
+        let direct = namedFeatures(value)
+        if !direct.isEmpty {
+            return direct
         }
         guard literal.first == 34 || style == 27, let decoded = decodeFeatureEscapes(value) else {
-            return false
+            return []
         }
-        return isSignatureFeature(decoded[...])
+        return namedFeatures(decoded[...])
     }
 
     /// 业务作用：将双引号功能参数中的静态十六进制和八进制转义还原为名称字节。
@@ -1242,15 +1273,23 @@ struct PerlCodeContext: Equatable, Sendable {
         return delimitersAndValue.dropFirst().dropLast()
     }
 
-    /// 业务作用：判断一个功能名是否直接开启签名或选择包含签名的预设集。
+    /// 业务作用：将 Perl 字面功能名或功能集映射到高亮需要的词法功能。
     /// 参数说明:
     /// - name: 单个未转义的 Perl 功能名。
-    /// 返回：名称与签名功能相关时为真。
-    private static func isSignatureFeature(_ name: ArraySlice<UInt8>) -> Bool {
-        if name.elementsEqual("signatures".utf8) || name.elementsEqual(":all".utf8) {
-            return true
+    /// 返回：名称直接选择或由预设集包含的功能。
+    private static func namedFeatures(_ name: ArraySlice<UInt8>) -> Features {
+        if name.elementsEqual(":all".utf8) {
+            return .all
         }
-        return name.first == 58 && signatureBundle(name.dropFirst(), dotted: true) == true
+        if name.elementsEqual("extra_paired_delimiters".utf8) {
+            return .extraPairedDelimiters
+        }
+        if name.elementsEqual("signatures".utf8)
+            || name.first == 58 && signatureBundle(name.dropFirst(), dotted: true) == true
+        {
+            return .signatures
+        }
+        return []
     }
 
     /// 业务作用：拼接已扫描的限定名，限制保存名称所需的空间和逐词元处理时间。

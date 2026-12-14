@@ -18,6 +18,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     let needsClosingQuote: Bool
     var depth: Int
     private var substitution: SubstitutionStage?
+    private var usesExtendedPerlDelimiters = false
 
     /// 业务作用：区分可跨物理行的语言专有词元，避免其内的普通注释、引号和关键词覆盖原类别。
     /// 参数说明:
@@ -55,10 +56,15 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - bytes: 当前扫描片段的原始 UTF-8。
     /// - start: 尚未被其他字面或注释占用的候选位置。
     /// - inHashSubscript: 当前候选位置是哈希下标的第一个有效词元时为真。
+    /// - usesExtendedPerlDelimiters: 当前 Perl 词法作用域已启用额外成对定界符时为真。
     /// 返回：匹配的语法及应消耗的开端字节长度，无法证明时继续普通词法。
-    static func beginning(in bytes: [UInt8], at start: Int, language: String, inHashSubscript: Bool = false)
-        -> (SupplementalLanguageBlock, Int)?
-    {
+    static func beginning(
+        in bytes: [UInt8],
+        at start: Int,
+        language: String,
+        inHashSubscript: Bool = false,
+        usesExtendedPerlDelimiters: Bool = false
+    ) -> (SupplementalLanguageBlock, Int)? {
         switch language {
         case "coffeescript":
             let first = bytes[start]
@@ -124,7 +130,13 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 return (Self(language: language, closing: "\"", kind: .string, style: "d:19"), 2)
             }
         case "perl", "raku":
-            return quotedOperator(in: bytes, at: start, language: language, inHashSubscript: inHashSubscript)
+            return quotedOperator(
+                in: bytes,
+                at: start,
+                language: language,
+                inHashSubscript: inHashSubscript,
+                usesExtendedPerlDelimiters: usesExtendedPerlDelimiters
+            )
         default:
             break
         }
@@ -195,9 +207,9 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                     depth = 0
                     break
                 }
-                let paired = Self.closingDelimiter(for: marker)
-                opening = paired == nil ? nil : [marker]
-                closing = paired.map { [$0] } ?? Array(delimiter.utf8)
+                let paired = Self.closingPerlDelimiter(for: delimiter, extended: usesExtendedPerlDelimiters)
+                opening = paired.map { _ in Array(delimiter.utf8) }
+                closing = Array((paired ?? delimiter).utf8)
                 substitution = stage
                 end += delimiter.utf8.count
             }
@@ -257,12 +269,14 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - start: 可用操作符的首字节。
     /// - language: 决定词法编号和引用形态的语言标识。
     /// - inHashSubscript: 当前候选位置是哈希下标的第一个有效词元时为真。
+    /// - usesExtendedPerlDelimiters: 当前 Perl 词法作用域已启用额外成对定界符时为真。
     /// 返回：已确认的引用状态与开端长度，普通标识符仍由通用词法处理。
     private static func quotedOperator(
         in bytes: [UInt8],
         at start: Int,
         language: String,
-        inHashSubscript: Bool
+        inHashSubscript: Bool,
+        usesExtendedPerlDelimiters: Bool
     ) -> (Self, Int)? {
         let perlMatch = language == "perl" && bytes[start] == 109
         let perlSubstitution = language == "perl" && bytes[start] == 115
@@ -294,6 +308,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 skipsEscapes: true
             )
             block.substitution = .patternDelimiter(inHashSubscript: inHashSubscript)
+            block.usesExtendedPerlDelimiters = usesExtendedPerlDelimiters
             return (block, operatorEnd - start)
         }
         guard delimiter < bytes.count else {
@@ -347,16 +362,20 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         else {
             number = [113: 27, 120: 28, 114: 29, 119: 30][suffix] ?? 26
         }
-        return (
-            Self(
-                language: language,
-                opening: paired.map { _ in markerText },
-                closing: paired.map { String(UnicodeScalar($0)) } ?? markerText,
-                kind: .string,
-                style: "\(language):\(number)",
-                skipsEscapes: true
-            ), delimiter - start + markerText.utf8.count
+        let pairedText =
+            perlSubstitution
+            ? closingPerlDelimiter(for: markerText, extended: usesExtendedPerlDelimiters)
+            : paired.map { String(UnicodeScalar($0)) }
+        var block = Self(
+            language: language,
+            opening: pairedText.map { _ in markerText },
+            closing: pairedText ?? markerText,
+            kind: .string,
+            style: "\(language):\(number)",
+            skipsEscapes: true
         )
+        block.usesExtendedPerlDelimiters = usesExtendedPerlDelimiters
+        return (block, delimiter - start + markerText.utf8.count)
     }
 
     /// 业务作用：保留与替换操作符同名的裸哈希键。
@@ -419,6 +438,62 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         default: return nil
         }
     }
+
+    /// 业务作用：读取 Perl 替换段实际采用的成对定界符，额外字符受词法功能约束。
+    /// 参数说明:
+    /// - marker: 已验证的单个分隔标量。
+    /// - extended: 当前替换操作采用额外成对定界符时为真。
+    /// 返回：对应的关闭标量，非成对标记为空。
+    private static func closingPerlDelimiter(for marker: String, extended: Bool) -> String? {
+        guard let scalar = marker.unicodeScalars.first else {
+            return nil
+        }
+        if scalar.isASCII {
+            return closingDelimiter(for: UInt8(scalar.value)).map { String(UnicodeScalar($0)) }
+        }
+        return extended ? extraPerlDelimiterPairs[scalar] : nil
+    }
+
+    // 采用 Perl feature 文档的有向分隔符对；只有表中明确列出的反向配对才能反向开启。
+    private static let extraPerlDelimiterPairs: [Unicode.Scalar: String] = {
+        let pairs = """
+            «» »« ܆܇ ༺༻ ༼༽ ᚛᚜ ‘’ ’‘ “” ”“ ‵′ ‶″
+            ‷‴ ‹› ›‹ ⁅⁆ ⁍⁌ ⁽⁾ ₍₎ →← ↛↚ ↝↜ ↠↞ ↣↢
+            ↦↤ ↪↩ ↬↫ ↱↰ ↳↲ ⇀↼ ⇁↽ ⇉⇇ ⇏⇍ ⇒⇐ ⇛⇚ ⇝⇜
+            ⇢⇠ ⇥⇤ ⇨⇦ ⇴⬰ ⇶⬱ ⇸⇷ ⇻⇺ ⇾⇽ ∈∋ ∉∌ ∊∍ ≤≥
+            ≦≧ ≨≩ ≪≫ ≮≯ ≰≱ ≲≳ ≴≵ ≺≻ ≼≽ ≾≿ ⊀⊁ ⊂⊃
+            ⊄⊅ ⊆⊇ ⊈⊉ ⊊⊋ ⊣⊢ ⊦⫞ ⊨⫤ ⊩⫣ ⊰⊱ ⋐⋑ ⋖⋗ ⋘⋙
+            ⋜⋝ ⋞⋟ ⋠⋡ ⋦⋧ ⋨⋩ ⋲⋺ ⋳⋻ ⋴⋼ ⋶⋽ ⋷⋾ ⌈⌉ ⌊⌋
+            ⌦⌫ 〈〉 ⍈⍇ ⏩⏪ ⏭⏮ ☛☚ ☞☜ ⚞⚟ ❨❩ ❪❫ ❬❭ ❮❯
+            ❰❱ ❲❳ ❴❵ ⟃⟄ ⟅⟆ ⟈⟉ ⟞⟝ ⟦⟧ ⟨⟩ ⟪⟫ ⟬⟭ ⟮⟯
+            ⟴⬲ ⟶⟵ ⟹⟸ ⟼⟻ ⟾⟽ ⟿⬳ ⤀⬴ ⤁⬵ ⤃⤂ ⤅⬶ ⤇⤆ ⤍⤌
+            ⤏⤎ ⤐⬷ ⤑⬸ ⤔⬹ ⤕⬺ ⤖⬻ ⤗⬼ ⤘⬽ ⤚⤙ ⤜⤛ ⤞⤝ ⤠⤟
+            ⤳⬿ ⤷⤶ ⥅⥆ ⥇⬾ ⥓⥒ ⥗⥖ ⥛⥚ ⥟⥞ ⥤⥢ ⥬⥪ ⥭⥫ ⥱⭀
+            ⥲⭁ ⥴⭋ ⥵⭂ ⥹⥻ ⦃⦄ ⦅⦆ ⦇⦈ ⦉⦊ ⦋⦌ ⦍⦐ ⦏⦎ ⦑⦒
+            ⦓⦔ ⦕⦖ ⦗⦘ ⦨⦩ ⦪⦫ ⦳⦴ ⧀⧁ ⧘⧙ ⧚⧛ ⧼⧽ ⩹⩺ ⩻⩼
+            ⩽⩾ ⩿⪀ ⪁⪂ ⪃⪄ ⪅⪆ ⪇⪈ ⪉⪊ ⪍⪎ ⪕⪖ ⪗⪘ ⪙⪚ ⪛⪜
+            ⪝⪞ ⪟⪠ ⪡⪢ ⪦⪧ ⪨⪩ ⪪⪫ ⪬⪭ ⪯⪰ ⪱⪲ ⪳⪴ ⪵⪶ ⪷⪸
+            ⪹⪺ ⪻⪼ ⪽⪾ ⪿⫀ ⫁⫂ ⫃⫄ ⫅⫆ ⫇⫈ ⫉⫊ ⫋⫌ ⫏⫐ ⫑⫒
+            ⫕⫖ ⫥⊫ ⫷⫸ ⫹⫺ ⭆⭅ ⭇⭉ ⭈⭊ ⭌⥳ ⭢⭠ ⭬⭪ ⭲⭰ ⭼⭺
+            ⮆⮄ ⮊⮈ ⮕⬅ ⮚⮘ ⮞⮜ ⮡⮠ ⮣⮢ ⮩⮨ ⮫⮪ ⮱⮰ ⮳⮲ ⯮⯬
+            ⸂⸃ ⸃⸂ ⸄⸅ ⸅⸄ ⸉⸊ ⸊⸉ ⸌⸍ ⸍⸌ ⸑⸐ ⸜⸝ ⸝⸜ ⸠⸡
+            ⸡⸠ ⸢⸣ ⸤⸥ ⸦⸧ ⸨⸩ ⸶⸷ ⹂„ ⹕⹖ ⹗⹘ ⹙⹚ ⹛⹜ 〈〉
+            《》 「」 『』 【】 〔〕 〖〗 〘〙 〚〛 〝〞 ꧁꧂ ﴾﴿ ﹙﹚
+            ﹛﹜ ﹝﹞ ﹤﹥ （） ＜＞ ［］ ｛｝ ｟｠ ｢｣ ￫￩ 𝄃𝄂 𝄆𝄇
+            👉👈 🔈🕨 🔉🕩 🔊🕪 🕻🕽 🖙🖘 🖛🖚 🖝🖜 🗦🗧 🠂🠀 🠆🠄 🠊🠈
+            🠒🠐 🠖🠔 🠚🠘 🠞🠜 🠢🠠 🠦🠤 🠪🠨 🠮🠬 🠲🠰 🠶🠴 🠺🠸 🠾🠼
+            🡂🡀 🡆🡄 🡒🡐 🡢🡠 🡪🡨 🡲🡰 🡺🡸 🢂🢀 🢒🢐 🢖🢔 🢚🢘 🢡🢠
+            🢣🢢 🢥🢦 🢧🢤 🢩🢨 🢫🢪
+            """
+        var result: [Unicode.Scalar: String] = [:]
+        for pair in pairs.split(whereSeparator: \.isWhitespace) {
+            let scalars = pair.unicodeScalars
+            if let start = scalars.first, let end = scalars.last {
+                result[start] = String(end)
+            }
+        }
+        return result
+    }()
 
     /// 业务作用：按固定原字节判断词元分隔符，片段边界之外不猜测后继输入。
     /// 参数说明:
