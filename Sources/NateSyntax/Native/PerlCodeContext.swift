@@ -161,9 +161,10 @@ struct PerlCodeContext: Equatable, Sendable {
     private var argumentPackagePrototypes: [Name: SubroutinePrototype] = [:]
     private(set) var packagePrototypeBudgetExceeded = false
     private var constantHashes: [ConstantHash] = []
-    private var constantHashKeyCount = 0
     private var constantImports: [ConstantImport] = []
-    private var pendingConstantCount = 0
+    // 嵌套列表与待生效导入共享暂存空间，发布的符号表另按实际限定名称计数。
+    private static let constantStagingLimit = 16_384
+    private var stagedConstantKeyCount = 0
     private var lexicalSubroutines: [Name: LexicalBinding] = [:]
     private var lexicalBindingScopes: [LexicalBindingScope] = []
     private var lexicalBindingCount = 0
@@ -581,9 +582,9 @@ struct PerlCodeContext: Equatable, Sendable {
                     finishConstantListElement(at: active)
                 }
                 let hash = constantHashes.removeLast()
-                constantHashKeyCount -= hash.keys.count
+                stagedConstantKeyCount -= hash.keys.count
                 if active != nil, hash.elements.count == 1 {
-                    // 完整列表包含超额的唯一键时停止发布，避免后续调用使用不完整的原型表。
+                    // 完整列表无法收齐键时停止发布，避免后续调用使用不完整的原型表。
                     if hash.keyBudgetExceeded {
                         packagePrototypeBudgetExceeded = true
                     }
@@ -899,7 +900,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 let name = constantHashes[hash].keys.removeLast()
                 constantHashes[hash].keySet.remove(name)
             }
-            constantHashKeyCount -= removed
+            stagedConstantKeyCount -= removed
             constantHashes[hash].keyBudgetExceeded = exceededBudget
             constantHashes[hash].expectsKey = wasKey
         }
@@ -981,13 +982,15 @@ struct PerlCodeContext: Equatable, Sendable {
         guard !constantHashes[hash].keySet.contains(name) else {
             return
         }
-        guard constantHashKeyCount < 4096 else {
+        // 每个哈希单独去重。外层暂存的同名键还未定义，内层仍可登记它。
+        guard constantHashes[hash].keys.count < 4096, stagedConstantKeyCount < Self.constantStagingLimit
+        else {
             constantHashes[hash].keyBudgetExceeded = true
             return
         }
         constantHashes[hash].keySet.insert(name)
         constantHashes[hash].keys.append(name)
-        constantHashKeyCount += 1
+        stagedConstantKeyCount += 1
     }
 
     /// 业务作用：在当前容器中确认逗号跨过的常量键及后续参数语境。
@@ -1018,13 +1021,14 @@ struct PerlCodeContext: Equatable, Sendable {
         guard !constantImports[index].names.contains(qualified) else {
             return
         }
-        // 待生效的符号也占用词法状态，超过容量时不能按缺失的原型继续着色。
-        guard pendingConstantCount < 4096 else {
+        // 等到语句完整再按实际包符号分配原型容量；暂存键只受自身导入及暂存空间约束。
+        guard constantImports[index].names.count < 4096, stagedConstantKeyCount < Self.constantStagingLimit
+        else {
             packagePrototypeBudgetExceeded = true
             return
         }
         constantImports[index].names.insert(qualified)
-        pendingConstantCount += 1
+        stagedConstantKeyCount += 1
     }
 
     /// 业务作用：在导入语句的实际结束边界发布常量原型，跳过值表达式内部的分号或花括号。
@@ -1037,7 +1041,7 @@ struct PerlCodeContext: Equatable, Sendable {
             return
         }
         constantImports.removeLast()
-        pendingConstantCount -= declaration.names.count
+        stagedConstantKeyCount -= declaration.names.count
         // 只有完整导入能替换旧子程序。值表达式里的调用在此前使用原符号。
         for name in declaration.names {
             publishPackagePrototype(SubroutinePrototype(isNullary: true, isDefined: true), named: name)
