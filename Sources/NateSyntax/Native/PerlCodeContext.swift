@@ -21,7 +21,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case featureImport(FeatureImport, hasExplicitArguments: Bool)
         case constantKeyword
         case constantHashKey
-        case constantName(Name, acceptsComma: Bool)
+        case constantName(Name)
         case packageKeyword
         case packageName(Name?)
         case packageQualifier(Name?)
@@ -109,6 +109,7 @@ struct PerlCodeContext: Equatable, Sendable {
         let braceDepth: Int
         let parenthesisDepth: Int
         let bracketDepth: Int
+        var expectsKey = true
     }
 
     private var tail: Tail = .statementStart
@@ -255,11 +256,11 @@ struct PerlCodeContext: Equatable, Sendable {
             let name = Self.quotedValue(in: bytes[start..<end], style: token?.nativeStyle),
             (1...256).contains(name.count), let initial = name.first, SyntaxEngine.isWord(initial)
         {
-            // 只登记无需插值或转义求值的名称，确认胖逗号后才作为常量使用。
+            // 只登记无需插值或转义求值的名称，并等到参数分隔符确认当前键的完整范围。
             if name.allSatisfy({
                 SyntaxEngine.isWord($0) || (48...57).contains($0)
             }) {
-                tail = .constantName(Name(name), acceptsComma: tail == .constantKeyword)
+                tail = .constantName(Name(name))
                 return
             }
         }
@@ -282,11 +283,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 return
             }
             if first == 61, following == 62 {
-                // 只有完整的 use constant 名称及定界符才注册操作数，普通裸词不能借此吞掉引用正文。
-                if case .constantName(let name, _) = tail {
-                    registerConstant(name)
-                }
-                tail = .other
+                consumeConstantSeparator()
                 return
             }
         }
@@ -372,18 +369,7 @@ struct PerlCodeContext: Equatable, Sendable {
             bracketDepth = max(0, bracketDepth - 1)
             tail = .operand
         case 44:
-            if case .constantName(let name, acceptsComma: true) = tail {
-                registerConstant(name)
-            }
-            // 值表达式内部的逗号不会开启下一项，尤其是嵌套数组或函数实参。
-            if let hash = constantHashes.last, hash.braceDepth == braceDepth,
-                hash.parenthesisDepth == parenthesisDepth, hash.bracketDepth == bracketDepth
-            {
-                tail = .constantHashKey
-            }
-            else {
-                tail = .other
-            }
+            consumeConstantSeparator()
         case 58:
             switch tail {
             case .subName(let subroutine), .subAttributeName(let subroutine, _):
@@ -613,6 +599,26 @@ struct PerlCodeContext: Equatable, Sendable {
             lexicalBindingCount += 1
         }
         lexicalSubroutines[name] = LexicalBinding(depth: depth, target: target)
+    }
+
+    /// 业务作用：按常量参数列表的元素顺序确认键，嵌套值中的分隔符不会移动外层键值位置。
+    /// 参数说明: 无。
+    /// 返回：记录已确认的名称，并进入当前位置对应的下一参数语境。
+    private mutating func consumeConstantSeparator() {
+        if case .constantName(let name) = tail {
+            registerConstant(name)
+        }
+        tail = .other
+        if let hash = constantHashes.last, hash.braceDepth == braceDepth,
+            hash.parenthesisDepth == parenthesisDepth, hash.bracketDepth == bracketDepth
+        {
+            // 普通逗号和胖逗号都分隔列表元素。哈希由奇数位置的键和偶数位置的值组成。
+            let index = constantHashes.count - 1
+            constantHashes[index].expectsKey.toggle()
+            if constantHashes[index].expectsKey {
+                tail = .constantHashKey
+            }
+        }
     }
 
     /// 业务作用：将已确认的字面常量名放入当前包，供后续左操作数判定使用。
@@ -858,7 +864,7 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             tail = .featureImport(action, hasExplicitArguments: false)
         case _ where (tail == .constantKeyword || tail == .constantHashKey) && word.count <= 256:
-            tail = .constantName(Name(word), acceptsComma: tail == .constantKeyword)
+            tail = .constantName(Name(word))
         case .packageKeyword:
             let name = word.count <= 256 ? Name(word) : nil
             tail = .packageName(name)
