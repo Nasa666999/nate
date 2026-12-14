@@ -1031,17 +1031,17 @@ struct PerlCodeContext: Equatable, Sendable {
         if isSignatureFeature(value) {
             return true
         }
-        guard literal.first == 34 || style == 27, let decoded = decodeFeatureHexEscapes(value) else {
+        guard literal.first == 34 || style == 27, let decoded = decodeFeatureEscapes(value) else {
             return false
         }
         return isSignatureFeature(decoded[...])
     }
 
-    /// 业务作用：将双引号功能参数中的常量十六进制转义还原为名称字节。
+    /// 业务作用：将双引号功能参数中的静态十六进制和八进制转义还原为名称字节。
     /// 参数说明:
     /// - value: 已去掉定界符的参数字节。
     /// 返回：可静态确认的名称字节；存在插值、非法或不支持的转义时为空。
-    private static func decodeFeatureHexEscapes(_ value: ArraySlice<UInt8>) -> Name? {
+    private static func decodeFeatureEscapes(_ value: ArraySlice<UInt8>) -> Name? {
         var decoded: Name = []
         var index = value.startIndex
         while index < value.endIndex {
@@ -1054,36 +1054,82 @@ struct PerlCodeContext: Equatable, Sendable {
                 decoded.append(byte)
                 continue
             }
-            guard index + 1 < value.endIndex, value[index] == 120 else {
+            guard let code = featureEscapeByte(in: value, at: &index) else {
                 return nil
-            }
-            index += 1
-            let braced = value[index] == 123
-            if braced {
-                index += 1
-            }
-            let start = index
-            let limit = braced ? 6 : 2
-            while index < value.endIndex, index - start < limit,
-                (48...57).contains(value[index]) || (65...70).contains(value[index])
-                    || (97...102).contains(value[index])
-            {
-                index += 1
-            }
-            guard index > start,
-                let code = UInt8(String(decoding: value[start..<index], as: UTF8.self), radix: 16)
-            else {
-                return nil
-            }
-            if braced {
-                guard index < value.endIndex, value[index] == 125 else {
-                    return nil
-                }
-                index += 1
             }
             decoded.append(code)
         }
         return decoded
+    }
+
+    /// 业务作用：在字面功能名中读取数值转义，只接受可参与静态名称匹配的单字节结果。
+    /// 参数说明:
+    /// - value: 当前功能参数的完整内部字节。
+    /// - index: 反斜杠后的原字节位置，成功时推进到转义之后。
+    /// 返回：十六进制或八进制转义的字节；无数字、分隔符无效或越界时为空。
+    private static func featureEscapeByte(in value: ArraySlice<UInt8>, at index: inout Int) -> UInt8? {
+        guard index < value.endIndex else {
+            return nil
+        }
+        let marker = value[index]
+        let radix = marker == 120 ? 16 : 8
+        let named = marker == 120 || marker == 111
+        if named {
+            index += 1
+        }
+        let braced = named && index < value.endIndex && value[index] == 123
+        if braced {
+            index += 1
+        }
+        else if marker == 111 {
+            return nil
+        }
+        var code = 0
+        var digits = 0
+        var needsDigit = true
+        let limit = radix == 16 ? 2 : 3
+        // 字面长度已经有界。按数值限制累积，可接受零填充且不会发生整数溢出。
+        while index < value.endIndex, braced || digits < limit {
+            let byte = value[index]
+            if braced, byte == 95, !needsDigit {
+                needsDigit = true
+                index += 1
+                continue
+            }
+            guard let digit = hexDigit(byte), digit < radix else {
+                break
+            }
+            code = code * radix + digit
+            guard code <= Int(UInt8.max) else {
+                return nil
+            }
+            needsDigit = false
+            digits += 1
+            index += 1
+        }
+        guard !needsDigit else {
+            return nil
+        }
+        if braced {
+            guard index < value.endIndex, value[index] == 125 else {
+                return nil
+            }
+            index += 1
+        }
+        return UInt8(code)
+    }
+
+    /// 业务作用：解析 Perl 功能名数值转义的 ASCII 数位。
+    /// 参数说明:
+    /// - byte: 数值转义中的候选字节。
+    /// 返回：十六进制数位的值，其它字节为空。
+    private static func hexDigit(_ byte: UInt8) -> Int? {
+        switch byte {
+        case 48...57: return Int(byte - 48)
+        case 65...70: return Int(byte - 65) + 10
+        case 97...102: return Int(byte - 97) + 10
+        default: return nil
+        }
     }
 
     /// 业务作用：读取已确认引号词元的字面内容，为声明识别保留原字节。
