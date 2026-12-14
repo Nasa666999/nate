@@ -144,6 +144,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private static let rootPackage = Name("main".utf8)
     private var currentPackage: Name? = Self.rootPackage
     private var signaturesEnabled = false
+    private var acceptsModuleVersion = false
     private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
     private var packagePrototypes: [Name: PackagePrototype] = [:]
@@ -182,6 +183,18 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：当前位置仍是哈希下标的第一个有效词元时为真。
     var expectsHashSubscriptKey: Bool {
         tail == .hashSubscriptKey
+    }
+
+    /// 业务作用：为 use 与 no 的模块版本提供完整范围，保持之后的导入参数语境。
+    /// 参数说明:
+    /// - bytes: 当前物理片段。
+    /// - start: 模块名称之后的候选版本起点。
+    /// 返回：完整字面版本的排他终点，无字面版本时为空。
+    func moduleVersionEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        guard acceptsModuleVersion else {
+            return nil
+        }
+        return Self.versionEnd(in: bytes, at: start)
     }
 
     /// 业务作用：限定符及变量前缀后的名称继续按代码读取，跨行时也不能取得引用操作符的身份。
@@ -271,6 +284,13 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if NativeBasicCharacters.isSpace(first), token?.nativeStyle != 30 {
             return
+        }
+        if acceptsModuleVersion {
+            acceptsModuleVersion = false
+            if token?.kind == .number, Self.versionEnd(in: bytes, at: start) == end {
+                // 模块版本只负责版本校验，后续名称、显式空列表或无参数语义仍须独立处理。
+                return
+            }
         }
         if consumeConstantListToken(
             in: bytes,
@@ -887,8 +907,21 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - start: use 后第一个有效词元的位置。
     /// 返回：当前版本集是否启用签名；未读到完整版本时为空。
     private static func versionEnablesSignatures(in bytes: [UInt8], startingAt start: Int) -> Bool? {
+        guard let end = versionEnd(in: bytes, at: start) else {
+            return nil
+        }
         let dotted = bytes[start] == 118
         let first = dotted ? start + 1 : start
+        return signatureBundle(bytes[first..<end], dotted: dotted)
+    }
+
+    /// 业务作用：在有界原文中确认十进制和 v 字符串版本范围。
+    /// 参数说明:
+    /// - bytes: 当前物理片段。
+    /// - start: 字面版本候选起点。
+    /// 返回：完整版本的排他终点，超出容量或并非版本时为空。
+    private static func versionEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        let first = bytes[start] == 118 ? start + 1 : start
         guard first < bytes.count, (48...57).contains(bytes[first]) else {
             return nil
         }
@@ -898,10 +931,13 @@ struct PerlCodeContext: Equatable, Sendable {
         {
             end += 1
         }
-        guard end == bytes.count || bytes[end] == 59 || NativeBasicCharacters.isSpace(bytes[end]) else {
+        guard
+            end == bytes.count || [34, 35, 39, 40, 59, 123].contains(bytes[end])
+                || NativeBasicCharacters.isSpace(bytes[end])
+        else {
             return nil
         }
-        return signatureBundle(bytes[first..<end], dotted: dotted)
+        return end
     }
 
     /// 业务作用：按 Perl 主次版本确定预设功能集，区分分段版本与十进制版本。
@@ -949,7 +985,62 @@ struct PerlCodeContext: Equatable, Sendable {
         guard let value = quotedValue(in: literal, style: style) else {
             return false
         }
-        return isSignatureFeature(value)
+        if isSignatureFeature(value) {
+            return true
+        }
+        guard literal.first == 34 || style == 27, let decoded = decodeFeatureHexEscapes(value) else {
+            return false
+        }
+        return isSignatureFeature(decoded[...])
+    }
+
+    /// 业务作用：将双引号功能参数中的常量十六进制转义还原为名称字节。
+    /// 参数说明:
+    /// - value: 已去掉定界符的参数字节。
+    /// 返回：可静态确认的名称字节；存在插值、非法或不支持的转义时为空。
+    private static func decodeFeatureHexEscapes(_ value: ArraySlice<UInt8>) -> Name? {
+        var decoded: Name = []
+        var index = value.startIndex
+        while index < value.endIndex {
+            let byte = value[index]
+            index += 1
+            if byte != 92 {
+                guard byte != 36, byte != 64 else {
+                    return nil
+                }
+                decoded.append(byte)
+                continue
+            }
+            guard index + 1 < value.endIndex, value[index] == 120 else {
+                return nil
+            }
+            index += 1
+            let braced = value[index] == 123
+            if braced {
+                index += 1
+            }
+            let start = index
+            let limit = braced ? 6 : 2
+            while index < value.endIndex, index - start < limit,
+                (48...57).contains(value[index]) || (65...70).contains(value[index])
+                    || (97...102).contains(value[index])
+            {
+                index += 1
+            }
+            guard index > start,
+                let code = UInt8(String(decoding: value[start..<index], as: UTF8.self), radix: 16)
+            else {
+                return nil
+            }
+            if braced {
+                guard index < value.endIndex, value[index] == 125 else {
+                    return nil
+                }
+                index += 1
+            }
+            decoded.append(code)
+        }
+        return decoded
     }
 
     /// 业务作用：读取已确认引号词元的字面内容，为声明识别保留原字节。
@@ -1111,6 +1202,7 @@ struct PerlCodeContext: Equatable, Sendable {
                     )
                 )
                 tail = .constantKeyword
+                acceptsModuleVersion = true
             }
             else {
                 tail = .other
@@ -1126,6 +1218,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 action = word.elementsEqual("feature".utf8) ? .disableFeatures : .disableExperimental
             }
             tail = .featureImport(action, hasExplicitArguments: false)
+            acceptsModuleVersion = true
         case _ where (tail == .constantKeyword || tail == .constantHashKey) && word.count <= 256:
             tail = .constantName(Name(word))
         case .packageKeyword:
