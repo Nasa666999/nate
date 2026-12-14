@@ -3,6 +3,7 @@ import NateCore
 
 struct SupplementalLanguageBlock: Equatable, Sendable {
     private enum SubstitutionStage: Equatable {
+        case patternDelimiter(inHashSubscript: Bool)
         case pattern
         case replacementDelimiter
         case replacement
@@ -130,6 +131,36 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         return nil
     }
 
+    /// 业务作用：把 Perl 替换两段之前的行注释交还给普通注释着色，保留等待中的定界状态。
+    /// 参数说明:
+    /// - bytes: 当前物理片段。
+    /// - offset: 尚未消费的候选位置。
+    /// 返回：当前位置的井号处在定界符之前的分隔空白中时为真。
+    func hasSubstitutionGapComment(in bytes: [UInt8], at offset: Int) -> Bool {
+        bytes[offset] == 35 && (offset == 0 || NativeBasicCharacters.isSpace(bytes[offset - 1]))
+            && awaitsSubstitutionDelimiter
+    }
+
+    /// 业务作用：在后续行确认模式前，让可能成为裸键的 s 保留名称身份。
+    /// 参数说明: 无。
+    /// 返回：仍在等待首个模式定界符时为真。
+    var awaitsPerlPatternDelimiter: Bool {
+        if case .patternDelimiter = substitution {
+            return true
+        }
+        return false
+    }
+
+    /// 业务作用：区分分隔空白和已经开始的替换字面正文。
+    /// 参数说明: 无。
+    /// 返回：模式或替换段仍需要读取自己的开启定界符时为真。
+    private var awaitsSubstitutionDelimiter: Bool {
+        switch substitution {
+        case .patternDelimiter, .replacementDelimiter: return true
+        default: return false
+        }
+    }
+
     /// 业务作用：消费已经开启的跨行词元，嵌套或转义的标记按当前语言的实际边界处理。
     /// 参数说明:
     /// - bytes: 当前原物理片段。
@@ -138,18 +169,26 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     mutating func consume(in bytes: [UInt8], from cursor: Int) -> Int {
         var end = cursor
         while end < bytes.count {
-            if substitution == .replacementDelimiter {
+            if awaitsSubstitutionDelimiter {
                 let marker = bytes[end]
                 if NativeBasicCharacters.isSpace(marker) {
                     end += 1
                     continue
                 }
-                if marker == 35, end == 0 || NativeBasicCharacters.isSpace(bytes[end - 1]) {
-                    // 成对模式之后的分隔空白可含行注释，注释内不能开始替换正文。
-                    while end < bytes.count, bytes[end] != 10, bytes[end] != 13 {
-                        end += 1
+                if hasSubstitutionGapComment(in: bytes, at: end) {
+                    break
+                }
+                let stage: SubstitutionStage
+                if case .patternDelimiter(let inHashSubscript) = substitution {
+                    // 即使换行，胖逗号或哈希下标的闭合仍优先于 s 的模式定界符。
+                    if Self.endsBareSubstitutionKey(in: bytes, at: end, inHashSubscript: inHashSubscript) {
+                        depth = 0
+                        break
                     }
-                    continue
+                    stage = .pattern
+                }
+                else {
+                    stage = .replacement
                 }
                 guard let delimiter = Self.perlSubstitutionDelimiter(in: bytes, at: end, allowsWord: true)
                 else {
@@ -159,7 +198,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 let paired = Self.closingDelimiter(for: marker)
                 opening = paired == nil ? nil : [marker]
                 closing = paired.map { [$0] } ?? Array(delimiter.utf8)
-                substitution = .replacement
+                substitution = stage
                 end += delimiter.utf8.count
             }
             else if let opening, Self.matches(opening, in: bytes, at: end) {
@@ -227,7 +266,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     ) -> (Self, Int)? {
         let perlMatch = language == "perl" && bytes[start] == 109
         let perlSubstitution = language == "perl" && bytes[start] == 115
-        guard bytes[start] == 113 || perlMatch || perlSubstitution, start + 1 < bytes.count,
+        guard bytes[start] == 113 || perlMatch || perlSubstitution,
             start == 0
                 || !NativeBasicCharacters.isIdentifier(bytes[start - 1])
                     && ![36, 37, 38, 64].contains(bytes[start - 1])
@@ -235,23 +274,35 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             return nil
         }
         var delimiter = start + 1
-        let suffix = bytes[delimiter]
+        let suffix = delimiter < bytes.count ? bytes[delimiter] : 0
         if bytes[start] == 113, suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
             delimiter += 1
         }
         let operatorEnd = delimiter
-        while delimiter < bytes.count, bytes[delimiter] == 32 || bytes[delimiter] == 9 {
+        while delimiter < bytes.count, NativeBasicCharacters.isSpace(bytes[delimiter]) {
             delimiter += 1
+        }
+        if perlSubstitution,
+            delimiter == bytes.count || (delimiter > operatorEnd && bytes[delimiter] == 35)
+        {
+            // 注释和空行可分隔 s 与模式；继续保存等待状态，直至读到第一个真正的定界符。
+            var block = Self(
+                language: language,
+                closing: "",
+                kind: .string,
+                style: "perl:18",
+                skipsEscapes: true
+            )
+            block.substitution = .patternDelimiter(inHashSubscript: inHashSubscript)
+            return (block, operatorEnd - start)
         }
         guard delimiter < bytes.count else {
             return nil
         }
         let marker = bytes[delimiter]
         if perlSubstitution,
-            (marker == 61 && delimiter + 1 < bytes.count && bytes[delimiter + 1] == 62)
-                || (inHashSubscript && marker == 125)
+            endsBareSubstitutionKey(in: bytes, at: delimiter, inHashSubscript: inHashSubscript)
         {
-            // 胖逗号自动引用裸键，直接闭合的哈希下标也把 s 作为键读取。
             return nil
         }
         let paired = closingDelimiter(for: marker)
@@ -306,6 +357,20 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 skipsEscapes: true
             ), delimiter - start + markerText.utf8.count
         )
+    }
+
+    /// 业务作用：保留与替换操作符同名的裸哈希键。
+    /// 参数说明:
+    /// - bytes: 当前扫描片段。
+    /// - offset: s 后的非空白候选定界位置。
+    /// - inHashSubscript: s 是哈希下标的第一个有效词元时为真。
+    /// 返回：后续胖逗号或下标闭合使 s 成为裸键时为真。
+    private static func endsBareSubstitutionKey(in bytes: [UInt8], at offset: Int, inHashSubscript: Bool)
+        -> Bool
+    {
+        // 胖逗号自动引用裸键，直接闭合的哈希下标也把 s 作为键读取。
+        (bytes[offset] == 61 && offset + 1 < bytes.count && bytes[offset + 1] == 62)
+            || (inHashSubscript && bytes[offset] == 125)
     }
 
     /// 业务作用：读取一个完整的 Perl 替换分隔符，紧接运算符的标识符成分仍属于名称。

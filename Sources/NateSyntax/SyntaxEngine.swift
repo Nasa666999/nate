@@ -154,6 +154,15 @@ public enum SyntaxEngine {
                 }
             }
             if var block = state.supplementalLanguageBlock {
+                if block.awaitsPerlPatternDelimiter, NativeBasicCharacters.isSpace(bytes[i]) {
+                    i += 1
+                    continue
+                }
+                if block.hasSubstitutionGapComment(in: bytes, at: i) {
+                    i = bytes.count
+                    emit(start, i, .comment)
+                    break
+                }
                 i = block.consume(in: bytes, from: i)
                 if i > start {
                     result.append(
@@ -187,6 +196,15 @@ public enum SyntaxEngine {
                 )
             {
                 var block = block
+                if block.awaitsPerlPatternDelimiter {
+                    // 后续行仍可能用胖逗号确认裸键，先按普通名称保留 s 的语境。
+                    i += length
+                    if keywords.contains("s") {
+                        emit(start, i, .keyword)
+                    }
+                    state.supplementalLanguageBlock = block
+                    continue
+                }
                 i = block.consume(in: bytes, from: i + length)
                 result.append(
                     SyntaxToken(
