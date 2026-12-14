@@ -151,15 +151,16 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                     }
                     continue
                 }
-                guard Self.isPerlSubstitutionDelimiter(marker) else {
+                guard let delimiter = Self.perlSubstitutionDelimiter(in: bytes, at: end, allowsWord: true)
+                else {
                     depth = 0
                     break
                 }
                 let paired = Self.closingDelimiter(for: marker)
                 opening = paired == nil ? nil : [marker]
-                closing = [paired ?? marker]
+                closing = paired.map { [$0] } ?? Array(delimiter.utf8)
                 substitution = .replacement
-                end += 1
+                end += delimiter.utf8.count
             }
             else if let opening, Self.matches(opening, in: bytes, at: end) {
                 depth += 1
@@ -257,12 +258,27 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         // Perl 的井号紧接引用操作符时才是分隔符。中间有空白时由行注释规则接手。
         let perlHash = language == "perl" && marker == 35 && delimiter == operatorEnd
         let perlComma = language == "perl" && marker == 44
-        let substitutionDelimiter = perlSubstitution && marker != 35 && isPerlSubstitutionDelimiter(marker)
-        guard
-            paired != nil || perlHash || perlComma || substitutionDelimiter
-                || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker)
+        let markerText: String
+        if perlSubstitution {
+            guard marker != 35 || perlHash,
+                let substitutionDelimiter = perlSubstitutionDelimiter(
+                    in: bytes,
+                    at: delimiter,
+                    allowsWord: delimiter > operatorEnd
+                )
+            else {
+                return nil
+            }
+            markerText = substitutionDelimiter
+        }
         else {
-            return nil
+            guard
+                paired != nil || perlHash || perlComma
+                    || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker)
+            else {
+                return nil
+            }
+            markerText = String(UnicodeScalar(marker))
         }
         let number: Int
         if perlSubstitution {
@@ -280,21 +296,46 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         return (
             Self(
                 language: language,
-                opening: paired.map { _ in String(UnicodeScalar(marker)) },
-                closing: String(UnicodeScalar(paired ?? marker)),
+                opening: paired.map { _ in markerText },
+                closing: paired.map { String(UnicodeScalar($0)) } ?? markerText,
                 kind: .string,
                 style: "\(language):\(number)",
                 skipsEscapes: true
-            ), delimiter - start + 1
+            ), delimiter - start + markerText.utf8.count
         )
     }
 
-    /// 业务作用：限定当前 Perl 替换扫描可接纳的 ASCII 标点分隔符。
+    /// 业务作用：读取一个完整的 Perl 替换分隔符，紧接运算符的标识符成分仍属于名称。
     /// 参数说明:
-    /// - byte: 尚未消费的候选分隔字节。
-    /// 返回：该字节是可作为替换分隔符的可打印标点时为真。
-    private static func isPerlSubstitutionDelimiter(_ byte: UInt8) -> Bool {
-        (33...126).contains(byte) && !NativeBasicCharacters.isIdentifier(byte)
+    /// - bytes: 当前物理片段。
+    /// - offset: 分隔符首字节。
+    /// - allowsWord: 有空白区分运算符与分隔符，或已经进入替换段时为真。
+    /// 返回：完整的 Unicode 标量；空白、控制符或不完整序列为空。
+    private static func perlSubstitutionDelimiter(
+        in bytes: [UInt8],
+        at offset: Int,
+        allowsWord: Bool
+    ) -> String? {
+        let first = bytes[offset]
+        if first < 128 {
+            guard (33...126).contains(first), allowsWord || !NativeBasicCharacters.isIdentifier(first) else {
+                return nil
+            }
+            return String(UnicodeScalar(first))
+        }
+        guard (194...244).contains(first) else {
+            return nil
+        }
+        let width = first < 224 ? 2 : (first < 240 ? 3 : 4)
+        guard offset + width <= bytes.count,
+            let delimiter = String(bytes: bytes[offset..<(offset + width)], encoding: .utf8),
+            let scalar = delimiter.unicodeScalars.first,
+            !scalar.properties.isWhitespace, scalar.properties.generalCategory != .control,
+            allowsWord || !scalar.properties.isXIDContinue
+        else {
+            return nil
+        }
+        return delimiter
     }
 
     /// 业务作用：成对分隔符允许同类嵌套，必须采用对应的实际右符号。
