@@ -94,18 +94,30 @@ struct PerlCodeContext: Equatable, Sendable {
     }
 
     private struct FeatureValue: Equatable {
+        enum ListForm: Equatable {
+            case explicitEmpty
+            case combinedEmpty
+            case nonemptyOrUnknown
+        }
+
         var features: Features = []
         var last: FeatureScalar?
+        var form: ListForm = .nonemptyOrUnknown
 
+        static let empty = Self(form: .explicitEmpty)
         static let unknown = Self(last: FeatureScalar(features: [], isTruthy: nil))
 
         /// 业务作用：按列表语境合并实参，同时保留逗号表达式在标量语境中的最终值。
         /// 参数说明:
         /// - value: 紧接当前列表的静态值或未知表达式。
-        /// 返回：列表保留全部已知功能名，右端空列表在标量语境中产生未定义值。
+        /// 返回：保留功能名和列表是否确定为空，右端空列表在标量语境中产生未定义值。
         mutating func append(_ value: Self) {
             features.formUnion(value.features)
             last = value.last
+            // 单个空列表会抑制导入调用，逗号连接的多个空列表会实际传入零个参数。
+            form =
+                form == .nonemptyOrUnknown || value.form == .nonemptyOrUnknown
+                ? .nonemptyOrUnknown : .combinedEmpty
         }
     }
 
@@ -118,24 +130,28 @@ struct PerlCodeContext: Equatable, Sendable {
             case unknown
         }
 
-        var previous = FeatureValue()
+        var previous: FeatureValue?
         var operand: Operand = .empty
         var hasLogicalOperator = false
 
         /// 业务作用：取得列表位置已确认的实参，尚未完成的表达式不会提供功能名。
         /// 参数说明: 无。
-        /// 返回：直接列表的功能名及实际末项，未知表达式只保留其存在。
-        var value: FeatureValue {
-            var value = previous
+        /// 返回：没有实参时为空，显式空列表和无法确定内容的表达式各自保留身份。
+        var value: FeatureValue? {
+            let current: FeatureValue
             switch operand {
-            case .value(let current), .keepLeft(let current, receivedRight: true):
-                value.append(current)
+            case .value(let selected), .keepLeft(let selected, receivedRight: true):
+                current = selected
             case .empty:
-                break
+                return previous
             default:
-                value.append(.unknown)
+                current = .unknown
             }
-            return value
+            guard var list = previous else {
+                return current
+            }
+            list.append(current)
+            return list
         }
 
         /// 业务作用：把字面、分组或动态表达式交给当前列表项，保留已确认的短路结果。
@@ -185,7 +201,6 @@ struct PerlCodeContext: Equatable, Sendable {
         let bracketDepth: Int
         var arguments = [FeatureArguments()]
         var wordList: FeatureValue?
-        var hasExplicitArguments = false
     }
 
     private struct PackageAlias: Equatable {
@@ -843,16 +858,18 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：在功能声明闭合后按实际静态实参更新当前词法作用域。
     /// 参数说明:
     /// - declaration: 尚未影响代码着色的功能声明。
-    /// 返回：启用或关闭确认的功能，省略参数的 no feature 恢复默认集。
+    /// 返回：按有效参数切换功能，实际零参数调用的 no feature 恢复默认集。
     private mutating func finishFeatureImport(_ declaration: FeatureImport) {
         guard declaration.arguments.count == 1, declaration.wordList == nil else {
             return
         }
-        if declaration.action == .disableFeatures, !declaration.hasExplicitArguments {
+        let arguments = declaration.arguments[0].value
+        // 省略实参和展开后为空的组合列表都会执行零参数调用。显式 () 和未知表达式保留当前配置。
+        if declaration.action == .disableFeatures, arguments == nil || arguments?.form == .combinedEmpty {
             selectFeatures([])
             return
         }
-        let mentioned = declaration.arguments[0].value.features
+        let mentioned = arguments?.features ?? []
         selectFeatures(
             declaration.action == .enable ? features.union(mentioned) : features.subtracting(mentioned)
         )
@@ -872,11 +889,10 @@ struct PerlCodeContext: Equatable, Sendable {
         declaration: inout FeatureImport
     ) -> Bool {
         let level = declaration.arguments.count - 1
-        declaration.hasExplicitArguments = true
         if token?.kind == .string {
             let value = featureValue(in: literal, style: token?.nativeStyle, quote: quote)
             if token?.nativeStyle == 30, let quote {
-                var list = declaration.wordList ?? FeatureValue()
+                var list = declaration.wordList ?? .empty
                 // 跨行词组仍是一个实参，空白片段不是逗号后的空列表，不能抹掉前一行的末词。
                 if value.last != nil {
                     list.append(value)
@@ -907,7 +923,7 @@ struct PerlCodeContext: Equatable, Sendable {
             guard level > 0 else {
                 return false
             }
-            let group = declaration.arguments.removeLast().value
+            let group = declaration.arguments.removeLast().value ?? .empty
             declaration.arguments[level - 1].receive(group)
         case 44:
             let previous = declaration.arguments[level].value
@@ -1317,7 +1333,7 @@ struct PerlCodeContext: Equatable, Sendable {
     ) -> FeatureValue {
         if style == 30, let quote {
             // 逐个读取词条，沿用物理行的统一预算。长列表中后面的有效功能名仍可生效。
-            var result = FeatureValue()
+            var result = FeatureValue.empty
             var start = quote.body.lowerBound
             while start < quote.body.upperBound {
                 if isWhitespace(literal[start]) {
@@ -1333,7 +1349,7 @@ struct PerlCodeContext: Equatable, Sendable {
                     result.append(featureValue(named: decoded[...]))
                 }
                 else {
-                    result.last = FeatureScalar(features: [], isTruthy: true)
+                    result.append(FeatureValue(last: FeatureScalar(features: [], isTruthy: true)))
                 }
                 start = end
             }
