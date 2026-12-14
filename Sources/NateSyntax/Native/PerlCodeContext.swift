@@ -124,6 +124,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private struct FeatureArguments: Equatable {
         enum Operand: Equatable {
             case empty
+            case signedNumber
             case value(FeatureValue)
             case replaceWithRight
             case keepLeft(FeatureValue, receivedRight: Bool)
@@ -347,16 +348,52 @@ struct PerlCodeContext: Equatable, Sendable {
         tail == .hashSubscriptKey
     }
 
-    /// 业务作用：为 use 与 no 的模块版本提供完整范围，保持之后的导入参数语境。
+    /// 业务作用：优先识别 use 与 no 的模块版本，在功能参数中保留进制、小数和指数的完整数字范围。
     /// 参数说明:
     /// - bytes: 当前物理片段。
-    /// - start: 模块名称之后的候选版本起点。
-    /// 返回：完整字面版本的排他终点，无字面版本时为空。
-    func moduleVersionEnd(in bytes: [UInt8], at start: Int) -> Int? {
-        guard acceptsModuleVersion else {
+    /// - start: 候选版本或数值条件的起点。
+    /// 返回：声明中数值词元的排他终点，其它位置交给普通词法。
+    func declarationNumberEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        if acceptsModuleVersion, let end = Self.versionEnd(in: bytes, at: start) {
+            return end
+        }
+        guard isReadingFeatureArguments else {
             return nil
         }
-        return Self.versionEnd(in: bytes, at: start)
+        var index = start
+        guard
+            (48...57).contains(bytes[index])
+                || bytes[index] == 46 && index + 1 < bytes.count && (48...57).contains(bytes[index + 1])
+        else {
+            return nil
+        }
+        let prefix =
+            bytes[index] == 48 && index + 1 < bytes.count
+            ? NativeBasicCharacters.lowercase(bytes[index + 1]) : 0
+        let hex = prefix == 120
+        let hasBasePrefix = hex || prefix == 98 || prefix == 111
+        if hasBasePrefix {
+            index += 2
+        }
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte == 95 || NativeBasicCharacters.isDecimal(byte)
+                || hex && NativeBasicCharacters.isHexadecimal(byte)
+            {
+                index += 1
+            }
+            else if NativeBasicCharacters.lowercase(byte) == (hasBasePrefix ? 112 : 101) {
+                // 指数的符号属于数值，不能单独作为运算符使条件变为未知。
+                index += 1
+                if index < bytes.count, bytes[index] == 43 || bytes[index] == 45 {
+                    index += 1
+                }
+            }
+            else {
+                break
+            }
+        }
+        return index
     }
 
     /// 业务作用：限定符及变量前缀后的名称继续按代码读取，跨行时也不能取得引用操作符的身份。
@@ -909,6 +946,22 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             return true
         }
+        if token?.kind == .number {
+            let scalar = FeatureScalar(features: [], isTruthy: numericTruth(in: literal))
+            if declaration.arguments[level].operand == .signedNumber {
+                // 一元正负号与数字可隔开，符号不影响零值判断。
+                declaration.arguments[level].operand = .empty
+            }
+            declaration.arguments[level].receive(FeatureValue(last: scalar))
+            return true
+        }
+        if literal.count == 1, literal.first == 43 || literal.first == 45,
+            declaration.arguments[level].operand == .empty
+                || declaration.arguments[level].operand == .replaceWithRight
+        {
+            declaration.arguments[level].operand = .signedNumber
+            return true
+        }
         if literal.elementsEqual("&&".utf8) || literal.elementsEqual("||".utf8) {
             declaration.arguments[level].beginLogical(literal.first == 38)
             return true
@@ -1361,6 +1414,74 @@ struct PerlCodeContext: Equatable, Sendable {
             return .unknown
         }
         return featureValue(named: value[...])
+    }
+
+    /// 业务作用：只按数字本身判断 Perl 短路条件，字符串仍按各自的真假规则处理。
+    /// 参数说明:
+    /// - literal: 当前未加引号的数值词元。
+    /// 返回：数值为零时为假，非零时为真，不能确认的表达式为空。
+    private static func numericTruth(in literal: ArraySlice<UInt8>) -> Bool? {
+        let digits = literal.filter {
+            $0 != 95
+        }
+        if digits.count > 1, digits[0] == 48 {
+            let prefix = NativeBasicCharacters.lowercase(digits[1])
+            if prefix == 98 || prefix == 111 {
+                return basedNumberTruth(in: digits.dropFirst(2), bits: prefix == 98 ? 1 : 3)
+            }
+        }
+        // 十进制和十六进制浮点数按指数折算，避免把 0e2 或下溢到零的值判为真。
+        guard let number = Double(String(decoding: digits, as: UTF8.self)) else {
+            return nil
+        }
+        return number != 0
+    }
+
+    /// 业务作用：判定 Perl 二进制和八进制字面量，带 p 指数时按二的幂计入小数位。
+    /// 参数说明:
+    /// - body: 去掉进制前缀和分隔符的数字。
+    /// - bits: 每位数字对应的二进制位数。
+    /// 返回：合法字面值经浮点折算后的真假，缺失数位或格式不完整时为空。
+    private static func basedNumberTruth(in body: ArraySlice<UInt8>, bits: Int) -> Bool? {
+        let marker = body.firstIndex {
+            $0 == 112 || $0 == 80
+        }
+        var exponent = 0
+        if let marker {
+            guard let power = Int(String(decoding: body[(marker + 1)...], as: UTF8.self)) else {
+                return nil
+            }
+            // 行内数位移位量有界，远大于该范围的指数只会产生溢出或下溢。
+            let bound = body.count * bits + 2048
+            exponent = max(-bound, min(bound, power))
+        }
+        var fraction = false
+        var hasDigit = false
+        var significand: UInt64 = 0
+        for byte in body[..<(marker ?? body.endIndex)] {
+            if byte == 46, !fraction, marker != nil {
+                fraction = true
+                continue
+            }
+            guard byte >= 48, byte - 48 < 1 << bits else {
+                return nil
+            }
+            hasDigit = true
+            if fraction {
+                exponent -= bits
+            }
+            // 长数字只保留高位，其余位数由指数补偿，避免尾数整数溢出后变成零。
+            if significand > UInt64.max >> bits {
+                exponent += bits
+            }
+            else {
+                significand = (significand << bits) | UInt64(byte - 48)
+            }
+        }
+        guard hasDigit else {
+            return nil
+        }
+        return Double(sign: .plus, exponent: exponent, significand: Double(significand)) != 0
     }
 
     /// 业务作用：根据已还原的 Perl 字面值识别功能名及标量真假。

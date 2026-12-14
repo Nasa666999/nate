@@ -253,7 +253,7 @@ public enum SyntaxEngine {
                 i = end
                 emit(start, i, .text, style: "perl:12")
             }
-            else if let end = perlContext?.moduleVersionEnd(in: bytes, at: i) {
+            else if let end = perlContext?.declarationNumberEnd(in: bytes, at: i) {
                 i = end
                 emit(start, i, .number)
             }
