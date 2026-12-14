@@ -2,14 +2,21 @@ import Foundation
 import NateCore
 
 struct SupplementalLanguageBlock: Equatable, Sendable {
+    private enum SubstitutionStage: Equatable {
+        case pattern
+        case replacementDelimiter
+        case replacement
+    }
+
     let language: String
-    let opening: [UInt8]?
-    let closing: [UInt8]
+    private var opening: [UInt8]?
+    private var closing: [UInt8]
     let kind: SyntaxKind
     let style: String
     let skipsEscapes: Bool
     let needsClosingQuote: Bool
     var depth: Int
+    private var substitution: SubstitutionStage?
 
     /// 业务作用：区分可跨物理行的语言专有词元，避免其内的普通注释、引号和关键词覆盖原类别。
     /// 参数说明:
@@ -38,6 +45,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         self.skipsEscapes = skipsEscapes
         self.needsClosingQuote = needsClosingQuote
         depth = 1
+        substitution = style == "perl:18" ? .pattern : nil
     }
 
     /// 业务作用：识别需要保留跨行状态的多行词元、原样字面及带定界符的引用。
@@ -129,7 +137,30 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     mutating func consume(in bytes: [UInt8], from cursor: Int) -> Int {
         var end = cursor
         while end < bytes.count {
-            if let opening, Self.matches(opening, in: bytes, at: end) {
+            if substitution == .replacementDelimiter {
+                let marker = bytes[end]
+                if NativeBasicCharacters.isSpace(marker) {
+                    end += 1
+                    continue
+                }
+                if marker == 35, end == 0 || NativeBasicCharacters.isSpace(bytes[end - 1]) {
+                    // 成对模式之后的分隔空白可含行注释，注释内不能开始替换正文。
+                    while end < bytes.count, bytes[end] != 10, bytes[end] != 13 {
+                        end += 1
+                    }
+                    continue
+                }
+                guard Self.isPerlSubstitutionDelimiter(marker) else {
+                    depth = 0
+                    break
+                }
+                let paired = Self.closingDelimiter(for: marker)
+                opening = paired == nil ? nil : [marker]
+                closing = [paired ?? marker]
+                substitution = .replacement
+                end += 1
+            }
+            else if let opening, Self.matches(opening, in: bytes, at: end) {
                 depth += 1
                 end += opening.count
             }
@@ -144,6 +175,12 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 end += closing.count
                 depth -= 1
                 if depth == 0 {
+                    if substitution == .pattern {
+                        // 同一分隔符可同时关闭模式并打开替换，成对模式则等待替换区自己的分隔符。
+                        substitution = opening == nil ? .replacement : .replacementDelimiter
+                        depth = 1
+                        continue
+                    }
                     // D 的原样字面后缀仍属于闭合的字符串，不能进入后续标识符着色。
                     if (style == "d:18" || style == "d:19"), end < bytes.count,
                         bytes[end] == 99 || bytes[end] == 119 || bytes[end] == 100
@@ -151,8 +188,9 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                         end += 1
                     }
                     // 匹配修饰符与闭合定界符共同构成左操作数，续行移位需要看到完整匹配。
-                    if style == "perl:17" {
-                        while end < bytes.count, "msixpodualngc".utf8.contains(bytes[end]) {
+                    if style == "perl:17" || substitution == .replacement {
+                        let modifiers = substitution == .replacement ? "msixpodualngcer" : "msixpodualngc"
+                        while end < bytes.count, modifiers.utf8.contains(bytes[end]) {
                             end += 1
                         }
                     }
@@ -172,7 +210,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         return end
     }
 
-    /// 业务作用：引用和 Perl 匹配操作符占用完整定界范围，内部标点不参与注释及花括号配对。
+    /// 业务作用：引用、匹配和替换操作符占用完整定界范围，内部标点不参与普通代码解析。
     /// 参数说明:
     /// - bytes: 当前实际代码片段。
     /// - start: 可用操作符的首字节。
@@ -180,7 +218,8 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// 返回：已确认的引用状态与开端长度，普通标识符仍由通用词法处理。
     private static func quotedOperator(in bytes: [UInt8], at start: Int, language: String) -> (Self, Int)? {
         let perlMatch = language == "perl" && bytes[start] == 109
-        guard bytes[start] == 113 || perlMatch, start + 1 < bytes.count,
+        let perlSubstitution = language == "perl" && bytes[start] == 115
+        guard bytes[start] == 113 || perlMatch || perlSubstitution, start + 1 < bytes.count,
             start == 0
                 || !NativeBasicCharacters.isIdentifier(bytes[start - 1])
                     && ![36, 37, 38, 64].contains(bytes[start - 1])
@@ -189,7 +228,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         }
         var delimiter = start + 1
         let suffix = bytes[delimiter]
-        if !perlMatch, suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
+        if bytes[start] == 113, suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
             delimiter += 1
         }
         let operatorEnd = delimiter
@@ -204,13 +243,18 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         // Perl 的井号紧接引用操作符时才是分隔符。中间有空白时由行注释规则接手。
         let perlHash = language == "perl" && marker == 35 && delimiter == operatorEnd
         let perlComma = language == "perl" && marker == 44
+        let substitutionDelimiter = perlSubstitution && marker != 35 && isPerlSubstitutionDelimiter(marker)
         guard
-            paired != nil || perlHash || perlComma || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker)
+            paired != nil || perlHash || perlComma || substitutionDelimiter
+                || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker)
         else {
             return nil
         }
         let number: Int
-        if perlMatch {
+        if perlSubstitution {
+            number = 18
+        }
+        else if perlMatch {
             number = 17
         }
         else if language == "raku" {
@@ -229,6 +273,14 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 skipsEscapes: true
             ), delimiter - start + 1
         )
+    }
+
+    /// 业务作用：限定当前 Perl 替换扫描可接纳的 ASCII 标点分隔符。
+    /// 参数说明:
+    /// - byte: 尚未消费的候选分隔字节。
+    /// 返回：该字节是可作为替换分隔符的可打印标点时为真。
+    private static func isPerlSubstitutionDelimiter(_ byte: UInt8) -> Bool {
+        (33...126).contains(byte) && !NativeBasicCharacters.isIdentifier(byte)
     }
 
     /// 业务作用：成对分隔符允许同类嵌套，必须采用对应的实际右符号。

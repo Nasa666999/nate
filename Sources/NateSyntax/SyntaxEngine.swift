@@ -152,13 +152,15 @@ public enum SyntaxEngine {
             }
             if var block = state.supplementalLanguageBlock {
                 i = block.consume(in: bytes, from: i)
-                result.append(
-                    SyntaxToken(
-                        range: ByteRange(base + start, base + i),
-                        kind: block.kind,
-                        lexicalStyle: block.style
+                if i > start {
+                    result.append(
+                        SyntaxToken(
+                            range: ByteRange(base + start, base + i),
+                            kind: block.kind,
+                            lexicalStyle: block.style
+                        )
                     )
-                )
+                }
                 state.supplementalLanguageBlock = block.depth == 0 ? nil : block
             }
             else if !state.blockEnd.isEmpty {
