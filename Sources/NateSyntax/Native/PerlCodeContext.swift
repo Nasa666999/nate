@@ -116,7 +116,7 @@ struct PerlCodeContext: Equatable, Sendable {
             case empty
             case value(FeatureValue)
             case replaceWithRight
-            case keepLeft(FeatureValue)
+            case keepLeft(FeatureValue, receivedRight: Bool)
             case unknown
         }
 
@@ -130,7 +130,7 @@ struct PerlCodeContext: Equatable, Sendable {
         var value: FeatureValue {
             var value = previous
             switch operand {
-            case .value(let current):
+            case .value(let current), .keepLeft(let current, receivedRight: true):
                 value.append(current)
             case .empty:
                 break
@@ -140,16 +140,17 @@ struct PerlCodeContext: Equatable, Sendable {
             return value
         }
 
-        /// 业务作用：把一个静态值交给当前列表项或已确认的短路选择。
+        /// 业务作用：把字面、分组或动态表达式交给当前列表项，保留已确认的短路结果。
         /// 参数说明:
-        /// - value: 已消费完毕的字面或分组。
+        /// - value: 本次读取的静态值或未知表达式。
         /// 返回：记录实际参与导入的值。
         mutating func receive(_ value: FeatureValue) {
             switch operand {
             case .empty, .replaceWithRight:
                 operand = .value(value)
-            case .keepLeft(let left):
-                operand = .value(left)
+            case .keepLeft(let left, _):
+                // 右侧可能包含多个词元，只确认其存在，不能用未执行的内容改写左值。
+                operand = .keepLeft(left, receivedRight: true)
             default:
                 operand = .unknown
             }
@@ -172,7 +173,10 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             else {
                 // 逻辑左操作数在标量语境中读取；短路返回时只保留它的最后一个值。
-                operand = .keepLeft(FeatureValue(features: left.last?.features ?? [], last: left.last))
+                operand = .keepLeft(
+                    FeatureValue(features: left.last?.features ?? [], last: left.last),
+                    receivedRight: false
+                )
             }
         }
     }
@@ -908,7 +912,7 @@ struct PerlCodeContext: Equatable, Sendable {
             let previous = declaration.arguments[level].value
             declaration.arguments[level] = FeatureArguments(previous: previous)
         default:
-            declaration.arguments[level].operand = .unknown
+            declaration.arguments[level].receive(.unknown)
         }
         return true
     }
