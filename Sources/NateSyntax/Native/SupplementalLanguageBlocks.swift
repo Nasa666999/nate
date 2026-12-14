@@ -13,6 +13,9 @@ struct PerlQuotedFragment {
     /// - word: 已去掉外层分隔符的原字节。
     /// 返回：可供静态声明识别的字节，保留未经解释器求值的原文。
     func unescape(_ word: ArraySlice<UInt8>) -> [UInt8] {
+        guard word.contains(92) else {
+            return Array(word)
+        }
         var index = word.startIndex
         var decoded: [UInt8] = []
         while index < word.endIndex {
@@ -185,7 +188,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
 
     /// 业务作用：区分跨行引用操作符的等待状态和正在扫描的字面正文。
     /// 参数说明: 无。
-    /// 返回：q、qq 或 qw 仍未读到开启定界符时为真。
+    /// 返回：qw 仍未读到开启定界符时为真。
     var awaitsPerlQuoteDelimiter: Bool {
         pendingQuoteInHashSubscript != nil
     }
@@ -379,7 +382,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         while delimiter < bytes.count, isSpace(bytes[delimiter]) {
             delimiter += 1
         }
-        if perlSubstitution || perlQuote,
+        if perlSubstitution || (perlQuote && number == 30),
             delimiter == bytes.count || (delimiter > operatorEnd && bytes[delimiter] == 35)
         {
             // 注释和空行可以分隔操作符与首个定界符，需等待后继片段确认其字面范围。

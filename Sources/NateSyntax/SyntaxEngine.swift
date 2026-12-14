@@ -130,7 +130,6 @@ public enum SyntaxEngine {
                         to: i,
                         token: token,
                         nextIsApostropheQualifier: nextIsApostropheQualifier,
-                        literalContinues: state.supplementalLanguageBlock != nil,
                         pendingPerlQuote: pendingPerlQuote,
                         perlQuote: perlQuote
                     )

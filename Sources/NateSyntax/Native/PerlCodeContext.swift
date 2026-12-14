@@ -134,7 +134,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private enum ConstantElement: Equatable {
         case start
         case scalar
-        case expanded(wasKey: Bool, keyCount: Int, exceededBudget: Bool, openWordDelimiter: UInt8?)
+        case expanded(wasKey: Bool, keyCount: Int, exceededBudget: Bool)
     }
 
     private struct ConstantImport: Equatable {
@@ -294,7 +294,6 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - end: 当前词元的排他终点。
     /// - token: 已确认的呈现词元；没有独立样式的源码仍按原字节更新状态。
     /// - nextIsApostropheQualifier: 当前原始名称后紧接可作旧式限定符的单引号。
-    /// - literalContinues: 当前字面词元尚未到达结束分隔符时为真。
     /// - pendingPerlQuote: 当前名称可能为等待跨行定界符的引用操作符时为真。
     /// - perlQuote: 扫描器已验证的引用正文范围及定界符。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
@@ -304,7 +303,6 @@ struct PerlCodeContext: Equatable, Sendable {
         to end: Int,
         token: SyntaxToken?,
         nextIsApostropheQualifier: Bool,
-        literalContinues: Bool,
         pendingPerlQuote: Bool,
         perlQuote: PerlQuotedFragment?
     ) {
@@ -328,7 +326,6 @@ struct PerlCodeContext: Equatable, Sendable {
                     to: name.count,
                     token: nil,
                     nextIsApostropheQualifier: false,
-                    literalContinues: false,
                     pendingPerlQuote: false,
                     perlQuote: nil
                 )
@@ -358,7 +355,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 from: start,
                 to: end,
                 token: token,
-                literalContinues: literalContinues
+                quote: perlQuote
             )
         {
             return
@@ -471,8 +468,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 constantHashes[hash].elements[level] = .expanded(
                     wasKey: constantHashes[hash].expectsKey,
                     keyCount: constantHashes[hash].keys.count,
-                    exceededBudget: constantHashes[hash].keyBudgetExceeded,
-                    openWordDelimiter: nil
+                    exceededBudget: constantHashes[hash].keyBudgetExceeded
                 )
                 constantHashes[hash].elements.append(.start)
                 parenthesisDepth += 1
@@ -872,14 +868,14 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - start: 词元的原字节起点。
     /// - end: 词元的排他终点。
     /// - token: 已确认的呈现词元。
-    /// - literalContinues: 当前 qw 字面仍延续到下一行时为真。
+    /// - quote: 扫描器已确认的引用片段及其完整定界信息。
     /// 返回：字面词组已处理时为真。
     private mutating func consumeConstantListToken(
         in bytes: [UInt8],
         from start: Int,
         to end: Int,
         token: SyntaxToken?,
-        literalContinues: Bool
+        quote: PerlQuotedFragment?
     ) -> Bool {
         guard let hash = constantListIndex, let element = constantHashes[hash].elements.last else {
             return false
@@ -893,44 +889,22 @@ struct PerlCodeContext: Equatable, Sendable {
             return false
         }
         let level = constantHashes[hash].elements.count - 1
-        if token?.nativeStyle == 30 {
-            if case .expanded(let wasKey, let keyCount, let exceededBudget, let delimiter?) = element {
-                consumeConstantWords(
-                    bytes[start..<(literalContinues ? end : end - 1)],
-                    delimiter: delimiter,
-                    at: hash
-                )
-                constantHashes[hash].elements[level] = .expanded(
-                    wasKey: wasKey,
-                    keyCount: keyCount,
-                    exceededBudget: exceededBudget,
-                    openWordDelimiter: literalContinues ? delimiter : nil
-                )
-                return true
-            }
-            if element == .start, bytes[start..<end].starts(with: "qw".utf8) {
-                let quoted = bytes[(start + 2)..<end].drop {
-                    $0 == 32 || $0 == 9
-                }
-                guard let delimiter = quoted.first else {
-                    return false
-                }
-                let value = quoted.dropFirst()
+        if token?.nativeStyle == 30, let quote {
+            if quote.startsLiteral, element == .start {
                 constantHashes[hash].elements[level] = .expanded(
                     wasKey: constantHashes[hash].expectsKey,
                     keyCount: constantHashes[hash].keys.count,
-                    exceededBudget: constantHashes[hash].keyBudgetExceeded,
-                    openWordDelimiter: literalContinues ? delimiter : nil
+                    exceededBudget: constantHashes[hash].keyBudgetExceeded
                 )
-                consumeConstantWords(
-                    literalContinues ? value : value.dropLast(),
-                    delimiter: delimiter,
-                    at: hash
-                )
+                consumeConstantWords(in: bytes, quote: quote, at: hash)
+                return true
+            }
+            if !quote.startsLiteral, case .expanded = element {
+                consumeConstantWords(in: bytes, quote: quote, at: hash)
                 return true
             }
         }
-        if case .expanded(let wasKey, let keyCount, let exceededBudget, _) = element {
+        if case .expanded(let wasKey, let keyCount, let exceededBudget) = element {
             // 分组后继续求值时，整项是一个表达式，需撤回此前按独立列表推导的键值位置。
             let removed = constantHashes[hash].keys.count - keyCount
             for _ in 0..<removed {
@@ -945,54 +919,25 @@ struct PerlCodeContext: Equatable, Sendable {
         return false
     }
 
-    /// 业务作用：逐个展开 qw 中的原始词条，使词组的元素数而非词元数决定下一个键。
+    /// 业务作用：按 Perl 空白展开 qw，维持常量哈希在续行中的实际键值位置。
     /// 参数说明:
-    /// - value: 已去掉实际分隔符的字面词组。
-    /// - delimiter: 当前词组的开启分隔符，字母等名称字符可能在词条内转义出现。
+    /// - bytes: 当前物理行的原字节。
+    /// - quote: 扫描器确认的词组正文范围及定界符。
     /// - hash: 当前常量哈希下标。
-    /// 返回：确认可用的字面键并推进键值位置。
-    private mutating func consumeConstantWords(_ value: ArraySlice<UInt8>, delimiter: UInt8, at hash: Int) {
-        for word in value.split(whereSeparator: NativeBasicCharacters.isSpace) {
-            if constantHashes[hash].expectsKey, let name = constantWordName(word, delimiter: delimiter) {
-                collectConstantKey(name, at: hash)
+    /// 返回：登记可静态确认的键，其它词条仍参与键值计数。
+    private mutating func consumeConstantWords(in bytes: [UInt8], quote: PerlQuotedFragment, at hash: Int) {
+        for word in bytes[quote.body].split(whereSeparator: Self.isWhitespace) {
+            if constantHashes[hash].expectsKey, word.count <= 512 {
+                let name = quote.unescape(word)
+                if name.count <= 256, let first = name.first, SyntaxEngine.isWord(first),
+                    name.allSatisfy({ SyntaxEngine.isWord($0) || (48...57).contains($0) })
+                {
+                    collectConstantKey(name, at: hash)
+                }
             }
             constantHashes[hash].expectsKey.toggle()
         }
         tail = .operand
-    }
-
-    /// 业务作用：确认 qw 的单个静态常量键，并解释作为名称一部分的转义分隔符。
-    /// 参数说明:
-    /// - word: 单个尚未去除转义的词条。
-    /// - delimiter: 词组的开启分隔符。
-    /// 返回：符合名称约束的原字节，其它词条只参与键值位置计数。
-    private func constantWordName(_ word: ArraySlice<UInt8>, delimiter: UInt8) -> Name? {
-        if !word.contains(92) {
-            guard word.count <= 256, let first = word.first, SyntaxEngine.isWord(first),
-                word.allSatisfy({ SyntaxEngine.isWord($0) || (48...57).contains($0) })
-            else {
-                return nil
-            }
-            return Name(word)
-        }
-        guard word.count <= 512, NativeBasicCharacters.isIdentifier(delimiter) else {
-            return nil
-        }
-        var name: Name = []
-        var index = word.startIndex
-        while index < word.endIndex {
-            if word[index] == 92, index + 1 < word.endIndex, word[index + 1] == delimiter {
-                index += 1
-            }
-            let byte = word[index]
-            guard name.count < 256, SyntaxEngine.isWord(byte) || (!name.isEmpty && (48...57).contains(byte))
-            else {
-                return nil
-            }
-            name.append(byte)
-            index += 1
-        }
-        return name
     }
 
     /// 业务作用：结束当前列表项，只让尚未展开的标量占用一个键值位置。
