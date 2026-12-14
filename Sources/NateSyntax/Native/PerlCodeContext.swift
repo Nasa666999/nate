@@ -20,7 +20,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case noKeyword
         case featureImport(enables: Bool, hasArgument: Bool)
         case constantKeyword
-        case constantName(Name)
+        case constantHashKey
+        case constantName(Name, acceptsComma: Bool)
         case packageKeyword
         case packageName(Name?)
         case packageQualifier(Name?)
@@ -81,10 +82,17 @@ struct PerlCodeContext: Equatable, Sendable {
         var previous: [Name: LexicalPrototype?] = [:]
     }
 
+    private struct ConstantHash: Equatable {
+        let braceDepth: Int
+        let parenthesisDepth: Int
+        let bracketDepth: Int
+    }
+
     private var tail: Tail = .statementStart
     private var parenthesisDepth = 0
     private var markedParentheses: [MarkedParenthesis] = []
     private var braceDepth = 0
+    private var bracketDepth = 0
     private var markedBraces: [MarkedBrace] = []
     private static let rootPackage = Name("main".utf8)
     private var currentPackage: Name? = Self.rootPackage
@@ -92,6 +100,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
     private var constants: Set<Name> = []
+    private var constantHashes: [ConstantHash] = []
     private var nullarySubroutines: Set<Name> = []
     private var lexicalSubroutines: [Name: LexicalPrototype] = [:]
     private var lexicalPrototypeScopes: [LexicalPrototypes] = []
@@ -187,15 +196,16 @@ struct PerlCodeContext: Equatable, Sendable {
         {
             return
         }
-        if tail == .constantKeyword, token?.kind == .string, first == 39 || first == 34,
-            (3...258).contains(end - start), bytes[end - 1] == first
+        if tail == .constantKeyword || tail == .constantHashKey,
+            token?.kind == .string, (3...1024).contains(end - start),
+            let name = Self.quotedValue(in: bytes[start..<end], style: token?.nativeStyle),
+            (1...256).contains(name.count), let initial = name.first, SyntaxEngine.isWord(initial)
         {
-            let name = bytes[(start + 1)..<(end - 1)]
             // 只登记无需插值或转义求值的名称，确认胖逗号后才作为常量使用。
-            if SyntaxEngine.isWord(bytes[start + 1]),
-                name.allSatisfy({ SyntaxEngine.isWord($0) || (48...57).contains($0) })
-            {
-                tail = .constantName(Name(name))
+            if name.allSatisfy({
+                SyntaxEngine.isWord($0) || (48...57).contains($0)
+            }) {
+                tail = .constantName(Name(name), acceptsComma: tail == .constantKeyword)
                 return
             }
         }
@@ -234,8 +244,8 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             if first == 61, following == 62 {
                 // 只有完整的 use constant 名称及定界符才注册操作数，普通裸词不能借此吞掉引用正文。
-                if case .constantName(let name) = tail, let currentPackage, constants.count < 4096 {
-                    constants.insert(currentPackage + [58, 58] + name)
+                if case .constantName(let name, _) = tail {
+                    registerConstant(name)
                 }
                 tail = .other
                 return
@@ -260,6 +270,9 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .variableName
         case 40:
             parenthesisDepth += 1
+            if tail == .constantKeyword {
+                return
+            }
             let closing: Tail?
             var readsPrototype = false
             switch tail {
@@ -311,8 +324,25 @@ struct PerlCodeContext: Equatable, Sendable {
                 tail = .operand
             }
             parenthesisDepth = max(0, parenthesisDepth - 1)
+        case 91:
+            bracketDepth += 1
+            tail = .other
         case 93:
+            bracketDepth = max(0, bracketDepth - 1)
             tail = .operand
+        case 44:
+            if case .constantName(let name, acceptsComma: true) = tail {
+                registerConstant(name)
+            }
+            // 值表达式内部的逗号不会开启下一项，尤其是嵌套数组或函数实参。
+            if let hash = constantHashes.last, hash.braceDepth == braceDepth,
+                hash.parenthesisDepth == parenthesisDepth, hash.bracketDepth == bracketDepth
+            {
+                tail = .constantHashKey
+            }
+            else {
+                tail = .other
+            }
         case 58:
             switch tail {
             case .subName(let subroutine), .subAttributeName(let subroutine, _):
@@ -335,6 +365,17 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = parenthesisDepth == 0 ? .statementStart : .other
         case 123:
             braceDepth += 1
+            if tail == .constantKeyword, constantHashes.count < 4096 {
+                constantHashes.append(
+                    ConstantHash(
+                        braceDepth: braceDepth,
+                        parenthesisDepth: parenthesisDepth,
+                        bracketDepth: bracketDepth
+                    )
+                )
+                tail = .constantHashKey
+                return
+            }
             let subroutine = declaredSubroutine
             let endsStatement: Bool
             if case .packageName(let name) = tail {
@@ -354,6 +395,9 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             tail = endsStatement ? .statementStart : .other
         case 125:
+            if constantHashes.last?.braceDepth == braceDepth {
+                constantHashes.removeLast()
+            }
             // 词法绑定随声明块退出，同名包子程序及外层词法子程序重新参与裸名称解析。
             if let scope = lexicalPrototypeScopes.last, scope.depth == braceDepth {
                 lexicalPrototypeScopes.removeLast()
@@ -501,6 +545,16 @@ struct PerlCodeContext: Equatable, Sendable {
             lexicalBindingCount += 1
         }
         lexicalSubroutines[name] = LexicalPrototype(depth: depth, isNullary: isNullary)
+    }
+
+    /// 业务作用：将已确认的字面常量名放入当前包，供后续左操作数判定使用。
+    /// 参数说明:
+    /// - name: 定界符之后确认的原字节名称。
+    /// 返回：在包和名称容量可用时登记常量。
+    private mutating func registerConstant(_ name: Name) {
+        if let currentPackage, constants.count < 4096 {
+            constants.insert(currentPackage + [58, 58] + name)
+        }
     }
 
     /// 业务作用：识别 use VERSION 选择的签名语法，未确认的版本外观继续按普通词元读取。
@@ -696,8 +750,8 @@ struct PerlCodeContext: Equatable, Sendable {
         where (tail == .useKeyword || tail == .noKeyword)
             && (word.elementsEqual("feature".utf8) || word.elementsEqual("experimental".utf8)):
             tail = .featureImport(enables: tail == .useKeyword, hasArgument: false)
-        case .constantKeyword where word.count <= 256:
-            tail = .constantName(Name(word))
+        case _ where (tail == .constantKeyword || tail == .constantHashKey) && word.count <= 256:
+            tail = .constantName(Name(word), acceptsComma: tail == .constantKeyword)
         case .packageKeyword:
             let name = word.count <= 256 ? Name(word) : nil
             tail = .packageName(name)
