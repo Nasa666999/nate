@@ -380,6 +380,11 @@ public enum SyntaxEngine {
                 state.diagnostic = perlDeadlineMessage
                 return []
             }
+            // 无法完整保存功能声明时，后续原型和定界规则不再可信。
+            guard !perlContext.featureArgumentBudgetExceeded else {
+                state.diagnostic = "Perl 功能参数超出词法状态容量，未发布部分样式。"
+                return []
+            }
             // 未登记的包符号可能改变后续的左移或正文判定，超过容量时统一拒绝发布。
             guard !perlContext.packagePrototypeBudgetExceeded else {
                 state.diagnostic = "Perl 包原型超出词法状态容量，未发布部分样式。"

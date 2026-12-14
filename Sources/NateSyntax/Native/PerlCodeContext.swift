@@ -20,7 +20,6 @@ struct PerlCodeContext: Equatable, Sendable {
         case coreQualifier
         case useKeyword
         case noKeyword
-        case featureImport(FeatureImport)
         case constantKeyword
         case constantHashKey
         case constantName(Name)
@@ -180,6 +179,8 @@ struct PerlCodeContext: Equatable, Sendable {
 
     private struct FeatureImport: Equatable {
         let action: FeatureImportAction
+        let braceDepth: Int
+        let bracketDepth: Int
         var arguments = [FeatureArguments()]
         var wordList: FeatureValue?
         var hasExplicitArguments = false
@@ -250,6 +251,8 @@ struct PerlCodeContext: Equatable, Sendable {
     private static let rootPackage = Name("main".utf8)
     private var currentPackage: Name? = Self.rootPackage
     private var features: Features = []
+    private var featureImports: [FeatureImport] = []
+    private(set) var featureArgumentBudgetExceeded = false
     private var deferredQuoteName: Name?
     private var acceptsModuleVersion = false
     private var lexicalScopes: [LexicalScope] = []
@@ -293,20 +296,17 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明: 无。
     /// 返回：当前正在读取功能参数或常量名时为真。
     var expectsStaticQuote: Bool {
-        switch tail {
-        case .featureImport, .constantKeyword, .constantHashKey: return true
-        default: return false
-        }
+        isReadingFeatureArguments || tail == .constantKeyword || tail == .constantHashKey
     }
 
-    /// 业务作用：让功能实参识别器一次读取完整的短路运算符。
+    /// 业务作用：只让同一声明层的词元参与功能参数的分组、短路选择及提交。
     /// 参数说明: 无。
-    /// 返回：正在读取功能声明时为真。
+    /// 返回：当前位于功能声明内且已离开实参中的下标或代码块时为真。
     var isReadingFeatureArguments: Bool {
-        if case .featureImport = tail {
-            return true
+        guard let declaration = featureImports.last else {
+            return false
         }
-        return false
+        return declaration.braceDepth == braceDepth && declaration.bracketDepth == bracketDepth
     }
 
     /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。
@@ -483,22 +483,36 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .other
             return
         }
-        if case .featureImport(var declaration) = tail {
+        if isReadingFeatureArguments {
+            let index = featureImports.count - 1
             if token == nil, first == 59 || first == 125 {
                 // 只有实参边界确认后，功能切换才影响同一行的后续词元。
+                let declaration = featureImports.removeLast()
                 finishFeatureImport(declaration)
                 tail = .other
+            }
+            else if token == nil, first == 91 || first == 123 {
+                // 下标或代码块只影响本项。内部语句交给普通词法，闭合后再接收同层的后续实参。
+                let level = featureImports[index].arguments.count - 1
+                featureImports[index].arguments[level].receive(.unknown)
             }
             else if Self.consumeFeatureArgument(
                 in: bytes[start..<end],
                 token: token,
                 quote: perlQuote,
-                declaration: &declaration
+                declaration: &featureImports[index]
             ) {
-                tail = .featureImport(declaration)
+                // 变量名之后的花括号可以包含不带引号的哈希键。
+                if token == nil, first == 36 || first == 64 || first == 37 {
+                    tail = .variableName
+                }
+                else {
+                    tail = tail == .variableName ? .operand : .other
+                }
                 return
             }
             else {
+                featureImports.removeLast()
                 tail = .other
             }
         }
@@ -893,9 +907,6 @@ struct PerlCodeContext: Equatable, Sendable {
         case 44:
             let previous = declaration.arguments[level].value
             declaration.arguments[level] = FeatureArguments(previous: previous)
-        case 91, 123:
-            // 普通代码块或下标具有自己的语句边界，静态声明不能借用其中的词元。
-            return false
         default:
             declaration.arguments[level].operand = .unknown
         }
@@ -1630,7 +1641,15 @@ struct PerlCodeContext: Equatable, Sendable {
             else {
                 action = word.elementsEqual("feature".utf8) ? .disableFeatures : .disableExperimental
             }
-            tail = .featureImport(FeatureImport(action: action))
+            // 嵌套实参可再声明功能，超过暂存容量时不能按缺失的外层语境发布样式。
+            guard featureImports.count < 4096 else {
+                featureArgumentBudgetExceeded = true
+                return
+            }
+            featureImports.append(
+                FeatureImport(action: action, braceDepth: braceDepth, bracketDepth: bracketDepth)
+            )
+            tail = .other
             acceptsModuleVersion = true
         case _ where (tail == .constantKeyword || tail == .constantHashKey) && word.count <= 256:
             tail = .constantName(Name(word))
