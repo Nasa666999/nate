@@ -388,6 +388,8 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             delimiter += 1
         }
         let perlQuote = language == "perl" && bytes[start] == 113 && suffix != 114 && suffix != 120
+        let perlRegex = perlMatch || language == "perl" && bytes[start] == 113 && suffix == 114
+        let usesPerlDelimiter = perlSubstitution || perlQuote || perlRegex
         let number: Int
         if perlSubstitution {
             number = 18
@@ -432,7 +434,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             return nil
         }
         let marker = bytes[delimiter]
-        if perlSubstitution || perlQuote,
+        if usesPerlDelimiter,
             endsBarePerlQuoteKey(in: bytes, at: delimiter, inHashSubscript: inHashSubscript)
         {
             return nil
@@ -442,7 +444,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         let perlHash = language == "perl" && marker == 35 && delimiter == operatorEnd
         let perlComma = language == "perl" && marker == 44
         let markerText: String
-        if perlSubstitution || perlQuote {
+        if usesPerlDelimiter {
             guard marker != 35 || perlHash,
                 let detected = perlQuoteDelimiter(
                     in: bytes,
@@ -464,7 +466,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             markerText = String(UnicodeScalar(marker))
         }
         let pairedText =
-            perlSubstitution || perlQuote
+            usesPerlDelimiter
             ? closingPerlDelimiter(for: markerText, extended: usesExtendedPerlDelimiters)
             : paired.map { String(UnicodeScalar($0)) }
         var block = Self(
