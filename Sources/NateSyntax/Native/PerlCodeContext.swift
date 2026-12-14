@@ -509,9 +509,12 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if tail == .constantKeyword || tail == .constantHashKey,
             token?.kind == .string, (3...1024).contains(end - start),
-            let value = Self.quotedValue(in: bytes[start..<end], style: token?.nativeStyle, quote: perlQuote)
+            let name = Self.staticQuotedBytes(
+                in: bytes[start..<end],
+                style: token?.nativeStyle,
+                quote: perlQuote
+            )
         {
-            let name = token?.nativeStyle == 26 ? (perlQuote?.unescape(value) ?? Name(value)) : Name(value)
             // 仅用已确认的字面原名记录候选键，参数分隔符到达后才可登记包符号。
             if (1...256).contains(name.count), let initial = name.first, SyntaxEngine.isWord(initial),
                 name.allSatisfy({ SyntaxEngine.isWord($0) || (48...57).contains($0) })
@@ -1321,22 +1324,11 @@ struct PerlCodeContext: Equatable, Sendable {
             return result
         }
         guard (2...1024).contains(literal.count),
-            let value = quotedValue(in: literal, style: style, quote: quote)
+            let value = staticQuotedBytes(in: literal, style: style, quote: quote)
         else {
             return .unknown
         }
-        if style == 26, let quote {
-            let decoded = quote.unescape(value)
-            return featureValue(named: decoded[...])
-        }
-        if literal.first == 39 {
-            return featureValue(named: value)
-        }
-        guard literal.first == 34 || style == 27, let decoded = decodeFeatureEscapes(value, quote: quote)
-        else {
-            return .unknown
-        }
-        return featureValue(named: decoded[...])
+        return featureValue(named: value[...])
     }
 
     /// 业务作用：根据已还原的 Perl 字面值识别功能名及标量真假。
@@ -1349,13 +1341,15 @@ struct PerlCodeContext: Equatable, Sendable {
         return FeatureValue(features: mentioned, last: FeatureScalar(features: mentioned, isTruthy: isTruthy))
     }
 
-    /// 业务作用：将双引号功能参数中的静态十六进制和八进制转义还原为名称字节。
+    /// 业务作用：为功能参数和常量键还原双引号型字面的定界符与静态数值转义。
     /// 参数说明:
     /// - value: 已去掉定界符的参数字节。
     /// - quote: qq 的实际定界符；双引号字面为空。
     /// 返回：可静态确认的名称字节；存在插值、非法或不支持的转义时为空。
-    private static func decodeFeatureEscapes(_ value: ArraySlice<UInt8>, quote: PerlQuotedFragment?) -> Name?
-    {
+    private static func decodeDoubleQuotedBytes(
+        _ value: ArraySlice<UInt8>,
+        quote: PerlQuotedFragment?
+    ) -> Name? {
         var decoded: Name = []
         var index = value.startIndex
         while index < value.endIndex {
@@ -1374,7 +1368,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 index += delimiter.count
                 continue
             }
-            guard let code = featureEscapeByte(in: value, at: &index) else {
+            guard let code = numericEscapeByte(in: value, at: &index) else {
                 return nil
             }
             decoded.append(code)
@@ -1382,12 +1376,12 @@ struct PerlCodeContext: Equatable, Sendable {
         return decoded
     }
 
-    /// 业务作用：在字面功能名中读取数值转义，只接受可参与静态名称匹配的单字节结果。
+    /// 业务作用：读取双引号型字面中的数值转义，只接受可参与静态名称匹配的单字节结果。
     /// 参数说明:
-    /// - value: 当前功能参数的完整内部字节。
+    /// - value: 当前字面的完整内部字节。
     /// - index: 反斜杠后的原字节位置，成功时推进到转义之后。
     /// 返回：十六进制或八进制转义的字节；无数字、分隔符无效或越界时为空。
-    private static func featureEscapeByte(in value: ArraySlice<UInt8>, at index: inout Int) -> UInt8? {
+    private static func numericEscapeByte(in value: ArraySlice<UInt8>, at index: inout Int) -> UInt8? {
         guard index < value.endIndex else {
             return nil
         }
@@ -1440,7 +1434,7 @@ struct PerlCodeContext: Equatable, Sendable {
         return UInt8(code)
     }
 
-    /// 业务作用：解析 Perl 功能名数值转义的 ASCII 数位。
+    /// 业务作用：解析 Perl 静态名称数值转义的 ASCII 数位。
     /// 参数说明:
     /// - byte: 数值转义中的候选字节。
     /// 返回：十六进制数位的值，其它字节为空。
@@ -1453,29 +1447,31 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
-    /// 业务作用：读取已闭合引号词元的字面内容，为声明识别保留原字节。
+    /// 业务作用：用同一套定界及转义规则解析静态功能名和常量键，避免两处登记不同的名称。
     /// 参数说明:
     /// - literal: 含定界符的单个词元。
     /// - style: 词法编号，用于区别普通引号、q 和 qq。
     /// - quote: 扫描器已经确认的引用正文和定界符。
-    /// 返回：原始内容的范围；未闭合或其它类型的词元为空。
-    private static func quotedValue(
+    /// 返回：可确认的字面字节，未闭合、存在插值或不支持的表达式时为空。
+    private static func staticQuotedBytes(
         in literal: ArraySlice<UInt8>,
         style: UInt8?,
         quote: PerlQuotedFragment?
-    ) -> ArraySlice<UInt8>? {
+    ) -> Name? {
         if let quote {
             guard style == 26 || style == 27, quote.startsLiteral, quote.endsLiteral else {
                 return nil
             }
-            return literal[quote.body]
+            let value = literal[quote.body]
+            return style == 26 ? quote.unescape(value) : decodeDoubleQuotedBytes(value, quote: quote)
         }
         guard literal.count >= 2, let first = literal.first, first == 34 || first == 39,
             literal.last == first
         else {
             return nil
         }
-        return literal.dropFirst().dropLast()
+        let value = literal.dropFirst().dropLast()
+        return first == 39 ? Name(value) : decodeDoubleQuotedBytes(value, quote: nil)
     }
 
     /// 业务作用：将 Perl 字面功能名或功能集映射到高亮需要的词法功能。
