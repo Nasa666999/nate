@@ -169,6 +169,14 @@ struct PerlCodeContext: Equatable, Sendable {
     private var lexicalBindingScopes: [LexicalBindingScope] = []
     private var lexicalBindingCount = 0
 
+    /// 业务作用：按 Perl 的 ASCII 空白划分引用操作符、注释和词条的边界。
+    /// 参数说明:
+    /// - byte: 当前原始源码字节。
+    /// 返回：空格、水平或垂直制表、换页及 CR、LF 时为真。
+    static func isWhitespace(_ byte: UInt8) -> Bool {
+        byte == 32 || (9...13).contains(byte)
+    }
+
     /// 业务作用：向替换扫描提供当前词法块适用的额外成对定界规则。
     /// 参数说明: 无。
     /// 返回：当前 Perl 作用域已启用 extra_paired_delimiters 时为真。
@@ -302,7 +310,7 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             return
         }
-        if NativeBasicCharacters.isSpace(first), token?.nativeStyle != 30 {
+        if Self.isWhitespace(first), token?.nativeStyle != 30 {
             return
         }
         if acceptsModuleVersion {

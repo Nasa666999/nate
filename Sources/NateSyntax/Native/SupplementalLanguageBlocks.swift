@@ -149,7 +149,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - offset: 尚未消费的候选位置。
     /// 返回：当前位置的井号处在定界符之前的分隔空白中时为真。
     func hasSubstitutionGapComment(in bytes: [UInt8], at offset: Int) -> Bool {
-        bytes[offset] == 35 && (offset == 0 || NativeBasicCharacters.isSpace(bytes[offset - 1]))
+        bytes[offset] == 35 && (offset == 0 || PerlCodeContext.isWhitespace(bytes[offset - 1]))
             && awaitsSubstitutionDelimiter
     }
 
@@ -183,7 +183,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         while end < bytes.count {
             if awaitsSubstitutionDelimiter {
                 let marker = bytes[end]
-                if NativeBasicCharacters.isSpace(marker) {
+                if PerlCodeContext.isWhitespace(marker) {
                     end += 1
                     continue
                 }
@@ -293,7 +293,11 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             delimiter += 1
         }
         let operatorEnd = delimiter
-        while delimiter < bytes.count, NativeBasicCharacters.isSpace(bytes[delimiter]) {
+        while delimiter < bytes.count,
+            (language == "perl" ? PerlCodeContext.isWhitespace : NativeBasicCharacters.isSpace)(
+                bytes[delimiter]
+            )
+        {
             delimiter += 1
         }
         if perlSubstitution,

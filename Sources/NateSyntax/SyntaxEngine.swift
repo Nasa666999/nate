@@ -154,7 +154,7 @@ public enum SyntaxEngine {
                 }
             }
             if var block = state.supplementalLanguageBlock {
-                if block.awaitsPerlPatternDelimiter, NativeBasicCharacters.isSpace(bytes[i]) {
+                if block.awaitsPerlPatternDelimiter, PerlCodeContext.isWhitespace(bytes[i]) {
                     i += 1
                     continue
                 }
@@ -186,7 +186,7 @@ public enum SyntaxEngine {
                 emit(start, i, .comment)
             }
             else if perlContext?.allowsQuoteOperator(
-                separated: i == 0 || NativeBasicCharacters.isSpace(bytes[i - 1])
+                separated: i == 0 || PerlCodeContext.isWhitespace(bytes[i - 1])
             ) != false,
                 let (block, length) = SupplementalLanguageBlock.beginning(
                     in: bytes,
