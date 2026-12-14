@@ -119,12 +119,14 @@ struct PerlCodeContext: Equatable, Sendable {
         var expectsKey = true
         var elements: [ConstantElement] = [.start]
         var keys: [Name] = []
+        var keySet: Set<Name> = []
+        var keyBudgetExceeded = false
     }
 
     private enum ConstantElement: Equatable {
         case start
         case scalar
-        case expanded(wasKey: Bool, keyCount: Int, continuesWords: Bool)
+        case expanded(wasKey: Bool, keyCount: Int, exceededBudget: Bool, continuesWords: Bool)
     }
 
     private struct ConstantImport: Equatable {
@@ -408,6 +410,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 constantHashes[hash].elements[level] = .expanded(
                     wasKey: constantHashes[hash].expectsKey,
                     keyCount: constantHashes[hash].keys.count,
+                    exceededBudget: constantHashes[hash].keyBudgetExceeded,
                     continuesWords: false
                 )
                 constantHashes[hash].elements.append(.start)
@@ -557,6 +560,10 @@ struct PerlCodeContext: Equatable, Sendable {
                 let hash = constantHashes.removeLast()
                 constantHashKeyCount -= hash.keys.count
                 if active != nil, hash.elements.count == 1 {
+                    // 完整列表包含超额的唯一键时停止发布，避免后续调用使用不完整的原型表。
+                    if hash.keyBudgetExceeded {
+                        packagePrototypeBudgetExceeded = true
+                    }
                     for name in hash.keys {
                         stageConstant(name)
                     }
@@ -826,11 +833,12 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         let level = constantHashes[hash].elements.count - 1
         if token?.nativeStyle == 30 {
-            if case .expanded(let wasKey, let keyCount, continuesWords: true) = element {
+            if case .expanded(let wasKey, let keyCount, let exceededBudget, continuesWords: true) = element {
                 consumeConstantWords(bytes[start..<(literalContinues ? end : end - 1)], at: hash)
                 constantHashes[hash].elements[level] = .expanded(
                     wasKey: wasKey,
                     keyCount: keyCount,
+                    exceededBudget: exceededBudget,
                     continuesWords: literalContinues
                 )
                 return true
@@ -842,17 +850,22 @@ struct PerlCodeContext: Equatable, Sendable {
                 constantHashes[hash].elements[level] = .expanded(
                     wasKey: constantHashes[hash].expectsKey,
                     keyCount: constantHashes[hash].keys.count,
+                    exceededBudget: constantHashes[hash].keyBudgetExceeded,
                     continuesWords: literalContinues
                 )
                 consumeConstantWords(literalContinues ? value : value.dropLast(), at: hash)
                 return true
             }
         }
-        if case .expanded(let wasKey, let keyCount, _) = element {
+        if case .expanded(let wasKey, let keyCount, let exceededBudget, _) = element {
             // 分组后继续求值时，整项是一个表达式，需撤回此前按独立列表推导的键值位置。
             let removed = constantHashes[hash].keys.count - keyCount
-            constantHashes[hash].keys.removeLast(removed)
+            for _ in 0..<removed {
+                let name = constantHashes[hash].keys.removeLast()
+                constantHashes[hash].keySet.remove(name)
+            }
             constantHashKeyCount -= removed
+            constantHashes[hash].keyBudgetExceeded = exceededBudget
             constantHashes[hash].expectsKey = wasKey
         }
         constantHashes[hash].elements[level] = .scalar
@@ -866,14 +879,13 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：确认可用的字面键并推进键值位置。
     private mutating func consumeConstantWords(_ value: ArraySlice<UInt8>, at hash: Int) {
         for word in value.split(whereSeparator: NativeBasicCharacters.isSpace) {
-            if constantHashes[hash].expectsKey, constantHashKeyCount < 4096,
+            if constantHashes[hash].expectsKey,
                 let first = word.first, SyntaxEngine.isWord(first), word.count <= 256,
                 word.allSatisfy({
                     SyntaxEngine.isWord($0) || (48...57).contains($0)
                 })
             {
-                constantHashes[hash].keys.append(Name(word))
-                constantHashKeyCount += 1
+                collectConstantKey(Name(word), at: hash)
             }
             constantHashes[hash].expectsKey.toggle()
         }
@@ -887,15 +899,30 @@ struct PerlCodeContext: Equatable, Sendable {
     private mutating func finishConstantListElement(at hash: Int) {
         let level = constantHashes[hash].elements.count - 1
         if constantHashes[hash].elements[level] == .scalar {
-            if constantHashes[hash].expectsKey, case .constantName(let name) = tail,
-                constantHashKeyCount < 4096
-            {
-                constantHashes[hash].keys.append(name)
-                constantHashKeyCount += 1
+            if constantHashes[hash].expectsKey, case .constantName(let name) = tail {
+                collectConstantKey(name, at: hash)
             }
             constantHashes[hash].expectsKey.toggle()
         }
         constantHashes[hash].elements[level] = .start
+    }
+
+    /// 业务作用：按符号身份为字面键分配容量，并保存分组回退所需的首次出现顺序。
+    /// 参数说明:
+    /// - name: 已确认的原始字面键。
+    /// - hash: 当前常量哈希下标。
+    /// 返回：登记唯一的键；超出容量时保留当前分组的超额状态。
+    private mutating func collectConstantKey(_ name: Name, at hash: Int) {
+        guard !constantHashes[hash].keySet.contains(name) else {
+            return
+        }
+        guard constantHashKeyCount < 4096 else {
+            constantHashes[hash].keyBudgetExceeded = true
+            return
+        }
+        constantHashes[hash].keySet.insert(name)
+        constantHashes[hash].keys.append(name)
+        constantHashKeyCount += 1
     }
 
     /// 业务作用：在当前容器中确认逗号跨过的常量键及后续参数语境。
@@ -918,13 +945,21 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - name: 定界符之后确认的原字节名称。
     /// 返回：在作用域和容量可确认时保留名称，等到整条导入结束再生效。
     private mutating func stageConstant(_ name: Name) {
-        guard let owner = constantImports.last?.package, pendingConstantCount < 4096 else {
+        guard let owner = constantImports.last?.package else {
             return
         }
         let index = constantImports.count - 1
-        if constantImports[index].names.insert(owner + [58, 58] + name).inserted {
-            pendingConstantCount += 1
+        let qualified = owner + [58, 58] + name
+        guard !constantImports[index].names.contains(qualified) else {
+            return
         }
+        // 待生效的符号也占用词法状态，超过容量时不能按缺失的原型继续着色。
+        guard pendingConstantCount < 4096 else {
+            packagePrototypeBudgetExceeded = true
+            return
+        }
+        constantImports[index].names.insert(qualified)
+        pendingConstantCount += 1
     }
 
     /// 业务作用：在导入语句的实际结束边界发布常量原型，跳过值表达式内部的分号或花括号。
