@@ -406,14 +406,14 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if tail == .constantKeyword || tail == .constantHashKey,
             token?.kind == .string, (3...1024).contains(end - start),
-            let name = Self.quotedValue(in: bytes[start..<end], style: token?.nativeStyle, quote: perlQuote),
-            (1...256).contains(name.count), let initial = name.first, SyntaxEngine.isWord(initial)
+            let value = Self.quotedValue(in: bytes[start..<end], style: token?.nativeStyle, quote: perlQuote)
         {
-            // 只登记无需插值或转义求值的名称，并等到参数分隔符确认当前键的完整范围。
-            if name.allSatisfy({
-                SyntaxEngine.isWord($0) || (48...57).contains($0)
-            }) {
-                tail = .constantName(Name(name))
+            let name = token?.nativeStyle == 26 ? (perlQuote?.unescape(value) ?? Name(value)) : Name(value)
+            // 仅用已确认的字面原名记录候选键，参数分隔符到达后才可登记包符号。
+            if (1...256).contains(name.count), let initial = name.first, SyntaxEngine.isWord(initial),
+                name.allSatisfy({ SyntaxEngine.isWord($0) || (48...57).contains($0) })
+            {
+                tail = .constantName(name)
                 return
             }
         }
@@ -1152,7 +1152,8 @@ struct PerlCodeContext: Equatable, Sendable {
             let decoded = quote.unescape(value)
             return namedFeatures(decoded[...])
         }
-        guard literal.first == 34 || style == 27, let decoded = decodeFeatureEscapes(value) else {
+        guard literal.first == 34 || style == 27, let decoded = decodeFeatureEscapes(value, quote: quote)
+        else {
             return []
         }
         return namedFeatures(decoded[...])
@@ -1161,8 +1162,10 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：将双引号功能参数中的静态十六进制和八进制转义还原为名称字节。
     /// 参数说明:
     /// - value: 已去掉定界符的参数字节。
+    /// - quote: qq 的实际定界符；双引号字面为空。
     /// 返回：可静态确认的名称字节；存在插值、非法或不支持的转义时为空。
-    private static func decodeFeatureEscapes(_ value: ArraySlice<UInt8>) -> Name? {
+    private static func decodeFeatureEscapes(_ value: ArraySlice<UInt8>, quote: PerlQuotedFragment?) -> Name?
+    {
         var decoded: Name = []
         var index = value.startIndex
         while index < value.endIndex {
@@ -1173,6 +1176,12 @@ struct PerlCodeContext: Equatable, Sendable {
                     return nil
                 }
                 decoded.append(byte)
+                continue
+            }
+            if let delimiter = quote?.escapedDelimiter(in: value[index...]) {
+                // 先由定界规则消费当前转义，避免把已还原的分隔符再次当成数值转义前缀。
+                decoded.append(contentsOf: delimiter)
+                index += delimiter.count
                 continue
             }
             guard let code = featureEscapeByte(in: value, at: &index) else {

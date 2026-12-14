@@ -8,6 +8,20 @@ struct PerlQuotedFragment {
     let startsLiteral: Bool
     let endsLiteral: Bool
 
+    /// 业务作用：区分反斜杠后的实际定界符和引用正文自己的转义。
+    /// 参数说明:
+    /// - suffix: 紧接反斜杠的原字节。
+    /// 返回：被转义的完整定界符；其它字节交给相应字面的转义规则。
+    func escapedDelimiter(in suffix: ArraySlice<UInt8>) -> [UInt8]? {
+        if suffix.starts(with: opening) {
+            return opening
+        }
+        if suffix.starts(with: closing) {
+            return closing
+        }
+        return nil
+    }
+
     /// 业务作用：还原单引号型引用中被转义的分隔符及反斜杠，保留其它反斜杠的字面身份。
     /// 参数说明:
     /// - word: 已去掉外层分隔符的原字节。
@@ -21,8 +35,7 @@ struct PerlQuotedFragment {
         while index < word.endIndex {
             if word[index] == 92, index + 1 < word.endIndex {
                 let following = word[(index + 1)...]
-                if following.first == 92 || following.starts(with: opening) || following.starts(with: closing)
-                {
+                if following.first == 92 || escapedDelimiter(in: following) != nil {
                     index += 1
                 }
             }
