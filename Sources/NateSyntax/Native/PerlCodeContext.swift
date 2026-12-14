@@ -11,6 +11,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case indirectHandle
         case bareHandle
         case bracedHandle
+        case argumentTakingSubroutine
         case namePrefix(Name?, forPrint: Bool)
         case qualifiedName(Name?, forPrint: Bool)
         case methodName
@@ -112,6 +113,14 @@ struct PerlCodeContext: Equatable, Sendable {
         var expectsKey = true
     }
 
+    private struct ConstantImport: Equatable {
+        let package: Name?
+        let braceDepth: Int
+        let parenthesisDepth: Int
+        let bracketDepth: Int
+        var names: Set<Name> = []
+    }
+
     private var tail: Tail = .statementStart
     private var parenthesisDepth = 0
     private var markedParentheses: [MarkedParenthesis] = []
@@ -123,18 +132,20 @@ struct PerlCodeContext: Equatable, Sendable {
     private var signaturesEnabled = false
     private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
-    private var constants: Set<Name> = []
+    private var packagePrototypes: [Name: Bool] = [:]
     private var constantHashes: [ConstantHash] = []
-    private var nullarySubroutines: Set<Name> = []
+    private var constantImports: [ConstantImport] = []
+    private var pendingConstantCount = 0
     private var lexicalSubroutines: [Name: LexicalBinding] = [:]
     private var lexicalBindingScopes: [LexicalBindingScope] = []
     private var lexicalBindingCount = 0
 
-    /// 业务作用：确认可直接跟引用正文的语句块和打印句柄，保留普通值花括号的左移语义。
+    /// 业务作用：确认可直接跟引用正文的语句边界、文件句柄或调用。
     /// 参数说明: 无。
-    /// 返回：裸句柄、花括号句柄或语句块结束后为真。
+    /// 返回：裸句柄、花括号句柄、可接收参数的裸调用或语句块结束后为真。
     var allowsHeredocAfterPrefix: Bool {
-        tail == .bracedHandle || tail == .bareHandle || tail == .statementEnd
+        tail == .bracedHandle || tail == .bareHandle || tail == .argumentTakingSubroutine
+            || tail == .statementEnd
     }
 
     /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。
@@ -302,6 +313,17 @@ struct PerlCodeContext: Equatable, Sendable {
         case 37:
             // 已有左操作数时，百分号开启右侧表达式，不能占用下一行引用的名称。
             tail = continuesShift(quoteSeparated: true) ? .other : .variableName
+        case 38:
+            // 显式 & 调用已开始一个表达式，不能继承同名裸调用的参数判定。
+            if tail != .operand, start == 0 || bytes[start - 1] != 38, end < bytes.count,
+                SyntaxEngine.isWord(bytes[end])
+                    || (end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58)
+            {
+                tail = .variableName
+            }
+            else {
+                tail = .other
+            }
         case 39:
             consumeQualifier()
         case 64:
@@ -380,6 +402,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 tail = .other
             }
         case 59:
+            finishConstantImport()
             if case .packageName(let name) = tail {
                 selectPackage(name)
             }
@@ -422,6 +445,8 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             tail = endsStatement ? .statementStart : .other
         case 125:
+            // Perl 允许省略块内最后一条语句的分号，先确认导入边界再退出包和词法作用域。
+            finishConstantImport()
             if constantHashes.last?.braceDepth == braceDepth {
                 constantHashes.removeLast()
             }
@@ -567,13 +592,11 @@ struct PerlCodeContext: Equatable, Sendable {
                     setLexicalBinding(name, depth: depth, target: .prototype(subroutine.prototype == .empty))
                 }
             }
-            else if subroutine.prototype == .empty {
-                if nullarySubroutines.count < 4096 {
-                    nullarySubroutines.insert(name)
+            else if isDefinition || packagePrototypes[name] == nil {
+                // 常量和普通子程序共享同一包符号；完整定义替换旧原型，前置声明保留已有符号。
+                if packagePrototypes[name] != nil || packagePrototypes.count < 4096 {
+                    packagePrototypes[name] = subroutine.prototype == .empty
                 }
-            }
-            else if isDefinition || subroutine.prototype == .nonempty {
-                nullarySubroutines.remove(name)
             }
         }
     }
@@ -606,7 +629,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：记录已确认的名称，并进入当前位置对应的下一参数语境。
     private mutating func consumeConstantSeparator() {
         if case .constantName(let name) = tail {
-            registerConstant(name)
+            stageConstant(name)
         }
         tail = .other
         if let hash = constantHashes.last, hash.braceDepth == braceDepth,
@@ -621,13 +644,36 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
-    /// 业务作用：将已确认的字面常量名放入当前包，供后续左操作数判定使用。
+    /// 业务作用：保留已确认的常量名，值表达式仍使用导入前的包符号。
     /// 参数说明:
     /// - name: 定界符之后确认的原字节名称。
-    /// 返回：在包和名称容量可用时登记常量。
-    private mutating func registerConstant(_ name: Name) {
-        if let currentPackage, constants.count < 4096 {
-            constants.insert(currentPackage + [58, 58] + name)
+    /// 返回：在作用域和容量可确认时保留名称，等到整条导入结束再生效。
+    private mutating func stageConstant(_ name: Name) {
+        guard let owner = constantImports.last?.package, pendingConstantCount < 4096 else {
+            return
+        }
+        let index = constantImports.count - 1
+        if constantImports[index].names.insert(owner + [58, 58] + name).inserted {
+            pendingConstantCount += 1
+        }
+    }
+
+    /// 业务作用：在导入语句的实际结束边界发布常量原型，跳过值表达式内部的分号或花括号。
+    /// 参数说明: 无。
+    /// 返回：若语句闭合，常量替换对应包符号并供后续调用使用。
+    private mutating func finishConstantImport() {
+        guard let declaration = constantImports.last, declaration.braceDepth == braceDepth,
+            declaration.parenthesisDepth == parenthesisDepth, declaration.bracketDepth == bracketDepth
+        else {
+            return
+        }
+        constantImports.removeLast()
+        pendingConstantCount -= declaration.names.count
+        // 只有完整导入能替换旧子程序。值表达式里的调用在此前使用原符号。
+        for name in declaration.names {
+            if packagePrototypes[name] != nil || packagePrototypes.count < 4096 {
+                packagePrototypes[name] = true
+            }
         }
     }
 
@@ -760,28 +806,28 @@ struct PerlCodeContext: Equatable, Sendable {
         return prefix + [58, 58] + word
     }
 
-    /// 业务作用：按词法子程序优先、当前包其次的顺序判断裸名称能否作为左操作数。
+    /// 业务作用：按词法绑定和当前包解析裸调用，以区分左操作数与可接收参数的子程序。
     /// 参数说明:
     /// - word: 当前未限定的名称原字节。
-    /// 返回：名称绑定到空原型或已声明常量时为真。
-    private func isBareShiftOperand(_ word: ArraySlice<UInt8>) -> Bool {
+    /// 返回：可确认的原型为空时为真、可接收参数时为假、名称未知时为空。
+    private func bareNameHasEmptyPrototype(_ word: ArraySlice<UInt8>) -> Bool? {
         guard word.count <= 256 else {
-            return false
+            return nil
         }
         if !lexicalSubroutines.isEmpty, let binding = lexicalSubroutines[Name(word)] {
             switch binding.target {
             case .prototype(let isNullary):
                 return isNullary
             case .package(let name):
-                return constants.contains(name) || nullarySubroutines.contains(name)
+                return packagePrototypes[name]
             }
         }
-        guard !constants.isEmpty || !nullarySubroutines.isEmpty,
+        guard !packagePrototypes.isEmpty,
             let name = Self.qualifiedName(word, after: currentPackage, isPackage: false)
         else {
-            return false
+            return nil
         }
-        return constants.contains(name) || nullarySubroutines.contains(name)
+        return packagePrototypes[name]
     }
 
     /// 业务作用：解析未限定的子程序声明，保留已有词法前置声明或包别名的归属。
@@ -835,8 +881,8 @@ struct PerlCodeContext: Equatable, Sendable {
             if followedByQualifier {
                 tail = .namePrefix(name, forPrint: forPrint)
             }
-            else if let name, constants.contains(name) || nullarySubroutines.contains(name) {
-                tail = .operand
+            else if let name, let isNullary = packagePrototypes[name] {
+                tail = isNullary ? .operand : .argumentTakingSubroutine
             }
             else if forPrint, let last = word.last, (48...57).contains(last) {
                 tail = .bareHandle
@@ -851,7 +897,20 @@ struct PerlCodeContext: Equatable, Sendable {
             || word.elementsEqual("state".utf8):
             break
         case .useKeyword where word.elementsEqual("constant".utf8):
-            tail = .constantKeyword
+            if constantImports.count < 4096 {
+                constantImports.append(
+                    ConstantImport(
+                        package: currentPackage,
+                        braceDepth: braceDepth,
+                        parenthesisDepth: parenthesisDepth,
+                        bracketDepth: bracketDepth
+                    )
+                )
+                tail = .constantKeyword
+            }
+            else {
+                tail = .other
+            }
         case _
         where (tail == .useKeyword || tail == .noKeyword)
             && (word.elementsEqual("feature".utf8) || word.elementsEqual("experimental".utf8)):
@@ -947,8 +1006,8 @@ struct PerlCodeContext: Equatable, Sendable {
                 let name = word.count <= 256 ? Name(word) : nil
                 tail = .namePrefix(name, forPrint: false)
             }
-            else if isBareShiftOperand(word) {
-                tail = .operand
+            else if let isNullary = bareNameHasEmptyPrototype(word) {
+                tail = isNullary ? .operand : .argumentTakingSubroutine
             }
             else if isPrintPrefix, let last = word.last, (48...57).contains(last) {
                 // 名称末尾的数字属于裸句柄，声明过的常量已在上方保留操作数身份。
