@@ -18,7 +18,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case coreQualifier
         case useKeyword
         case noKeyword
-        case featureImport(enables: Bool, hasArgument: Bool)
+        case featureImport(FeatureImport, hasExplicitArguments: Bool)
         case constantKeyword
         case constantHashKey
         case constantName(Name, acceptsComma: Bool)
@@ -71,6 +71,12 @@ struct PerlCodeContext: Equatable, Sendable {
         case package
         case lexical
         case alias
+    }
+
+    private enum FeatureImport: Equatable {
+        case enable
+        case disableFeatures
+        case disableExperimental
     }
 
     private struct PackageAlias: Equatable {
@@ -222,15 +228,20 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .other
             return
         }
-        if case .featureImport(let enables, _) = tail {
+        if case .featureImport(let action, _) = tail {
             if token?.kind == .string {
                 if Self.mentionsSignatures(in: bytes[start..<end], style: token?.nativeStyle) {
-                    selectSignatures(enables)
+                    selectSignatures(action == .enable)
                 }
-                tail = .featureImport(enables: enables, hasArgument: true)
+                tail = .featureImport(action, hasExplicitArguments: true)
                 return
             }
-            if first == 40 || first == 41 || first == 44 {
+            if first == 40 {
+                // 显式空列表会跳过 unimport；只有省略参数的 no feature 会重置功能集。
+                tail = .featureImport(action, hasExplicitArguments: true)
+                return
+            }
+            if first == 41 || first == 44 {
                 return
             }
         }
@@ -386,7 +397,7 @@ struct PerlCodeContext: Equatable, Sendable {
             if case .packageName(let name) = tail {
                 selectPackage(name)
             }
-            if tail == .featureImport(enables: false, hasArgument: false) {
+            if tail == .featureImport(.disableFeatures, hasExplicitArguments: false) {
                 selectSignatures(false)
             }
             if let subroutine = declaredSubroutine {
@@ -838,7 +849,14 @@ struct PerlCodeContext: Equatable, Sendable {
         case _
         where (tail == .useKeyword || tail == .noKeyword)
             && (word.elementsEqual("feature".utf8) || word.elementsEqual("experimental".utf8)):
-            tail = .featureImport(enables: tail == .useKeyword, hasArgument: false)
+            let action: FeatureImport
+            if tail == .useKeyword {
+                action = .enable
+            }
+            else {
+                action = word.elementsEqual("feature".utf8) ? .disableFeatures : .disableExperimental
+            }
+            tail = .featureImport(action, hasExplicitArguments: false)
         case _ where (tail == .constantKeyword || tail == .constantHashKey) && word.count <= 256:
             tail = .constantName(Name(word), acceptsComma: tail == .constantKeyword)
         case .packageKeyword:
