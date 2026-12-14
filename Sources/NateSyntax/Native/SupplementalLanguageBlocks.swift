@@ -51,6 +51,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     var depth: Int
     private var substitution: SubstitutionStage?
     private var pendingQuoteInHashSubscript: Bool?
+    private var pendingQuoteAllowsWord = true
     private var usesExtendedPerlDelimiters = false
 
     /// 业务作用：区分可跨物理行的语言专有词元，避免其内的普通注释、引号和关键词覆盖原类别。
@@ -89,6 +90,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - bytes: 当前扫描片段的原始 UTF-8。
     /// - start: 尚未被其他字面或注释占用的候选位置。
     /// - inHashSubscript: 当前候选位置是哈希下标的第一个有效词元时为真。
+    /// - expectsStaticQuote: 当前候选位置在功能或常量的静态实参中时为真。
     /// - usesExtendedPerlDelimiters: 当前 Perl 词法作用域已启用额外成对定界符时为真。
     /// 返回：匹配的语法及应消耗的开端字节长度，无法证明时继续普通词法。
     static func beginning(
@@ -96,6 +98,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         at start: Int,
         language: String,
         inHashSubscript: Bool = false,
+        expectsStaticQuote: Bool = false,
         usesExtendedPerlDelimiters: Bool = false
     ) -> (SupplementalLanguageBlock, Int)? {
         switch language {
@@ -168,6 +171,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 at: start,
                 language: language,
                 inHashSubscript: inHashSubscript,
+                expectsStaticQuote: expectsStaticQuote,
                 usesExtendedPerlDelimiters: usesExtendedPerlDelimiters
             )
         default:
@@ -188,7 +192,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
 
     /// 业务作用：区分跨行引用操作符的等待状态和正在扫描的字面正文。
     /// 参数说明: 无。
-    /// 返回：qw 仍未读到开启定界符时为真。
+    /// 返回：q、qq 或 qw 仍未读到开启定界符时为真。
     var awaitsPerlQuoteDelimiter: Bool {
         pendingQuoteInHashSubscript != nil
     }
@@ -270,7 +274,12 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                     depth = 0
                     break
                 }
-                guard let delimiter = Self.perlQuoteDelimiter(in: bytes, at: end, allowsWord: true)
+                guard
+                    let delimiter = Self.perlQuoteDelimiter(
+                        in: bytes,
+                        at: end,
+                        allowsWord: pendingQuoteAllowsWord
+                    )
                 else {
                     depth = 0
                     break
@@ -340,6 +349,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - start: 可用操作符的首字节。
     /// - language: 决定词法编号和引用形态的语言标识。
     /// - inHashSubscript: 当前候选位置是哈希下标的第一个有效词元时为真。
+    /// - expectsStaticQuote: 当前候选位置在功能或常量的静态实参中时为真。
     /// - usesExtendedPerlDelimiters: 当前 Perl 词法作用域已启用额外成对定界符时为真。
     /// 返回：已确认的引用状态与开端长度，普通标识符仍由通用词法处理。
     private static func quotedOperator(
@@ -347,6 +357,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         at start: Int,
         language: String,
         inHashSubscript: Bool,
+        expectsStaticQuote: Bool,
         usesExtendedPerlDelimiters: Bool
     ) -> (Self, Int)? {
         let perlMatch = language == "perl" && bytes[start] == 109
@@ -382,7 +393,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         while delimiter < bytes.count, isSpace(bytes[delimiter]) {
             delimiter += 1
         }
-        if perlSubstitution || (perlQuote && number == 30),
+        if perlSubstitution || perlQuote,
             delimiter == bytes.count || (delimiter > operatorEnd && bytes[delimiter] == 35)
         {
             // 注释和空行可以分隔操作符与首个定界符，需等待后继片段确认其字面范围。
@@ -398,6 +409,8 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             }
             else {
                 block.pendingQuoteInHashSubscript = inHashSubscript
+                // 已确认的声明可以使用名称字符定界。普通未完成的 q 或 qq 遇到后继名称时恢复代码着色。
+                block.pendingQuoteAllowsWord = number == 30 || expectsStaticQuote
             }
             block.usesExtendedPerlDelimiters = usesExtendedPerlDelimiters
             return (block, operatorEnd - start)

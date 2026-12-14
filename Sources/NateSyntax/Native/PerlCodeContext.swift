@@ -193,6 +193,16 @@ struct PerlCodeContext: Equatable, Sendable {
             || tail == .statementEnd
     }
 
+    /// 业务作用：让处在静态实参位置的跨行引用接受 Perl 的名称字符定界符。
+    /// 参数说明: 无。
+    /// 返回：当前正在读取功能参数或常量名时为真。
+    var expectsStaticQuote: Bool {
+        switch tail {
+        case .featureImport, .constantKeyword, .constantHashKey: return true
+        default: return false
+        }
+    }
+
     /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。
     /// 参数说明: 无。
     /// 返回：最近词元是打印命令或该命令的首个左圆括号时为真。

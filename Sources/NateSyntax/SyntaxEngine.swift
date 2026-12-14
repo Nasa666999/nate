@@ -202,6 +202,7 @@ public enum SyntaxEngine {
                     at: i,
                     language: language.id,
                     inHashSubscript: perlContext?.expectsHashSubscriptKey == true,
+                    expectsStaticQuote: perlContext?.expectsStaticQuote == true,
                     usesExtendedPerlDelimiters: perlContext?.usesExtendedPerlDelimiters == true
                 )
             {
