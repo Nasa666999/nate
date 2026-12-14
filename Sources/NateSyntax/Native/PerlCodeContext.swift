@@ -146,6 +146,25 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
+    /// 业务作用：只在已识别的名称中把单引号解释为 Perl 的旧式包限定符。
+    /// 参数说明:
+    /// - bytes: 当前物理片段的原字节。
+    /// - index: 候选单引号的位置。
+    /// 返回：名称两段相连且当前语境允许包限定时为真。
+    func usesApostropheQualifier(in bytes: [UInt8], at index: Int) -> Bool {
+        guard index > 0, index + 1 < bytes.count, SyntaxEngine.isWord(bytes[index + 1]),
+            SyntaxEngine.isWord(bytes[index - 1]) || (48...57).contains(bytes[index - 1])
+        else {
+            return false
+        }
+        switch tail {
+        case .namePrefix, .subNamePrefix, .packageName, .indirectHandle, .operand:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// 业务作用：当尖括号左侧没有本行代码时，沿最后确认的词元区分续接左移与引用正文。
     /// 参数说明:
     /// - quoteSeparated: 引号与两个尖括号之间存在水平空白时为真。
@@ -160,8 +179,15 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - start: 当前词元的起点。
     /// - end: 当前词元的排他终点。
     /// - token: 已确认的呈现词元；没有独立样式的源码仍按原字节更新状态。
+    /// - nextIsApostropheQualifier: 当前原始名称后紧接可作旧式限定符的单引号。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
-    mutating func consume(in bytes: [UInt8], from start: Int, to end: Int, token: SyntaxToken?) {
+    mutating func consume(
+        in bytes: [UInt8],
+        from start: Int,
+        to end: Int,
+        token: SyntaxToken?,
+        nextIsApostropheQualifier: Bool
+    ) {
         let first = bytes[start]
         if token?.kind == .comment {
             if tail == .subPrototypeStart {
@@ -220,22 +246,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 return
             }
             if first == 58, following == 58 {
-                switch tail {
-                case .operand: tail = .variableName
-                case .indirectHandle: tail = .fileHandleName
-                case .namePrefix(let name, let forPrint): tail = .qualifiedName(name, forPrint: forPrint)
-                case .printCommand, .printArguments:
-                    tail = .qualifiedName(Self.rootPackage, forPrint: true)
-                case .packageKeyword: tail = .packageQualifier(Self.rootPackage)
-                case .packageName(let name): tail = .packageQualifier(name)
-                case .coreName: tail = .coreQualifier
-                case .subKeyword: tail = .subQualifier(Self.rootPackage)
-                case .subNamePrefix(let prefix): tail = .subQualifier(prefix)
-                case .other, .statementStart, .statementEnd:
-                    tail = .qualifiedName(Self.rootPackage, forPrint: false)
-                default:
-                    tail = .qualifiedName(nil, forPrint: false)
-                }
+                consumeQualifier()
                 return
             }
             if first == 45, following == 62 {
@@ -266,6 +277,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case 37:
             // 已有左操作数时，百分号开启右侧表达式，不能占用下一行引用的名称。
             tail = continuesShift(quoteSeparated: true) ? .other : .variableName
+        case 39:
+            consumeQualifier()
         case 64:
             tail = .variableName
         case 40:
@@ -444,9 +457,32 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             consumeWord(
                 bytes[start..<end],
-                attachedToPrefix: start > 0 && [36, 37, 38, 58, 62, 64].contains(bytes[start - 1]),
-                followedByQualifier: end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
+                attachedToPrefix: start > 0 && [36, 37, 38, 39, 58, 62, 64].contains(bytes[start - 1]),
+                followedByQualifier: nextIsApostropheQualifier
+                    || end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
             )
+        }
+    }
+
+    /// 业务作用：让双冒号和已确认的旧式单引号按同一包名规则传播语境。
+    /// 参数说明: 无。
+    /// 返回：更新下一名称的限定、变量、句柄或声明身份。
+    private mutating func consumeQualifier() {
+        switch tail {
+        case .operand: tail = .variableName
+        case .indirectHandle: tail = .fileHandleName
+        case .namePrefix(let name, let forPrint): tail = .qualifiedName(name, forPrint: forPrint)
+        case .printCommand, .printArguments:
+            tail = .qualifiedName(Self.rootPackage, forPrint: true)
+        case .packageKeyword: tail = .packageQualifier(Self.rootPackage)
+        case .packageName(let name): tail = .packageQualifier(name)
+        case .coreName: tail = .coreQualifier
+        case .subKeyword: tail = .subQualifier(Self.rootPackage)
+        case .subNamePrefix(let prefix): tail = .subQualifier(prefix)
+        case .other, .statementStart, .statementEnd:
+            tail = .qualifiedName(Self.rootPackage, forPrint: false)
+        default:
+            tail = .qualifiedName(nil, forPrint: false)
         }
     }
 

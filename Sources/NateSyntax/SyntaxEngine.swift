@@ -113,13 +113,20 @@ public enum SyntaxEngine {
                 nextPerlDeadlineCheck = i + 4096
             }
             let start = i
+            var nextIsApostropheQualifier = false
             defer {
                 if i > start, perlContext != nil {
                     let token = result.last.flatMap { candidate in
                         candidate.range.lower == base + start && candidate.range.upper == base + i
                             ? candidate : nil
                     }
-                    perlContext?.consume(in: bytes, from: start, to: i, token: token)
+                    perlContext?.consume(
+                        in: bytes,
+                        from: start,
+                        to: i,
+                        token: token,
+                        nextIsApostropheQualifier: nextIsApostropheQualifier
+                    )
                 }
             }
             if language.id == "php",
@@ -248,6 +255,9 @@ public enum SyntaxEngine {
                 emit(i, literal.end, .string, style: "coffeescript:6")
                 i = literal.end
             }
+            else if bytes[i] == 39, perlContext?.usesApostropheQualifier(in: bytes, at: i) == true {
+                i += 1
+            }
             else if bytes[i] == 34 || bytes[i] == 39 || bytes[i] == 96 {
                 let quote = bytes[i]
                 i += 1
@@ -281,6 +291,10 @@ public enum SyntaxEngine {
                     i += 1
                 }
                 let word = String(decoding: bytes[start..<i], as: UTF8.self)
+                if perlContext != nil, i + 1 < bytes.count, bytes[i] == 39, isWord(bytes[i + 1]) {
+                    // 内置命令和引用操作符后的单引号仍可开启字面值，用户配色词表不改变此判断。
+                    nextIsApostropheQualifier = !language.keywords.contains(word)
+                }
                 if keywords.contains(word) || keywords.contains(word.lowercased()) {
                     emit(start, i, .keyword)
                 }
