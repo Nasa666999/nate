@@ -258,6 +258,9 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         // Perl 的井号紧接引用操作符时才是分隔符。中间有空白时由行注释规则接手。
         let perlHash = language == "perl" && marker == 35 && delimiter == operatorEnd
         let perlComma = language == "perl" && marker == 44
+        let perlWordListDelimiter =
+            language == "perl" && bytes[start] == 113 && suffix == 119 && delimiter > operatorEnd
+            && NativeBasicCharacters.isIdentifier(marker)
         let markerText: String
         if perlSubstitution {
             guard marker != 35 || perlHash,
@@ -273,7 +276,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         }
         else {
             guard
-                paired != nil || perlHash || perlComma
+                paired != nil || perlHash || perlComma || perlWordListDelimiter
                     || [33, 34, 39, 47, 58, 64, 96, 124, 126].contains(marker)
             else {
                 return nil

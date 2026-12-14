@@ -126,7 +126,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private enum ConstantElement: Equatable {
         case start
         case scalar
-        case expanded(wasKey: Bool, keyCount: Int, exceededBudget: Bool, continuesWords: Bool)
+        case expanded(wasKey: Bool, keyCount: Int, exceededBudget: Bool, openWordDelimiter: UInt8?)
     }
 
     private struct ConstantImport: Equatable {
@@ -296,6 +296,13 @@ struct PerlCodeContext: Equatable, Sendable {
                 return
             }
         }
+        // 单独的一元加号不改变静态键、列表或哈希引用的含义。
+        if first == 43, end == start + 1,
+            tail == .constantKeyword
+                || constantListIndex.map({ constantHashes[$0].elements.last == .start }) == true
+        {
+            return
+        }
         if !constantHashes.isEmpty,
             consumeConstantListToken(
                 in: bytes,
@@ -411,7 +418,7 @@ struct PerlCodeContext: Equatable, Sendable {
                     wasKey: constantHashes[hash].expectsKey,
                     keyCount: constantHashes[hash].keys.count,
                     exceededBudget: constantHashes[hash].keyBudgetExceeded,
-                    continuesWords: false
+                    openWordDelimiter: nil
                 )
                 constantHashes[hash].elements.append(.start)
                 parenthesisDepth += 1
@@ -833,27 +840,39 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         let level = constantHashes[hash].elements.count - 1
         if token?.nativeStyle == 30 {
-            if case .expanded(let wasKey, let keyCount, let exceededBudget, continuesWords: true) = element {
-                consumeConstantWords(bytes[start..<(literalContinues ? end : end - 1)], at: hash)
+            if case .expanded(let wasKey, let keyCount, let exceededBudget, let delimiter?) = element {
+                consumeConstantWords(
+                    bytes[start..<(literalContinues ? end : end - 1)],
+                    delimiter: delimiter,
+                    at: hash
+                )
                 constantHashes[hash].elements[level] = .expanded(
                     wasKey: wasKey,
                     keyCount: keyCount,
                     exceededBudget: exceededBudget,
-                    continuesWords: literalContinues
+                    openWordDelimiter: literalContinues ? delimiter : nil
                 )
                 return true
             }
             if element == .start, bytes[start..<end].starts(with: "qw".utf8) {
-                let value = bytes[(start + 2)..<end].drop {
+                let quoted = bytes[(start + 2)..<end].drop {
                     $0 == 32 || $0 == 9
-                }.dropFirst()
+                }
+                guard let delimiter = quoted.first else {
+                    return false
+                }
+                let value = quoted.dropFirst()
                 constantHashes[hash].elements[level] = .expanded(
                     wasKey: constantHashes[hash].expectsKey,
                     keyCount: constantHashes[hash].keys.count,
                     exceededBudget: constantHashes[hash].keyBudgetExceeded,
-                    continuesWords: literalContinues
+                    openWordDelimiter: literalContinues ? delimiter : nil
                 )
-                consumeConstantWords(literalContinues ? value : value.dropLast(), at: hash)
+                consumeConstantWords(
+                    literalContinues ? value : value.dropLast(),
+                    delimiter: delimiter,
+                    at: hash
+                )
                 return true
             }
         }
@@ -875,21 +894,51 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：逐个展开 qw 中的原始词条，使词组的元素数而非词元数决定下一个键。
     /// 参数说明:
     /// - value: 已去掉实际分隔符的字面词组。
+    /// - delimiter: 当前词组的开启分隔符，字母等名称字符可能在词条内转义出现。
     /// - hash: 当前常量哈希下标。
     /// 返回：确认可用的字面键并推进键值位置。
-    private mutating func consumeConstantWords(_ value: ArraySlice<UInt8>, at hash: Int) {
+    private mutating func consumeConstantWords(_ value: ArraySlice<UInt8>, delimiter: UInt8, at hash: Int) {
         for word in value.split(whereSeparator: NativeBasicCharacters.isSpace) {
-            if constantHashes[hash].expectsKey,
-                let first = word.first, SyntaxEngine.isWord(first), word.count <= 256,
-                word.allSatisfy({
-                    SyntaxEngine.isWord($0) || (48...57).contains($0)
-                })
-            {
-                collectConstantKey(Name(word), at: hash)
+            if constantHashes[hash].expectsKey, let name = constantWordName(word, delimiter: delimiter) {
+                collectConstantKey(name, at: hash)
             }
             constantHashes[hash].expectsKey.toggle()
         }
         tail = .operand
+    }
+
+    /// 业务作用：确认 qw 的单个静态常量键，并解释作为名称一部分的转义分隔符。
+    /// 参数说明:
+    /// - word: 单个尚未去除转义的词条。
+    /// - delimiter: 词组的开启分隔符。
+    /// 返回：符合名称约束的原字节，其它词条只参与键值位置计数。
+    private func constantWordName(_ word: ArraySlice<UInt8>, delimiter: UInt8) -> Name? {
+        if !word.contains(92) {
+            guard word.count <= 256, let first = word.first, SyntaxEngine.isWord(first),
+                word.allSatisfy({ SyntaxEngine.isWord($0) || (48...57).contains($0) })
+            else {
+                return nil
+            }
+            return Name(word)
+        }
+        guard word.count <= 512, NativeBasicCharacters.isIdentifier(delimiter) else {
+            return nil
+        }
+        var name: Name = []
+        var index = word.startIndex
+        while index < word.endIndex {
+            if word[index] == 92, index + 1 < word.endIndex, word[index + 1] == delimiter {
+                index += 1
+            }
+            let byte = word[index]
+            guard name.count < 256, SyntaxEngine.isWord(byte) || (!name.isEmpty && (48...57).contains(byte))
+            else {
+                return nil
+            }
+            name.append(byte)
+            index += 1
+        }
+        return name
     }
 
     /// 业务作用：结束当前列表项，只让尚未展开的标量占用一个键值位置。
