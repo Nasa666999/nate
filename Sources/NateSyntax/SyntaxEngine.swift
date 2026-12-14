@@ -345,6 +345,11 @@ public enum SyntaxEngine {
                 state.diagnostic = perlDeadlineMessage
                 return []
             }
+            // 未登记的包符号可能改变后续的左移或正文判定，超过容量时统一拒绝发布。
+            guard !perlContext.packagePrototypeBudgetExceeded else {
+                state.diagnostic = "Perl 包原型超出词法状态容量，未发布部分样式。"
+                return []
+            }
             state.perlCodeContext = perlContext
         }
         return result
