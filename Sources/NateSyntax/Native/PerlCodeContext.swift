@@ -99,15 +99,13 @@ struct PerlCodeContext: Equatable, Sendable {
 
         static let unknown = Self(last: FeatureScalar(features: [], isTruthy: nil))
 
-        /// 业务作用：按实参的列表顺序合并功能名，保留最后的标量供短路判断。
+        /// 业务作用：按列表语境合并实参，同时保留逗号表达式在标量语境中的最终值。
         /// 参数说明:
         /// - value: 紧接当前列表的静态值或未知表达式。
-        /// 返回：追加可确认的功能名，空列表保持此前的末项。
+        /// 返回：列表保留全部已知功能名，右端空列表在标量语境中产生未定义值。
         mutating func append(_ value: Self) {
             features.formUnion(value.features)
-            if let last = value.last {
-                self.last = last
-            }
+            last = value.last
         }
     }
 
@@ -879,7 +877,10 @@ struct PerlCodeContext: Equatable, Sendable {
             let value = featureValue(in: literal, style: token?.nativeStyle, quote: quote)
             if token?.nativeStyle == 30, let quote {
                 var list = declaration.wordList ?? FeatureValue()
-                list.append(value)
+                // 跨行词组仍是一个实参，空白片段不是逗号后的空列表，不能抹掉前一行的末词。
+                if value.last != nil {
+                    list.append(value)
+                }
                 if !quote.endsLiteral {
                     declaration.wordList = list
                     return true
