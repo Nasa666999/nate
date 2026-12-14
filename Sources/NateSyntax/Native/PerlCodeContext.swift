@@ -1213,13 +1213,14 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         var code = 0
         var digits = 0
-        var needsDigit = true
+        var previousWasUnderscore = false
         let limit = radix == 16 ? 2 : 3
         // 字面长度已经有界。按数值限制累积，可接受零填充且不会发生整数溢出。
         while index < value.endIndex, braced || digits < limit {
             let byte = value[index]
-            if braced, byte == 95, !needsDigit {
-                needsDigit = true
+            if braced, byte == 95, !previousWasUnderscore {
+                // 单个下划线可出现在数位之间或两端；连续下划线不能按完整数值解释。
+                previousWasUnderscore = true
                 index += 1
                 continue
             }
@@ -1230,11 +1231,11 @@ struct PerlCodeContext: Equatable, Sendable {
             guard code <= Int(UInt8.max) else {
                 return nil
             }
-            needsDigit = false
+            previousWasUnderscore = false
             digits += 1
             index += 1
         }
-        guard !needsDigit else {
+        guard digits > 0 else {
             return nil
         }
         if braced {
