@@ -24,6 +24,7 @@ public enum SyntaxEngine {
     /// - base: 原始正文字节起点。
     /// - language: 固定语言定义。
     /// - keywords: 与该定义一同建立的关键字集合。
+    /// - perlGrammarKeywords: 随包的 Perl 关键字集合，用于区分限定符和字面引号。
     /// - state: 本流程独立词法状态。
     /// - deadline: 跨行字符串与 Perl 词法采用的共同截止。
     /// - allowsCoffeeInterpolation: 允许在外层字符串内单独扫描插值；表达式内部禁用重复进入。
@@ -33,6 +34,7 @@ public enum SyntaxEngine {
         base: Int,
         language: LanguageDefinition,
         keywords: Set<String>,
+        perlGrammarKeywords: Set<String>? = nil,
         state: inout SyntaxState,
         deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(5)),
         allowsCoffeeInterpolation: Bool = true
@@ -304,7 +306,7 @@ public enum SyntaxEngine {
                     // 确认过的名称语境优先，独立内置命令后的单引号仍可开启实际字面值。
                     nextIsApostropheQualifier =
                         perlContext.expectsQualifiedNameComponent(separated: separated)
-                        || !keywords.contains(word)
+                        || !(perlGrammarKeywords ?? keywords).contains(word)
                 }
                 if keywords.contains(word) || keywords.contains(word.lowercased()) {
                     emit(start, i, .keyword)

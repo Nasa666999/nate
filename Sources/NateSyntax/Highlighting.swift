@@ -183,6 +183,7 @@ public struct SyntaxState: Sendable, Equatable {
 public struct SyntaxScanner: Sendable {
     let language: LanguageDefinition
     let keywords: Set<String>
+    let perlGrammarKeywords: Set<String>?
     let secondaryKeywords: Set<String>
     let globalClasses: Set<String>
     let documentationKeywords: Set<String>
@@ -254,6 +255,7 @@ public struct SyntaxScanner: Sendable {
         deadline: ContinuousClock.Instant? = nil
     ) {
         self.language = language
+        perlGrammarKeywords = language.perlGrammarKeywords.map { Set($0) }
         self.deadline = min(deadline ?? .now.advanced(by: .seconds(5)), .now.advanced(by: .seconds(5)))
         if language.id == "rust" {
             rustResource = RustLexing.ruleIdentity(language: language, deadline: self.deadline)
@@ -475,6 +477,7 @@ public struct SyntaxScanner: Sendable {
             base: base,
             language: language,
             keywords: keywords,
+            perlGrammarKeywords: perlGrammarKeywords,
             state: &state,
             deadline: deadline
         )

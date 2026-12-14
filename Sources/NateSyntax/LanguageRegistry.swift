@@ -10,6 +10,7 @@ public struct LanguageDefinition: Codable, Sendable, Identifiable {
     public var blockEnd: String
     public var keywords: [String]
     public var keywordGroups: [String: [String]]?
+    var perlGrammarKeywords: [String]? = nil
     var identifierRules: UnicodeIdentifierRules?
     var terminalStyles: [String: LanguageTokenStyle]?
     var lexicalStyles: [String: LanguageTokenStyle]?
@@ -17,7 +18,7 @@ public struct LanguageDefinition: Codable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, extensions, lineComment, blockStart, blockEnd, keywords, keywordGroups
-        case identifierRules, terminalStyles, lexicalStyles
+        case identifierRules, terminalStyles, lexicalStyles, perlGrammarKeywords
     }
 
     /// 业务作用：按内置语言身份选择共享 C 词法与折叠规则，避免把仅有相似括号的语言误归入同一语法。
@@ -97,6 +98,10 @@ public struct LanguageRegistry: Sendable {
             [LanguageDefinition].self,
             from: Data(contentsOf: directory.appendingPathComponent("registry.json"))
         )
+        if let perl = loaded.firstIndex(where: { $0.id == "perl" }) {
+            // 自定义着色词可能与包名重合，语法判断使用加载时的随包词表。
+            loaded[perl].perlGrammarKeywords = loaded[perl].keywords
+        }
         Self.prepareEmbeddedScripts(in: &loaded)
         if let jsp = loaded.firstIndex(where: { $0.id == "jsp" }),
             let java = loaded.first(where: { $0.id == "java" })
