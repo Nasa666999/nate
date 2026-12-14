@@ -716,10 +716,8 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             else {
                 let previous = packagePrototype(named: name)
-                // 显式前置原型可更新尚未定义的声明。已经生效的定义只由新的完整定义替换。
-                if isDefinition || previous == nil
-                    || (previous?.isDefined == false && subroutine.prototype != .unspecified)
-                {
+                // 尚未定义的包子程序采用最新的前置声明，无原型声明也可清除先前的显式原型。
+                if isDefinition || previous?.isDefined != true {
                     publishPackagePrototype(
                         SubroutinePrototype(
                             isNullary: subroutine.prototype == .empty,
