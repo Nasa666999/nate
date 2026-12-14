@@ -205,7 +205,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
 
     /// 业务作用：区分跨行引用操作符的等待状态和正在扫描的字面正文。
     /// 参数说明: 无。
-    /// 返回：q、qq 或 qw 仍未读到开启定界符时为真。
+    /// 返回：q、qq、qw、m 或 qr 仍未读到开启定界符时为真。
     var awaitsPerlQuoteDelimiter: Bool {
         pendingQuoteInHashSubscript != nil
     }
@@ -333,9 +333,15 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                     {
                         end += 1
                     }
-                    // 匹配修饰符与闭合定界符共同构成左操作数，续行移位需要看到完整匹配。
-                    if style == "perl:17" || substitution == .replacement {
-                        let modifiers = substitution == .replacement ? "msixpodualngcer" : "msixpodualngc"
+                    // 正则修饰符与模式共同构成左操作数。qr 不接受匹配的 g、c 或替换的 e、r。
+                    if style == "perl:17" || style == "perl:29" || substitution == .replacement {
+                        let modifiers: String
+                        if substitution == .replacement {
+                            modifiers = "msixpodualngcer"
+                        }
+                        else {
+                            modifiers = style == "perl:29" ? "msixpodualn" : "msixpodualngc"
+                        }
                         while end < bytes.count, modifiers.utf8.contains(bytes[end]) {
                             end += 1
                         }
@@ -408,7 +414,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         while delimiter < bytes.count, isSpace(bytes[delimiter]) {
             delimiter += 1
         }
-        if perlSubstitution || perlQuote,
+        if usesPerlDelimiter,
             delimiter == bytes.count || (delimiter > operatorEnd && bytes[delimiter] == 35)
         {
             // 注释和空行可以分隔操作符与首个定界符，需等待后继片段确认其字面范围。
@@ -425,7 +431,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             else {
                 block.pendingQuoteInHashSubscript = inHashSubscript
                 // 已确认的声明可以使用名称字符定界。普通未完成的 q 或 qq 遇到后继名称时恢复代码着色。
-                block.pendingQuoteAllowsWord = number == 30 || expectsStaticQuote
+                block.pendingQuoteAllowsWord = perlRegex || number == 30 || expectsStaticQuote
             }
             block.usesExtendedPerlDelimiters = usesExtendedPerlDelimiters
             return (block, operatorEnd - start)
