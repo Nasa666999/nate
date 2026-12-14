@@ -20,7 +20,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case coreQualifier
         case useKeyword
         case noKeyword
-        case featureImport(FeatureImport, hasExplicitArguments: Bool)
+        case featureImport(FeatureImport)
         case constantKeyword
         case constantHashKey
         case constantName(Name)
@@ -75,7 +75,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case alias
     }
 
-    private enum FeatureImport: Equatable {
+    private enum FeatureImportAction: Equatable {
         case enable
         case disableFeatures
         case disableExperimental
@@ -87,6 +87,102 @@ struct PerlCodeContext: Equatable, Sendable {
         static let signatures = Self(rawValue: 1 << 0)
         static let extraPairedDelimiters = Self(rawValue: 1 << 1)
         static let all: Self = [.signatures, .extraPairedDelimiters]
+    }
+
+    private struct FeatureScalar: Equatable {
+        let features: Features
+        let isTruthy: Bool?
+    }
+
+    private struct FeatureValue: Equatable {
+        var features: Features = []
+        var last: FeatureScalar?
+
+        static let unknown = Self(last: FeatureScalar(features: [], isTruthy: nil))
+
+        /// 业务作用：按实参的列表顺序合并功能名，保留最后的标量供短路判断。
+        /// 参数说明:
+        /// - value: 紧接当前列表的静态值或未知表达式。
+        /// 返回：追加可确认的功能名，空列表保持此前的末项。
+        mutating func append(_ value: Self) {
+            features.formUnion(value.features)
+            if let last = value.last {
+                self.last = last
+            }
+        }
+    }
+
+    private struct FeatureArguments: Equatable {
+        enum Operand: Equatable {
+            case empty
+            case value(FeatureValue)
+            case replaceWithRight
+            case keepLeft(FeatureValue)
+            case unknown
+        }
+
+        var previous = FeatureValue()
+        var operand: Operand = .empty
+        var hasLogicalOperator = false
+
+        /// 业务作用：取得列表位置已确认的实参，尚未完成的表达式不会提供功能名。
+        /// 参数说明: 无。
+        /// 返回：直接列表的功能名及实际末项，未知表达式只保留其存在。
+        var value: FeatureValue {
+            var value = previous
+            switch operand {
+            case .value(let current):
+                value.append(current)
+            case .empty:
+                break
+            default:
+                value.append(.unknown)
+            }
+            return value
+        }
+
+        /// 业务作用：把一个静态值交给当前列表项或已确认的短路选择。
+        /// 参数说明:
+        /// - value: 已消费完毕的字面或分组。
+        /// 返回：记录实际参与导入的值。
+        mutating func receive(_ value: FeatureValue) {
+            switch operand {
+            case .empty, .replaceWithRight:
+                operand = .value(value)
+            case .keepLeft(let left):
+                operand = .value(left)
+            default:
+                operand = .unknown
+            }
+        }
+
+        /// 业务作用：仅在短路条件可以静态确认时选择有效参数。
+        /// 参数说明:
+        /// - isAnd: 逻辑与为真，逻辑或为假。
+        /// 返回：等待右侧值；未知条件及未分组的复合运算保持未知。
+        mutating func beginLogical(_ isAnd: Bool) {
+            guard !hasLogicalOperator, case .value(let left) = operand,
+                let isTruthy = left.last == nil ? false : left.last?.isTruthy
+            else {
+                operand = .unknown
+                return
+            }
+            hasLogicalOperator = true
+            if isTruthy == isAnd {
+                operand = .replaceWithRight
+            }
+            else {
+                // 逻辑左操作数在标量语境中读取；短路返回时只保留它的最后一个值。
+                operand = .keepLeft(FeatureValue(features: left.last?.features ?? [], last: left.last))
+            }
+        }
+    }
+
+    private struct FeatureImport: Equatable {
+        let action: FeatureImportAction
+        var arguments = [FeatureArguments()]
+        var wordList: FeatureValue?
+        var hasExplicitArguments = false
     }
 
     private struct PackageAlias: Equatable {
@@ -201,6 +297,16 @@ struct PerlCodeContext: Equatable, Sendable {
         case .featureImport, .constantKeyword, .constantHashKey: return true
         default: return false
         }
+    }
+
+    /// 业务作用：让功能实参识别器一次读取完整的短路运算符。
+    /// 参数说明: 无。
+    /// 返回：正在读取功能声明时为真。
+    var isReadingFeatureArguments: Bool {
+        if case .featureImport = tail {
+            return true
+        }
+        return false
     }
 
     /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。
@@ -377,26 +483,23 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .other
             return
         }
-        if case .featureImport(let action, _) = tail {
-            if token?.kind == .string {
-                let mentioned = Self.literalFeatures(
-                    in: bytes[start..<end],
-                    style: token?.nativeStyle,
-                    quote: perlQuote
-                )
-                selectFeatures(
-                    action == .enable ? features.union(mentioned) : features.subtracting(mentioned)
-                )
-                tail = .featureImport(action, hasExplicitArguments: true)
+        if case .featureImport(var declaration) = tail {
+            if token == nil, first == 59 || first == 125 {
+                // 只有实参边界确认后，功能切换才影响同一行的后续词元。
+                finishFeatureImport(declaration)
+                tail = .other
+            }
+            else if Self.consumeFeatureArgument(
+                in: bytes[start..<end],
+                token: token,
+                quote: perlQuote,
+                declaration: &declaration
+            ) {
+                tail = .featureImport(declaration)
                 return
             }
-            if first == 40 {
-                // 显式空列表会跳过 unimport；只有省略参数的 no feature 会重置功能集。
-                tail = .featureImport(action, hasExplicitArguments: true)
-                return
-            }
-            if first == 41 || first == 44 {
-                return
+            else {
+                tail = .other
             }
         }
         if case .packageName = tail,
@@ -569,9 +672,6 @@ struct PerlCodeContext: Equatable, Sendable {
             if case .packageName(let name) = tail {
                 selectPackage(name)
             }
-            if tail == .featureImport(.disableFeatures, hasExplicitArguments: false) {
-                selectFeatures([])
-            }
             if let subroutine = declaredSubroutine {
                 registerPrototype(of: subroutine, isDefinition: false)
             }
@@ -719,6 +819,84 @@ struct PerlCodeContext: Equatable, Sendable {
         if preserveScope() {
             currentPackage = name
         }
+    }
+
+    /// 业务作用：在功能声明闭合后按实际静态实参更新当前词法作用域。
+    /// 参数说明:
+    /// - declaration: 尚未影响代码着色的功能声明。
+    /// 返回：启用或关闭确认的功能，省略参数的 no feature 恢复默认集。
+    private mutating func finishFeatureImport(_ declaration: FeatureImport) {
+        guard declaration.arguments.count == 1, declaration.wordList == nil else {
+            return
+        }
+        if declaration.action == .disableFeatures, !declaration.hasExplicitArguments {
+            selectFeatures([])
+            return
+        }
+        let mentioned = declaration.arguments[0].value.features
+        selectFeatures(
+            declaration.action == .enable ? features.union(mentioned) : features.subtracting(mentioned)
+        )
+    }
+
+    /// 业务作用：保留尚未到达列表边界的功能实参，按嵌套分组和短路运算确定有效值。
+    /// 参数说明:
+    /// - literal: 当前词元原字节。
+    /// - token: 词法确认的词元。
+    /// - quote: 引用型词元的实际定界信息。
+    /// - declaration: 当前仍需确认的功能参数。
+    /// 返回：仍能继续读取功能参数时为真；其它结构交回普通代码语境。
+    private static func consumeFeatureArgument(
+        in literal: ArraySlice<UInt8>,
+        token: SyntaxToken?,
+        quote: PerlQuotedFragment?,
+        declaration: inout FeatureImport
+    ) -> Bool {
+        let level = declaration.arguments.count - 1
+        declaration.hasExplicitArguments = true
+        if token?.kind == .string {
+            let value = featureValue(in: literal, style: token?.nativeStyle, quote: quote)
+            if token?.nativeStyle == 30, let quote {
+                var list = declaration.wordList ?? FeatureValue()
+                list.append(value)
+                if !quote.endsLiteral {
+                    declaration.wordList = list
+                    return true
+                }
+                declaration.wordList = nil
+                declaration.arguments[level].receive(list)
+            }
+            else {
+                declaration.arguments[level].receive(value)
+            }
+            return true
+        }
+        if literal.elementsEqual("&&".utf8) || literal.elementsEqual("||".utf8) {
+            declaration.arguments[level].beginLogical(literal.first == 38)
+            return true
+        }
+        switch literal.first {
+        case 40:
+            guard level < 64 else {
+                return false
+            }
+            declaration.arguments.append(FeatureArguments())
+        case 41:
+            guard level > 0 else {
+                return false
+            }
+            let group = declaration.arguments.removeLast().value
+            declaration.arguments[level - 1].receive(group)
+        case 44:
+            let previous = declaration.arguments[level].value
+            declaration.arguments[level] = FeatureArguments(previous: previous)
+        case 91, 123:
+            // 普通代码块或下标具有自己的语句边界，静态声明不能借用其中的词元。
+            return false
+        default:
+            declaration.arguments[level].operand = .unknown
+        }
+        return true
     }
 
     /// 业务作用：在当前词法块内更新影响子程序原型及替换定界符的语法开关。
@@ -1112,15 +1290,15 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - literal: 当前引号词元的原字节。
     /// - style: 词法样式编号，用来区分引号形式与词组列表。
     /// - quote: 确认后的引用正文和定界符；普通引号为空。
-    /// 返回：在字面容量内可静态确认的功能集。
-    private static func literalFeatures(
+    /// 返回：可静态确认的功能名及其末项标量。
+    private static func featureValue(
         in literal: ArraySlice<UInt8>,
         style: UInt8?,
         quote: PerlQuotedFragment?
-    ) -> Features {
+    ) -> FeatureValue {
         if style == 30, let quote {
             // 逐个读取词条，沿用物理行的统一预算。长列表中后面的有效功能名仍可生效。
-            var result: Features = []
+            var result = FeatureValue()
             var start = quote.body.lowerBound
             while start < quote.body.upperBound {
                 if isWhitespace(literal[start]) {
@@ -1133,30 +1311,42 @@ struct PerlCodeContext: Equatable, Sendable {
                 }
                 if end - start <= 1024 {
                     let decoded = quote.unescape(literal[start..<end])
-                    result.formUnion(namedFeatures(decoded[...]))
+                    result.append(featureValue(named: decoded[...]))
+                }
+                else {
+                    result.last = FeatureScalar(features: [], isTruthy: true)
                 }
                 start = end
             }
             return result
         }
-        guard (3...1024).contains(literal.count),
+        guard (2...1024).contains(literal.count),
             let value = quotedValue(in: literal, style: style, quote: quote)
         else {
-            return []
-        }
-        let direct = namedFeatures(value)
-        if !direct.isEmpty {
-            return direct
+            return .unknown
         }
         if style == 26, let quote {
             let decoded = quote.unescape(value)
-            return namedFeatures(decoded[...])
+            return featureValue(named: decoded[...])
+        }
+        if literal.first == 39 {
+            return featureValue(named: value)
         }
         guard literal.first == 34 || style == 27, let decoded = decodeFeatureEscapes(value, quote: quote)
         else {
-            return []
+            return .unknown
         }
-        return namedFeatures(decoded[...])
+        return featureValue(named: decoded[...])
+    }
+
+    /// 业务作用：根据已还原的 Perl 字面值识别功能名及标量真假。
+    /// 参数说明:
+    /// - name: 完整静态值的原字节。
+    /// 返回：该字面对应的功能及短路条件。
+    private static func featureValue(named name: ArraySlice<UInt8>) -> FeatureValue {
+        let mentioned = namedFeatures(name)
+        let isTruthy = !name.isEmpty && !name.elementsEqual("0".utf8)
+        return FeatureValue(features: mentioned, last: FeatureScalar(features: mentioned, isTruthy: isTruthy))
     }
 
     /// 业务作用：将双引号功能参数中的静态十六进制和八进制转义还原为名称字节。
@@ -1437,14 +1627,14 @@ struct PerlCodeContext: Equatable, Sendable {
         case _
         where (tail == .useKeyword || tail == .noKeyword)
             && (word.elementsEqual("feature".utf8) || word.elementsEqual("experimental".utf8)):
-            let action: FeatureImport
+            let action: FeatureImportAction
             if tail == .useKeyword {
                 action = .enable
             }
             else {
                 action = word.elementsEqual("feature".utf8) ? .disableFeatures : .disableExperimental
             }
-            tail = .featureImport(action, hasExplicitArguments: false)
+            tail = .featureImport(FeatureImport(action: action))
             acceptsModuleVersion = true
         case _ where (tail == .constantKeyword || tail == .constantHashKey) && word.count <= 256:
             tail = .constantName(Name(word))

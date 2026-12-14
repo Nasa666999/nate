@@ -362,7 +362,10 @@ public enum SyntaxEngine {
             }
             else {
                 if perlContext != nil, i + 1 < bytes.count,
-                    bytes[i] == bytes[i + 1] && [43, 45, 58].contains(bytes[i])
+                    bytes[i] == bytes[i + 1]
+                        && ([43, 45, 58].contains(bytes[i])
+                            || perlContext?.isReadingFeatureArguments == true
+                                && [38, 124].contains(bytes[i]))
                         || (bytes[i] == 45 || bytes[i] == 61) && bytes[i + 1] == 62
                 {
                     i += 2
