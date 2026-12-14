@@ -125,7 +125,8 @@ public enum SyntaxEngine {
                         from: start,
                         to: i,
                         token: token,
-                        nextIsApostropheQualifier: nextIsApostropheQualifier
+                        nextIsApostropheQualifier: nextIsApostropheQualifier,
+                        literalContinues: state.supplementalLanguageBlock != nil
                     )
                 }
             }

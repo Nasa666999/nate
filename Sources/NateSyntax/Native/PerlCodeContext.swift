@@ -117,6 +117,14 @@ struct PerlCodeContext: Equatable, Sendable {
         let parenthesisDepth: Int
         let bracketDepth: Int
         var expectsKey = true
+        var elements: [ConstantElement] = [.start]
+        var keys: [Name] = []
+    }
+
+    private enum ConstantElement: Equatable {
+        case start
+        case scalar
+        case expanded(wasKey: Bool, keyCount: Int, continuesWords: Bool)
     }
 
     private struct ConstantImport: Equatable {
@@ -140,6 +148,7 @@ struct PerlCodeContext: Equatable, Sendable {
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
     private var packagePrototypes: [Name: PackagePrototype] = [:]
     private var constantHashes: [ConstantHash] = []
+    private var constantHashKeyCount = 0
     private var constantImports: [ConstantImport] = []
     private var pendingConstantCount = 0
     private var lexicalSubroutines: [Name: LexicalBinding] = [:]
@@ -243,13 +252,15 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - end: 当前词元的排他终点。
     /// - token: 已确认的呈现词元；没有独立样式的源码仍按原字节更新状态。
     /// - nextIsApostropheQualifier: 当前原始名称后紧接可作旧式限定符的单引号。
+    /// - literalContinues: 当前字面词元尚未到达结束分隔符时为真。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
     mutating func consume(
         in bytes: [UInt8],
         from start: Int,
         to end: Int,
         token: SyntaxToken?,
-        nextIsApostropheQualifier: Bool
+        nextIsApostropheQualifier: Bool,
+        literalContinues: Bool
     ) {
         let first = bytes[start]
         if token?.kind == .comment {
@@ -258,7 +269,16 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             return
         }
-        if NativeBasicCharacters.isSpace(first) {
+        if NativeBasicCharacters.isSpace(first), token?.nativeStyle != 30 {
+            return
+        }
+        if consumeConstantListToken(
+            in: bytes,
+            from: start,
+            to: end,
+            token: token,
+            literalContinues: literalContinues
+        ) {
             return
         }
         if tail == .useKeyword,
@@ -357,6 +377,20 @@ struct PerlCodeContext: Equatable, Sendable {
         case 64:
             tail = .variableName
         case 40:
+            if let hash = constantListIndex, constantHashes[hash].elements.count < 4096,
+                constantHashes[hash].elements.last == .start
+            {
+                let level = constantHashes[hash].elements.count - 1
+                constantHashes[hash].elements[level] = .expanded(
+                    wasKey: constantHashes[hash].expectsKey,
+                    keyCount: constantHashes[hash].keys.count,
+                    continuesWords: false
+                )
+                constantHashes[hash].elements.append(.start)
+                parenthesisDepth += 1
+                tail = constantHashes[hash].expectsKey ? .constantHashKey : .other
+                return
+            }
             parenthesisDepth += 1
             if tail == .constantKeyword {
                 return
@@ -398,6 +432,13 @@ struct PerlCodeContext: Equatable, Sendable {
                 tail = tail == .printCommand ? .printArguments : .other
             }
         case 41:
+            if let hash = constantListIndex, constantHashes[hash].elements.count > 1 {
+                finishConstantListElement(at: hash)
+                constantHashes[hash].elements.removeLast()
+                parenthesisDepth -= 1
+                tail = .operand
+                return
+            }
             if let mark = markedParentheses.last, mark.depth == parenthesisDepth {
                 markedParentheses.removeLast()
                 if mark.readsPrototype, case .subName(var subroutine) = mark.closing {
@@ -485,7 +526,17 @@ struct PerlCodeContext: Equatable, Sendable {
                 registerPrototype(of: subroutine, isDefinition: false)
             }
             if constantHashes.last?.braceDepth == braceDepth {
-                constantHashes.removeLast()
+                let active = constantListIndex
+                if let active, constantHashes[active].elements.count == 1 {
+                    finishConstantListElement(at: active)
+                }
+                let hash = constantHashes.removeLast()
+                constantHashKeyCount -= hash.keys.count
+                if active != nil, hash.elements.count == 1 {
+                    for name in hash.keys {
+                        stageConstant(name)
+                    }
+                }
             }
             // 词法绑定随声明块退出，同名包子程序及外层词法子程序重新参与裸名称解析。
             if let scope = lexicalBindingScopes.last, scope.depth == braceDepth {
@@ -669,24 +720,132 @@ struct PerlCodeContext: Equatable, Sendable {
         lexicalSubroutines[name] = LexicalBinding(depth: depth, target: target)
     }
 
-    /// 业务作用：按常量参数列表的元素顺序确认键，嵌套值中的分隔符不会移动外层键值位置。
+    /// 业务作用：定位当前可展开的常量列表，跳过嵌套引用和普通实参。
+    /// 参数说明: 无。
+    /// 返回：当前活动哈希下标，无法归属时为空。
+    private var constantListIndex: Int? {
+        guard let hash = constantHashes.last, hash.braceDepth == braceDepth,
+            hash.parenthesisDepth + hash.elements.count - 1 == parenthesisDepth,
+            hash.bracketDepth == bracketDepth
+        else {
+            return nil
+        }
+        return constantHashes.count - 1
+    }
+
+    /// 业务作用：区分需要展开的字面词组和作为单一元素的表达式。
+    /// 参数说明:
+    /// - bytes: 当前物理片段的原字节。
+    /// - start: 词元的原字节起点。
+    /// - end: 词元的排他终点。
+    /// - token: 已确认的呈现词元。
+    /// - literalContinues: 当前 qw 字面仍延续到下一行时为真。
+    /// 返回：字面词组已处理时为真。
+    private mutating func consumeConstantListToken(
+        in bytes: [UInt8],
+        from start: Int,
+        to end: Int,
+        token: SyntaxToken?,
+        literalContinues: Bool
+    ) -> Bool {
+        guard let hash = constantListIndex, let element = constantHashes[hash].elements.last else {
+            return false
+        }
+        let first = bytes[start]
+        if token == nil,
+            first == 41 || first == 44 || first == 125
+                || first == 61 && end - start == 2 && bytes[start + 1] == 62
+                || first == 40 && element == .start
+        {
+            return false
+        }
+        let level = constantHashes[hash].elements.count - 1
+        if token?.nativeStyle == 30 {
+            if case .expanded(let wasKey, let keyCount, continuesWords: true) = element {
+                consumeConstantWords(bytes[start..<(literalContinues ? end : end - 1)], at: hash)
+                constantHashes[hash].elements[level] = .expanded(
+                    wasKey: wasKey,
+                    keyCount: keyCount,
+                    continuesWords: literalContinues
+                )
+                return true
+            }
+            if element == .start, bytes[start..<end].starts(with: "qw".utf8) {
+                let value = bytes[(start + 2)..<end].drop {
+                    $0 == 32 || $0 == 9
+                }.dropFirst()
+                constantHashes[hash].elements[level] = .expanded(
+                    wasKey: constantHashes[hash].expectsKey,
+                    keyCount: constantHashes[hash].keys.count,
+                    continuesWords: literalContinues
+                )
+                consumeConstantWords(literalContinues ? value : value.dropLast(), at: hash)
+                return true
+            }
+        }
+        if case .expanded(let wasKey, let keyCount, _) = element {
+            // 分组后继续求值时，整项是一个表达式，需撤回此前按独立列表推导的键值位置。
+            let removed = constantHashes[hash].keys.count - keyCount
+            constantHashes[hash].keys.removeLast(removed)
+            constantHashKeyCount -= removed
+            constantHashes[hash].expectsKey = wasKey
+        }
+        constantHashes[hash].elements[level] = .scalar
+        return false
+    }
+
+    /// 业务作用：逐个展开 qw 中的原始词条，使词组的元素数而非词元数决定下一个键。
+    /// 参数说明:
+    /// - value: 已去掉实际分隔符的字面词组。
+    /// - hash: 当前常量哈希下标。
+    /// 返回：确认可用的字面键并推进键值位置。
+    private mutating func consumeConstantWords(_ value: ArraySlice<UInt8>, at hash: Int) {
+        for word in value.split(whereSeparator: NativeBasicCharacters.isSpace) {
+            if constantHashes[hash].expectsKey, constantHashKeyCount < 4096,
+                let first = word.first, SyntaxEngine.isWord(first), word.count <= 256,
+                word.allSatisfy({
+                    SyntaxEngine.isWord($0) || (48...57).contains($0)
+                })
+            {
+                constantHashes[hash].keys.append(Name(word))
+                constantHashKeyCount += 1
+            }
+            constantHashes[hash].expectsKey.toggle()
+        }
+        tail = .operand
+    }
+
+    /// 业务作用：结束当前列表项，只让尚未展开的标量占用一个键值位置。
+    /// 参数说明:
+    /// - hash: 当前常量哈希下标。
+    /// 返回：补齐可确认的键，并准备接收同层的下一个元素。
+    private mutating func finishConstantListElement(at hash: Int) {
+        let level = constantHashes[hash].elements.count - 1
+        if constantHashes[hash].elements[level] == .scalar {
+            if constantHashes[hash].expectsKey, case .constantName(let name) = tail,
+                constantHashKeyCount < 4096
+            {
+                constantHashes[hash].keys.append(name)
+                constantHashKeyCount += 1
+            }
+            constantHashes[hash].expectsKey.toggle()
+        }
+        constantHashes[hash].elements[level] = .start
+    }
+
+    /// 业务作用：在当前容器中确认逗号跨过的常量键及后续参数语境。
     /// 参数说明: 无。
     /// 返回：记录已确认的名称，并进入当前位置对应的下一参数语境。
     private mutating func consumeConstantSeparator() {
+        if let hash = constantListIndex {
+            finishConstantListElement(at: hash)
+            tail = constantHashes[hash].expectsKey ? .constantHashKey : .other
+            return
+        }
         if case .constantName(let name) = tail {
             stageConstant(name)
         }
         tail = .other
-        if let hash = constantHashes.last, hash.braceDepth == braceDepth,
-            hash.parenthesisDepth == parenthesisDepth, hash.bracketDepth == bracketDepth
-        {
-            // 普通逗号和胖逗号都分隔列表元素。哈希由奇数位置的键和偶数位置的值组成。
-            let index = constantHashes.count - 1
-            constantHashes[index].expectsKey.toggle()
-            if constantHashes[index].expectsKey {
-                tail = .constantHashKey
-            }
-        }
     }
 
     /// 业务作用：保留已确认的常量名，值表达式仍使用导入前的包符号。
