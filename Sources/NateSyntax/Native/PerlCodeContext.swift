@@ -92,6 +92,11 @@ struct PerlCodeContext: Equatable, Sendable {
         case nonempty
     }
 
+    private struct PackagePrototype: Equatable {
+        let isNullary: Bool
+        let isDefined: Bool
+    }
+
     private enum LexicalTarget: Equatable {
         case prototype(Bool)
         case package(Name)
@@ -133,7 +138,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private var signaturesEnabled = false
     private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
-    private var packagePrototypes: [Name: Bool] = [:]
+    private var packagePrototypes: [Name: PackagePrototype] = [:]
     private var constantHashes: [ConstantHash] = []
     private var constantImports: [ConstantImport] = []
     private var pendingConstantCount = 0
@@ -476,6 +481,9 @@ struct PerlCodeContext: Equatable, Sendable {
         case 125:
             // Perl 允许省略块内最后一条语句的分号，先确认导入边界再退出包和词法作用域。
             finishConstantImport()
+            if let subroutine = declaredSubroutine {
+                registerPrototype(of: subroutine, isDefinition: false)
+            }
             if constantHashes.last?.braceDepth == braceDepth {
                 constantHashes.removeLast()
             }
@@ -621,10 +629,18 @@ struct PerlCodeContext: Equatable, Sendable {
                     setLexicalBinding(name, depth: depth, target: .prototype(subroutine.prototype == .empty))
                 }
             }
-            else if isDefinition || packagePrototypes[name] == nil {
-                // 常量和普通子程序共享同一包符号；完整定义替换旧原型，前置声明保留已有符号。
-                if packagePrototypes[name] != nil || packagePrototypes.count < 4096 {
-                    packagePrototypes[name] = subroutine.prototype == .empty
+            else {
+                let previous = packagePrototypes[name]
+                // 显式前置原型可更新尚未定义的声明。已经生效的定义只由新的完整定义替换。
+                if isDefinition || previous == nil
+                    || (previous?.isDefined == false && subroutine.prototype != .unspecified)
+                {
+                    if previous != nil || packagePrototypes.count < 4096 {
+                        packagePrototypes[name] = PackagePrototype(
+                            isNullary: subroutine.prototype == .empty,
+                            isDefined: isDefinition
+                        )
+                    }
                 }
             }
         }
@@ -701,7 +717,7 @@ struct PerlCodeContext: Equatable, Sendable {
         // 只有完整导入能替换旧子程序。值表达式里的调用在此前使用原符号。
         for name in declaration.names {
             if packagePrototypes[name] != nil || packagePrototypes.count < 4096 {
-                packagePrototypes[name] = true
+                packagePrototypes[name] = PackagePrototype(isNullary: true, isDefined: true)
             }
         }
     }
@@ -848,7 +864,7 @@ struct PerlCodeContext: Equatable, Sendable {
             case .prototype(let isNullary):
                 return isNullary
             case .package(let name):
-                return packagePrototypes[name]
+                return packagePrototypes[name]?.isNullary
             }
         }
         guard !packagePrototypes.isEmpty,
@@ -856,7 +872,7 @@ struct PerlCodeContext: Equatable, Sendable {
         else {
             return nil
         }
-        return packagePrototypes[name]
+        return packagePrototypes[name]?.isNullary
     }
 
     /// 业务作用：解析未限定的子程序声明，保留已有词法前置声明或包别名的归属。
@@ -910,7 +926,7 @@ struct PerlCodeContext: Equatable, Sendable {
             if followedByQualifier {
                 tail = .namePrefix(name, forPrint: forPrint)
             }
-            else if let name, let isNullary = packagePrototypes[name] {
+            else if let name, let isNullary = packagePrototypes[name]?.isNullary {
                 tail = isNullary ? .operand : .argumentTakingSubroutine
             }
             else if forPrint, let last = word.last, (48...57).contains(last) {
