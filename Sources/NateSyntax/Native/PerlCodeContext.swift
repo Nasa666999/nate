@@ -390,50 +390,52 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：在功能声明中保留双字符词元的边界，让同层短路判断能区分运算和空正则。
     /// 参数说明:
     /// - byte: 已确认连续出现两次的 ASCII 字节。
-    /// 返回：自增减、包限定、逻辑或范围运算及空正则应合并时为真。
+    /// 返回：自增减、包限定、左移、逻辑或范围运算及空正则应合并时为真。
     func formsRepeatedOperator(_ byte: UInt8) -> Bool {
         if byte == 43 || byte == 45 || byte == 58 {
             return true
         }
-        return isReadingFeatureArguments && (byte == 38 || byte == 46 || byte == 47 || byte == 124)
+        // 左移的第二个尖括号不能单独引出句柄或文件名模式。
+        return isReadingFeatureArguments
+            && (byte == 38 || byte == 46 || byte == 47 || byte == 124 || byte == 60 && tail == .operand)
     }
 
-    /// 业务作用：把功能实参中完整的文件句柄读取视为一个值，避免将右尖括号当成比较运算。
+    /// 业务作用：将功能实参中的句柄读取和文件名模式作为一个动态操作数，隔离内部的限定符与列表标点。
     /// 参数说明:
     /// - bytes: 当前物理行的原始字节。
     /// - start: 已遇到的左尖括号位置。
-    /// 返回：空句柄、双尖括号或简单句柄的排他终点，比较、左移或未闭合时为空。
-    func featureReadlineEnd(in bytes: [UInt8], at start: Int) -> Int? {
-        guard isReadingFeatureArguments, tail != .operand, start + 1 < bytes.count else {
+    /// 返回：尖括号词元的排他终点，未闭合时止于本行；比较、左移和引用文档交回各自的扫描分支。
+    func featureAngleEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        // 已有左值时是比较；变量前缀后的 $< 是特殊标量，不能吞掉后续同层实参。
+        guard isReadingFeatureArguments, tail != .operand, tail != .variableName, tail != .methodName,
+            start + 1 < bytes.count
+        else {
             return nil
-        }
-        if bytes[start + 1] == 62 {
-            return start + 2
         }
         if bytes[start + 1] == 60 {
             return bytes[start...].starts(with: "<<>>".utf8) ? start + 4 : nil
         }
+        // 简单句柄之外的内容可构成 glob。两者都允许包名中的单引号，闭合后都可作为 // 的左值。
         var cursor = start + 1
-        if bytes[cursor] == 36 {
+        var depth = 1
+        while cursor < bytes.count {
+            if bytes[cursor] == 92 {
+                cursor += 2
+                continue
+            }
+            if bytes[cursor] == 60 {
+                depth += 1
+            }
+            else if bytes[cursor] == 62 {
+                depth -= 1
+                if depth == 0 {
+                    return cursor + 1
+                }
+            }
             cursor += 1
         }
-        // 仅接受有完整名称的句柄。其它内容仍由普通扫描判断操作数、引用和分隔符。
-        while cursor < bytes.count, SyntaxEngine.isWord(bytes[cursor]) {
-            cursor += 1
-            while cursor < bytes.count,
-                SyntaxEngine.isWord(bytes[cursor]) || (48...57).contains(bytes[cursor])
-            {
-                cursor += 1
-            }
-            if cursor < bytes.count, bytes[cursor] == 62 {
-                return cursor + 1
-            }
-            guard cursor + 1 < bytes.count, bytes[cursor] == 58, bytes[cursor + 1] == 58 else {
-                return nil
-            }
-            cursor += 2
-        }
-        return nil
+        // 未完成的模式只占当前物理行，逐个重试内部尖括号会重复扫描同一后缀。
+        return bytes.count
     }
 
     /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。

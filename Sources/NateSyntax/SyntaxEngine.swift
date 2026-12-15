@@ -231,7 +231,7 @@ public enum SyntaxEngine {
                 )
                 state.supplementalLanguageBlock = block.depth == 0 ? nil : block
             }
-            else if bytes[i] == 60, let end = perlContext?.featureReadlineEnd(in: bytes, at: i) {
+            else if bytes[i] == 60, let end = perlContext?.featureAngleEnd(in: bytes, at: i) {
                 i = end
             }
             else if let perlContext,
