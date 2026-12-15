@@ -1036,9 +1036,12 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         let first = literal[literal.startIndex]
         switch first {
-        case 36, 37, 39, 64:
+        case 36, 39, 64:
             // 扫描器已排除实际字符串。两种包限定符后的每一段都保持名称身份。
             return .variableName
+        case 37:
+            // 左值之后的 % 需要右操作数。此时单引号和引用操作符不能成为哈希名称的一部分。
+            return tail == .operand ? .other : .variableName
         case 58 where literal.count == 2:
             return .variableName
         case 38 where literal.count == 1 && tail != .operand:
