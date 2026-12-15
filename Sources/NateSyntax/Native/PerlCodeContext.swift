@@ -628,8 +628,11 @@ struct PerlCodeContext: Equatable, Sendable {
                 declaration: &featureImports[index],
                 budgetExceeded: &featureArgumentBudgetExceeded
             ) {
-                // 变量名之后的花括号可以包含不带引号的哈希键。
-                if token == nil, first == 36 || first == 64 || first == 37 {
+                // 等待操作数的单个 & 引出显式调用名，即使隔着注释也不能当作逻辑词或引用操作符。
+                // 已有操作数时保留按位与，双字符 && 仍按短路运算处理。
+                if token == nil, end - start == 1,
+                    first == 36 || first == 64 || first == 37 || first == 38 && tail != .operand
+                {
                     tail = .variableName
                 }
                 else if token == nil, end - start == 2,
@@ -638,8 +641,14 @@ struct PerlCodeContext: Equatable, Sendable {
                     // 方法名和包限定名可以与 and、or、xor 同名。
                     tail = .methodName
                 }
+                else if tail == .variableName || tail == .methodName || first == 41
+                    || token?.kind == .string || token?.kind == .number || token?.nativeStyle == 12
+                {
+                    // 变量后的花括号可含裸键，完整的值也能作为按位运算的左操作数。
+                    tail = .operand
+                }
                 else {
-                    tail = tail == .variableName ? .operand : .other
+                    tail = .other
                 }
                 return
             }
