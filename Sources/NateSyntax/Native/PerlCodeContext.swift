@@ -312,6 +312,11 @@ struct PerlCodeContext: Equatable, Sendable {
         var names: Set<Name> = []
     }
 
+    private struct StaticQuotePrefix: Equatable {
+        var remaining: Int
+        var body: Name = []
+    }
+
     private var tail: Tail = .statementStart
     private var parenthesisDepth = 0
     private var markedParentheses: [MarkedParenthesis] = []
@@ -325,6 +330,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private var featureImports: [FeatureImport] = []
     private(set) var featureArgumentBudgetExceeded = false
     private var deferredQuoteName: Name?
+    private var staticQuotePrefix: StaticQuotePrefix?
     private var acceptsModuleVersion = false
     private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
@@ -599,6 +605,19 @@ struct PerlCodeContext: Equatable, Sendable {
         {
             return
         }
+        var quotedScalar: Name?
+        if token?.kind == .string, token?.nativeStyle != 30, expectsStaticQuote {
+            quotedScalar = staticQuotedBytes(
+                in: bytes[start..<end],
+                style: token?.nativeStyle,
+                quote: perlQuote,
+                forConstant: !isReadingFeatureArguments
+            )
+            // 只有闭合后才能占用一个列表位置。超出暂存范围时也要等到同一字面结束。
+            if perlQuote?.endsLiteral == false {
+                return
+            }
+        }
         if !constantHashes.isEmpty,
             consumeConstantListToken(
                 in: bytes,
@@ -647,6 +666,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 in: bytes[start..<end],
                 token: token,
                 quote: perlQuote,
+                quotedScalar: quotedScalar,
                 isNameComponent: tail == .variableName || tail == .methodName || followedByQualifier,
                 declaration: &featureImports[index],
                 budgetExceeded: &featureArgumentBudgetExceeded
@@ -668,15 +688,7 @@ struct PerlCodeContext: Equatable, Sendable {
         {
             return
         }
-        if tail == .constantKeyword || tail == .constantHashKey,
-            token?.kind == .string, (3...1024).contains(end - start),
-            let name = Self.staticQuotedBytes(
-                in: bytes[start..<end],
-                style: token?.nativeStyle,
-                quote: perlQuote,
-                forConstant: true
-            )
-        {
+        if tail == .constantKeyword || tail == .constantHashKey, let name = quotedScalar {
             // 仅用已确认的字面原名记录候选键，参数分隔符到达后才可登记包符号。
             if (1...256).contains(name.count), let initial = name.first, SyntaxEngine.isWord(initial),
                 name.allSatisfy({ SyntaxEngine.isWord($0) || (48...57).contains($0) })
@@ -1052,6 +1064,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - literal: 当前词元原字节。
     /// - token: 词法确认的词元。
     /// - quote: 引用型词元的实际定界信息。
+    /// - quotedScalar: 已完整还原的引号标量，动态值及词组列表为空。
     /// - isNameComponent: 当前单词属于变量、显式调用、方法或包限定名时为真。
     /// - declaration: 当前仍需确认的功能参数。
     /// - budgetExceeded: 需要保留的不同参数状态超出容量时阻止发布本行样式。
@@ -1060,16 +1073,16 @@ struct PerlCodeContext: Equatable, Sendable {
         in literal: ArraySlice<UInt8>,
         token: SyntaxToken?,
         quote: PerlQuotedFragment?,
+        quotedScalar: Name?,
         isNameComponent: Bool,
         declaration: inout FeatureImport,
         budgetExceeded: inout Bool
     ) -> Bool {
         let level = declaration.arguments.count - 1
         if token?.kind == .string {
-            let value = featureValue(in: literal, style: token?.nativeStyle, quote: quote)
             if token?.nativeStyle == 30, let quote {
                 var list = declaration.wordList ?? .empty
-                list.appendWords(value)
+                list.appendWords(featureWords(in: literal, quote: quote))
                 if !quote.endsLiteral {
                     declaration.wordList = list
                     return true
@@ -1078,6 +1091,10 @@ struct PerlCodeContext: Equatable, Sendable {
                 declaration.arguments[level].receive(list)
             }
             else {
+                let value =
+                    quotedScalar.map {
+                        featureValue(named: $0[...])
+                    } ?? .unknown
                 declaration.arguments[level].receive(value)
             }
             return true
@@ -1556,47 +1573,37 @@ struct PerlCodeContext: Equatable, Sendable {
         return major > 5 || major == 5 && minor >= 36
     }
 
-    /// 业务作用：从 feature 或 experimental 的静态参数确认受影响的词法功能。
+    /// 业务作用：逐词读取当前 qw 片段，保留长列表末端的功能名和标量真假。
     /// 参数说明:
-    /// - literal: 当前引号词元的原字节。
-    /// - style: 词法样式编号，用来区分引号形式与词组列表。
-    /// - quote: 确认后的引用正文和定界符；普通引号为空。
-    /// 返回：可静态确认的功能名及其末项标量。
-    private static func featureValue(
+    /// - literal: 当前词组片段的原字节。
+    /// - quote: 扫描器已确认的正文范围及定界符。
+    /// 返回：当前片段可确认的功能名及末项标量，空白片段不占实参位置。
+    private static func featureWords(
         in literal: ArraySlice<UInt8>,
-        style: UInt8?,
-        quote: PerlQuotedFragment?
+        quote: PerlQuotedFragment
     ) -> FeatureValue {
-        if style == 30, let quote {
-            // 逐个读取词条，沿用物理行的统一预算。长列表中后面的有效功能名仍可生效。
-            var result = FeatureValue.empty
-            var start = quote.body.lowerBound
-            while start < quote.body.upperBound {
-                if isWhitespace(literal[start]) {
-                    start += 1
-                    continue
-                }
-                var end = start + 1
-                while end < quote.body.upperBound, !isWhitespace(literal[end]) {
-                    end += 1
-                }
-                if end - start <= 1024 {
-                    let decoded = quote.unescape(literal[start..<end])
-                    result.appendWords(featureValue(named: decoded[...]))
-                }
-                else {
-                    result.appendWords(FeatureValue(last: FeatureScalar(features: [], isTruthy: true)))
-                }
-                start = end
+        // 逐个读取词条，沿用物理行的统一预算。长列表中后面的有效功能名仍可生效。
+        var result = FeatureValue.empty
+        var start = quote.body.lowerBound
+        while start < quote.body.upperBound {
+            if isWhitespace(literal[start]) {
+                start += 1
+                continue
             }
-            return result
+            var end = start + 1
+            while end < quote.body.upperBound, !isWhitespace(literal[end]) {
+                end += 1
+            }
+            if end - start <= 1024 {
+                let decoded = quote.unescape(literal[start..<end])
+                result.appendWords(featureValue(named: decoded[...]))
+            }
+            else {
+                result.appendWords(FeatureValue(last: FeatureScalar(features: [], isTruthy: true)))
+            }
+            start = end
         }
-        guard (2...1024).contains(literal.count),
-            let value = staticQuotedBytes(in: literal, style: style, quote: quote, forConstant: false)
-        else {
-            return .unknown
-        }
-        return featureValue(named: value[...])
+        return result
     }
 
     /// 业务作用：只按数字本身判断 Perl 短路条件，字符串仍按各自的真假规则处理。
@@ -1834,7 +1841,10 @@ struct PerlCodeContext: Equatable, Sendable {
             return nil
         }
         if braced {
-            while index < value.endIndex, value[index] == 32 || value[index] == 9 {
+            // 十六进制和八进制数位结束后可跨过换页及物理行尾。数位前及 U+ 形式只接受横向空白。
+            while index < value.endIndex,
+                codePoint ? value[index] == 32 || value[index] == 9 : isWhitespace(value[index])
+            {
                 index += 1
             }
             guard index < value.endIndex, value[index] == 125 else {
@@ -1860,34 +1870,56 @@ struct PerlCodeContext: Equatable, Sendable {
 
     /// 业务作用：用同一套定界及转义规则解析静态功能名和常量键，避免两处登记不同的名称。
     /// 参数说明:
-    /// - literal: 含定界符的单个词元。
+    /// - literal: 当前物理片段的原字节，保留已经进入字面的实际行尾。
     /// - style: 词法编号，用于区别普通引号、q 和 qq。
     /// - quote: 扫描器已经确认的引用正文和定界符。
     /// - forConstant: 对常量名施加 Unicode 名称约束，功能实参仍可按字节串判断真假。
-    /// 返回：可确认的字面字节，未闭合、存在插值或不支持的表达式时为空。
-    private static func staticQuotedBytes(
+    /// 返回：完整且可确认的字面字节，未闭合、超长、存在插值或无法静态判断时为空。
+    private mutating func staticQuotedBytes(
         in literal: ArraySlice<UInt8>,
         style: UInt8?,
         quote: PerlQuotedFragment?,
         forConstant: Bool
     ) -> Name? {
-        if let quote {
-            guard style == 26 || style == 27, quote.startsLiteral, quote.endsLiteral else {
+        let limit = 1024
+        guard let quote else {
+            guard (2...limit).contains(literal.count), let first = literal.first,
+                first == 34 || first == 39, literal.last == first
+            else {
                 return nil
             }
-            let value = literal[quote.body]
-            return style == 26
-                ? quote.unescape(value)
-                : decodeDoubleQuotedBytes(value, quote: quote, forConstant: forConstant)
+            let value = literal.dropFirst().dropLast()
+            return first == 39
+                ? Name(value) : Self.decodeDoubleQuotedBytes(value, quote: nil, forConstant: forConstant)
         }
-        guard literal.count >= 2, let first = literal.first, first == 34 || first == 39,
-            literal.last == first
+        let value: ArraySlice<UInt8>
+        if quote.startsLiteral && quote.endsLiteral {
+            guard literal.count <= limit else {
+                return nil
+            }
+            value = literal[quote.body]
+        }
         else {
-            return nil
+            if quote.startsLiteral {
+                staticQuotePrefix = StaticQuotePrefix(remaining: limit)
+            }
+            // 以完整词元的原字节核算已有上限。放弃超长前缀后，续行不能单独成为静态名称。
+            guard let remaining = staticQuotePrefix?.remaining, literal.count <= remaining else {
+                staticQuotePrefix = nil
+                return nil
+            }
+            staticQuotePrefix?.remaining -= literal.count
+            staticQuotePrefix?.body.append(contentsOf: literal[quote.body])
+            guard quote.endsLiteral, let prefix = staticQuotePrefix else {
+                return nil
+            }
+            staticQuotePrefix = nil
+            value = prefix.body[...]
         }
-        let value = literal.dropFirst().dropLast()
-        return first == 39
-            ? Name(value) : decodeDoubleQuotedBytes(value, quote: nil, forConstant: forConstant)
+        if style == 26 || quote.opening == [39] && style == nil {
+            return quote.unescape(value)
+        }
+        return Self.decodeDoubleQuotedBytes(value, quote: style == 27 ? quote : nil, forConstant: forConstant)
     }
 
     /// 业务作用：将 Perl 字面功能名或功能集映射到高亮需要的词法功能。

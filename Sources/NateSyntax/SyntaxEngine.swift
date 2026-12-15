@@ -304,6 +304,7 @@ public enum SyntaxEngine {
             }
             else if bytes[i] == 34 || bytes[i] == 39 || bytes[i] == 96 {
                 let quote = bytes[i]
+                var closed = false
                 i += 1
                 while i < bytes.count {
                     if bytes[i] == 92 {
@@ -311,11 +312,24 @@ public enum SyntaxEngine {
                     }
                     else if bytes[i] == quote {
                         i += 1
+                        closed = true
                         break
                     }
                     else {
                         i += 1
                     }
+                }
+                if !closed, quote != 96, perlContext?.expectsStaticQuote == true {
+                    // 声明内的未闭合字面继续占用后续物理行，内部的逗号和花括号不能结束声明。
+                    let block = SupplementalLanguageBlock(
+                        language: "perl",
+                        closing: String(UnicodeScalar(quote)),
+                        kind: .string,
+                        style: SyntaxKind.string.rawValue,
+                        skipsEscapes: true
+                    )
+                    perlQuote = block.perlQuotedFragment(in: (start + 1)..<i, startsLiteral: true)
+                    state.supplementalLanguageBlock = block
                 }
                 emit(start, i, .string)
             }

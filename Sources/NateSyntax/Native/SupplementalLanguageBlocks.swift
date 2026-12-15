@@ -225,13 +225,16 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - range: 当前词元的局部范围；同一行的操作符开端由调用方跳过。
     /// - startsLiteral: 本片段首次读取实际定界符及正文时为真。
     /// - includesOpeningDelimiter: 跨行等待结束后，范围还包含开启定界符时为真。
-    /// 返回：排除实际定界符的 q、qq 或 qw 片段，其它跨行词元为空。
+    /// 返回：排除实际定界符的 q、qq、qw 或声明内跨行引号片段，其它跨行词元为空。
     func perlQuotedFragment(
         in range: Range<Int>,
         startsLiteral: Bool,
         includesOpeningDelimiter: Bool = false
     ) -> PerlQuotedFragment? {
-        guard style == "perl:26" || style == "perl:27" || style == "perl:30", !closing.isEmpty else {
+        guard language == "perl", !closing.isEmpty,
+            style == "perl:26" || style == "perl:27" || style == "perl:30"
+                || style == SyntaxKind.string.rawValue
+        else {
             return nil
         }
         let opener = opening ?? closing
