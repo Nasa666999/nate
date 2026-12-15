@@ -415,19 +415,42 @@ public enum SyntaxEngine {
         return result
     }
 
+    /// 业务作用：限定可独立充当 Perl 标量名的 ASCII 标点，避免把数组末索引前缀当作变量名。
+    /// 参数说明:
+    /// - byte: 标量名的候选字节。
+    /// 返回：单个标点可作变量名时为真，包限定和解引用仍须在调用处按上下文区分。
+    private static func isPerlPunctuationScalar(_ byte: UInt8) -> Bool {
+        "!\"$%&'()+,-./:;<=>?@[\\]^`{|}~".utf8.contains(byte)
+    }
+
     /// 业务作用：识别 Perl 特殊标量及数组末索引，保留它们在续行中的左操作数身份。
     /// 参数说明:
     /// - bytes: 当前已进入代码区的物理片段。
     /// - start: 已确认的美元符号位置。
     /// - inImport: 正在读取功能或常量导入时为真，需先区分特殊标量和引用开端。
-    /// 返回：已确认的特殊标量或数组末索引范围，花括号解引用只占用标量前缀。
+    /// 返回：已确认标量或末索引的排他终点。花括号中的复合解引用仍交给代码扫描。
     private static func perlScalarEnd(in bytes: [UInt8], at start: Int, inImport: Bool) -> Int? {
         guard start + 1 < bytes.count else {
             return nil
         }
         if inImport {
-            // 引号、斜杠或尖括号属于标量时不能开启字面。$' 后紧接名称则仍按旧式根包限定读取。
             let next = bytes[start + 1]
+            if next == 123 {
+                // 只有单个标点和可选空白构成整个名称时才合并，${$ref} 等解引用仍需逐层读取。
+                var cursor = start + 2
+                while cursor < bytes.count, PerlCodeContext.isWhitespace(bytes[cursor]) {
+                    cursor += 1
+                }
+                guard cursor < bytes.count, isPerlPunctuationScalar(bytes[cursor]) else {
+                    return nil
+                }
+                cursor += 1
+                while cursor < bytes.count, PerlCodeContext.isWhitespace(bytes[cursor]) {
+                    cursor += 1
+                }
+                return cursor < bytes.count && bytes[cursor] == 125 ? cursor + 1 : nil
+            }
+            // 引号、斜杠或尖括号属于标量时不能开启字面。$' 后紧接名称则仍按旧式根包限定读取。
             if [34, 47, 60, 62].contains(next)
                 || next == 39 && (start + 2 == bytes.count || !isWord(bytes[start + 2]))
             {
