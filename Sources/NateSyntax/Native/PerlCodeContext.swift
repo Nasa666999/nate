@@ -399,14 +399,16 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：在功能声明中保留双字符词元的边界，让同层短路判断能区分运算和空正则。
     /// 参数说明:
     /// - byte: 已确认连续出现两次的 ASCII 字节。
-    /// 返回：自增减、包限定、左移、逻辑、定义或及范围运算应合并时为真。
+    /// 返回：自增减、包限定、乘方、左移、逻辑、定义或及范围运算应合并时为真。
     func formsRepeatedOperator(_ byte: UInt8) -> Bool {
         if byte == 43 || byte == 45 || byte == 58 {
             return true
         }
-        // 左移的第二个尖括号不能单独引出句柄或文件名模式。
-        return isReadingFeatureArguments
-            && (byte == 38 || byte == 46 || byte == 47 || byte == 124 || byte == 60 && tail == .operand)
+        // 已有左值时，乘方或左移的第二个符号不能单独引出类型球、句柄或文件名模式。
+        if byte == 42 || byte == 60 {
+            return isReadingFeatureArguments && tail == .operand
+        }
+        return isReadingFeatureArguments && (byte == 38 || byte == 46 || byte == 47 || byte == 124)
     }
 
     /// 业务作用：将功能实参中的句柄读取和文件名模式作为一个动态操作数，隔离内部的限定符与列表标点。
@@ -551,8 +553,8 @@ struct PerlCodeContext: Equatable, Sendable {
         guard index > 0, index + 1 < bytes.count, SyntaxEngine.isWord(bytes[index + 1]) else {
             return false
         }
-        // 变量或调用前缀可直接限定根包，只有紧接名称时才能把单引号视为限定符。
-        if tail == .variableName, [36, 37, 38, 64].contains(bytes[index - 1]) {
+        // 变量、类型球或调用前缀可直接限定根包，只有紧接名称时才能把单引号视为限定符。
+        if tail == .variableName, [36, 37, 38, 42, 64].contains(bytes[index - 1]) {
             return true
         }
         guard SyntaxEngine.isWord(bytes[index - 1]) || (48...57).contains(bytes[index - 1]) else {
@@ -1075,7 +1077,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - token: 已确认的呈现词元，普通符号与未着色的名称可为空。
     /// - isValueName: 当前词元为非保留的裸名称时为真。
     /// - followedByQualifier: 名称后紧跟包限定符时为真，不能把该名称按独立调用解释。
-    /// 返回：下一处单引号、&、// 或下标应依据的词法语境。
+    /// 返回：下一处包限定符、类型球、显式调用、匹配或下标应依据的词法语境。
     private func featureArgumentTail(
         for literal: ArraySlice<UInt8>,
         token: SyntaxToken?,
@@ -1090,8 +1092,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case 36, 39, 64:
             // 扫描器已排除实际字符串。两种包限定符后的每一段都保持名称身份。
             return .variableName
-        case 37:
-            // 左值之后的 % 需要右操作数。此时单引号和引用操作符不能成为哈希名称的一部分。
+        case 37, 42:
+            // 只有等待操作数时才引出哈希或类型球名称。取模、乘法和乘方之后仍可读取引号或正则。
             return tail == .operand ? .other : .variableName
         case 58 where literal.count == 2:
             return .variableName
