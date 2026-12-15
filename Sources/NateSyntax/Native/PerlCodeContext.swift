@@ -155,7 +155,8 @@ struct PerlCodeContext: Equatable, Sendable {
 
         enum Operand: Equatable {
             case empty
-            case signedNumber
+            case unarySign(plus: Bool)
+            case bareword(FeatureValue)
             case value(FeatureValue)
             case replaceWithRight
             case keepLeft(FeatureValue, receivedRight: Bool)
@@ -997,7 +998,7 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if token?.kind == .number {
             let scalar = FeatureScalar(features: [], isTruthy: numericTruth(in: literal))
-            if declaration.arguments[level].operand == .signedNumber {
+            if case .unarySign = declaration.arguments[level].operand {
                 // 一元正负号与数字可隔开，符号不影响零值判断。
                 declaration.arguments[level].operand = .empty
             }
@@ -1008,11 +1009,23 @@ struct PerlCodeContext: Equatable, Sendable {
             declaration.arguments[level].operand == .empty
                 || declaration.arguments[level].operand == .replaceWithRight
         {
-            declaration.arguments[level].operand = .signedNumber
+            declaration.arguments[level].operand = .unarySign(plus: literal.first == 43)
             return true
         }
         if literal.elementsEqual("&&".utf8) || literal.elementsEqual("||".utf8) {
             declaration.arguments[level].beginLogical(literal.first == 38)
+            return true
+        }
+        if literal.first == 44 || literal.first == 61 && literal.elementsEqual("=>".utf8) {
+            var current = declaration.arguments[level]
+            // 胖逗号只把紧邻的裸名称当作字符串。普通逗号及右侧裸名称仍可能表示调用。
+            if literal.first == 61, case .bareword(let key) = current.operand {
+                current.operand = .value(key)
+            }
+            declaration.arguments[level] = FeatureArguments(
+                groupingDepth: current.groupingDepth,
+                previous: current.value
+            )
             return true
         }
         switch literal.first {
@@ -1044,13 +1057,17 @@ struct PerlCodeContext: Equatable, Sendable {
                     operand: .value(group)
                 )
             }
-        case 44:
-            let current = declaration.arguments[level]
-            declaration.arguments[level] = FeatureArguments(
-                groupingDepth: current.groupingDepth,
-                previous: current.value
-            )
         default:
+            if let first = literal.first, SyntaxEngine.isWord(first) {
+                switch declaration.arguments[level].operand {
+                case .empty, .replaceWithRight, .unarySign(plus: true):
+                    // 分隔符可在下一物理行，检查点仅保留候选值，见到 => 前不能启用功能。
+                    declaration.arguments[level].operand = .bareword(featureValue(named: literal))
+                    return true
+                default:
+                    break
+                }
+            }
             declaration.arguments[level].receive(.unknown)
         }
         return true
