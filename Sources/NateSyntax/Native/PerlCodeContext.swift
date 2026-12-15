@@ -131,6 +131,7 @@ struct PerlCodeContext: Equatable, Sendable {
             case unknown
         }
 
+        var groupingDepth = 0
         var previous: FeatureValue?
         var operand: Operand = .empty
         var hasLogicalOperator = false
@@ -200,8 +201,16 @@ struct PerlCodeContext: Equatable, Sendable {
         let action: FeatureImportAction
         let braceDepth: Int
         let bracketDepth: Int
+        let outerCount: Int
         var arguments = [FeatureArguments()]
         var wordList: FeatureValue?
+
+        /// 业务作用：汇总嵌套声明及其尚未归并的列表状态，避免每个内层声明重复占用整份预算。
+        /// 参数说明: 无。
+        /// 返回：当前声明和所有外层声明实际保留的参数状态数。
+        var retainedCount: Int {
+            outerCount + arguments.count
+        }
     }
 
     private struct PackageAlias: Equatable {
@@ -269,6 +278,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private static let rootPackage = Name("main".utf8)
     private var currentPackage: Name? = Self.rootPackage
     private var features: Features = []
+    private static let featureArgumentLimit = 4096
     private var featureImports: [FeatureImport] = []
     private(set) var featureArgumentBudgetExceeded = false
     private var deferredQuoteName: Name?
@@ -554,7 +564,8 @@ struct PerlCodeContext: Equatable, Sendable {
                 in: bytes[start..<end],
                 token: token,
                 quote: perlQuote,
-                declaration: &featureImports[index]
+                declaration: &featureImports[index],
+                budgetExceeded: &featureArgumentBudgetExceeded
             ) {
                 // 变量名之后的花括号可以包含不带引号的哈希键。
                 if token == nil, first == 36 || first == 64 || first == 37 {
@@ -897,7 +908,10 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - declaration: 尚未影响代码着色的功能声明。
     /// 返回：按有效参数切换功能，实际零参数调用的 no feature 恢复默认集。
     private mutating func finishFeatureImport(_ declaration: FeatureImport) {
-        guard declaration.arguments.count == 1, declaration.wordList == nil else {
+        // 折叠保存的外层圆括号仍须全部闭合，未完成的分组不能泄露到后续语句。
+        guard declaration.arguments.count == 1, declaration.arguments[0].groupingDepth == 0,
+            declaration.wordList == nil
+        else {
             return
         }
         let arguments = declaration.arguments[0].value
@@ -918,12 +932,14 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - token: 词法确认的词元。
     /// - quote: 引用型词元的实际定界信息。
     /// - declaration: 当前仍需确认的功能参数。
-    /// 返回：仍能继续读取功能参数时为真；其它结构交回普通代码语境。
+    /// - budgetExceeded: 需要保留的不同参数状态超出容量时阻止发布本行样式。
+    /// 返回：仍可读取实参时为真，配对失败或容量不足时结束当前声明。
     private static func consumeFeatureArgument(
         in literal: ArraySlice<UInt8>,
         token: SyntaxToken?,
         quote: PerlQuotedFragment?,
-        declaration: inout FeatureImport
+        declaration: inout FeatureImport,
+        budgetExceeded: inout Bool
     ) -> Bool {
         let level = declaration.arguments.count - 1
         if token?.kind == .string {
@@ -968,19 +984,39 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         switch literal.first {
         case 40:
-            guard level < 64 else {
+            // 仅包裹内层值的连续圆括号共用一份状态，有待合并的左值或列表才需要保留外层。
+            if declaration.arguments[level].operand == .empty, declaration.arguments[level].previous == nil {
+                declaration.arguments[level].groupingDepth += 1
+                return true
+            }
+            guard declaration.retainedCount < featureArgumentLimit else {
+                // 放弃部分外层值会改变最终功能集，容量不足时整次分析都不能发布。
+                budgetExceeded = true
                 return false
             }
-            declaration.arguments.append(FeatureArguments())
+            declaration.arguments.append(FeatureArguments(groupingDepth: 1))
         case 41:
-            guard level > 0 else {
+            let depth = declaration.arguments[level].groupingDepth
+            guard depth > 0 else {
                 return false
             }
-            let group = declaration.arguments.removeLast().value ?? .empty
-            declaration.arguments[level - 1].receive(group)
+            let group = declaration.arguments[level].value ?? .empty
+            if depth == 1, level > 0 {
+                declaration.arguments.removeLast()
+                declaration.arguments[level - 1].receive(group)
+            }
+            else {
+                declaration.arguments[level] = FeatureArguments(
+                    groupingDepth: depth - 1,
+                    operand: .value(group)
+                )
+            }
         case 44:
-            let previous = declaration.arguments[level].value
-            declaration.arguments[level] = FeatureArguments(previous: previous)
+            let current = declaration.arguments[level]
+            declaration.arguments[level] = FeatureArguments(
+                groupingDepth: current.groupingDepth,
+                previous: current.value
+            )
         default:
             declaration.arguments[level].receive(.unknown)
         }
@@ -1784,12 +1820,18 @@ struct PerlCodeContext: Equatable, Sendable {
                 action = word.elementsEqual("feature".utf8) ? .disableFeatures : .disableExperimental
             }
             // 嵌套实参可再声明功能，超过暂存容量时不能按缺失的外层语境发布样式。
-            guard featureImports.count < 4096 else {
+            let outerCount = featureImports.last?.retainedCount ?? 0
+            guard outerCount < Self.featureArgumentLimit else {
                 featureArgumentBudgetExceeded = true
                 return
             }
             featureImports.append(
-                FeatureImport(action: action, braceDepth: braceDepth, bracketDepth: bracketDepth)
+                FeatureImport(
+                    action: action,
+                    braceDepth: braceDepth,
+                    bracketDepth: bracketDepth,
+                    outerCount: outerCount
+                )
             )
             tail = .other
             acceptsModuleVersion = true
