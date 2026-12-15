@@ -116,6 +116,7 @@ public enum SyntaxEngine {
             }
             let start = i
             var nextIsApostropheQualifier = false
+            var isFeatureValueName = false
             var pendingPerlQuote = false
             var perlQuote: PerlQuotedFragment?
             defer {
@@ -130,6 +131,7 @@ public enum SyntaxEngine {
                         to: i,
                         token: token,
                         nextIsApostropheQualifier: nextIsApostropheQualifier,
+                        isFeatureValueName: isFeatureValueName,
                         pendingPerlQuote: pendingPerlQuote,
                         perlQuote: perlQuote
                     )
@@ -333,6 +335,12 @@ public enum SyntaxEngine {
                     i += 1
                 }
                 let word = String(decoding: bytes[start..<i], as: UTF8.self)
+                if perlContext?.isReadingFeatureArguments == true {
+                    // 普通裸名称和无参的内置值可以续接 //。呈现词表的自定义项不改变语法。
+                    isFeatureValueName =
+                        !(perlGrammarKeywords ?? keywords).contains(word)
+                        || ["undef", "__FILE__", "__LINE__", "__PACKAGE__", "__SUB__", "time"].contains(word)
+                }
                 if i + 1 < bytes.count, bytes[i] == 39, isWord(bytes[i + 1]), let perlContext {
                     let separated = start == 0 || NativeBasicCharacters.isSpace(bytes[start - 1])
                     // 确认过的名称语境优先，独立内置命令后的单引号仍可开启实际字面值。
@@ -361,11 +369,8 @@ public enum SyntaxEngine {
                 emit(start, i, .tag)
             }
             else {
-                if perlContext != nil, i + 1 < bytes.count,
-                    bytes[i] == bytes[i + 1]
-                        && ([43, 45, 58].contains(bytes[i])
-                            || perlContext?.isReadingFeatureArguments == true
-                                && [38, 46, 124].contains(bytes[i]))
+                if let perlContext, i + 1 < bytes.count,
+                    bytes[i] == bytes[i + 1] && perlContext.formsRepeatedOperator(bytes[i])
                         || (bytes[i] == 45 || bytes[i] == 61) && bytes[i + 1] == 62
                 {
                     i += 2

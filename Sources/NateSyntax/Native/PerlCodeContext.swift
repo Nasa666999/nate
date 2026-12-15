@@ -380,6 +380,19 @@ struct PerlCodeContext: Equatable, Sendable {
         return declaration.braceDepth == braceDepth && declaration.bracketDepth == bracketDepth
     }
 
+    /// 业务作用：在功能声明中区分相邻运算符和操作数位置的空正则，避免误判短路范围。
+    /// 参数说明:
+    /// - byte: 已确认连续出现两次的 ASCII 字节。
+    /// 返回：应当合并为一个词元的自增减、包限定、逻辑或范围运算返回真。
+    func formsRepeatedOperator(_ byte: UInt8) -> Bool {
+        if byte == 43 || byte == 45 || byte == 58 {
+            return true
+        }
+        // 只有左侧已经是值时，// 才能作定义或运算。等待操作数时仍可读取空模式。
+        return isReadingFeatureArguments
+            && (byte == 38 || byte == 46 || byte == 124 || byte == 47 && tail == .operand)
+    }
+
     /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。
     /// 参数说明: 无。
     /// 返回：最近词元是打印命令或该命令的首个左圆括号时为真。
@@ -529,6 +542,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - end: 当前词元的排他终点。
     /// - token: 已确认的呈现词元；没有独立样式的源码仍按原字节更新状态。
     /// - nextIsApostropheQualifier: 当前原始名称后紧接可作旧式限定符的单引号。
+    /// - isFeatureValueName: 功能声明中可作为左操作数的裸名称，不受用户着色词影响。
     /// - pendingPerlQuote: 当前名称可能为等待跨行定界符的引用操作符时为真。
     /// - perlQuote: 扫描器已验证的引用正文范围及定界符。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
@@ -538,6 +552,7 @@ struct PerlCodeContext: Equatable, Sendable {
         to end: Int,
         token: SyntaxToken?,
         nextIsApostropheQualifier: Bool,
+        isFeatureValueName: Bool = false,
         pendingPerlQuote: Bool,
         perlQuote: PerlQuotedFragment?
     ) {
@@ -636,32 +651,11 @@ struct PerlCodeContext: Equatable, Sendable {
                 declaration: &featureImports[index],
                 budgetExceeded: &featureArgumentBudgetExceeded
             ) {
-                // 等待操作数的单个 & 引出显式调用名，即使隔着注释也不能当作逻辑词或引用操作符。
-                // 已有操作数时保留按位与，双字符 && 仍按短路运算处理。
-                if token == nil, end - start == 1,
-                    first == 36 || first == 64 || first == 37 || first == 38 && tail != .operand
-                {
-                    tail = .variableName
-                }
-                else if token == nil,
-                    first == 39 || first == 58 && end - start == 2 && bytes[start + 1] == 58
-                {
-                    // 扫描器已排除实际字符串。两种包限定符后的每一段都保持名称身份。
-                    tail = .variableName
-                }
-                else if token == nil, end - start == 2, first == 45, bytes[start + 1] == 62 {
-                    tail = .methodName
-                }
-                else if nextIsApostropheQualifier || tail == .variableName || tail == .methodName
-                    || first == 41
-                    || token?.kind == .string || token?.kind == .number || token?.nativeStyle == 12
-                {
-                    // 包名前段须保持到单引号到达。完整的值允许续接下标或按位运算。
-                    tail = .operand
-                }
-                else {
-                    tail = .other
-                }
+                tail = featureArgumentTail(
+                    for: bytes[start..<end],
+                    token: token,
+                    isValueName: isFeatureValueName || nextIsApostropheQualifier
+                )
                 return
             }
             else {
@@ -1014,6 +1008,45 @@ struct PerlCodeContext: Equatable, Sendable {
         )
     }
 
+    /// 业务作用：为功能实参的下一词元区分名称前缀、完整操作数和等待操作数的位置。
+    /// 参数说明:
+    /// - literal: 当前词元的非空原字节。
+    /// - token: 已确认的呈现词元，普通符号与未着色的名称可为空。
+    /// - isValueName: 当前名称可作为值或后续单引号的包名前段时为真。
+    /// 返回：下一处单引号、&、// 或下标应依据的词法语境。
+    private func featureArgumentTail(
+        for literal: ArraySlice<UInt8>,
+        token: SyntaxToken?,
+        isValueName: Bool
+    ) -> Tail {
+        if token?.kind == .string || token?.kind == .number || token?.nativeStyle == 12 {
+            return .operand
+        }
+        let first = literal[literal.startIndex]
+        switch first {
+        case 36, 37, 39, 64:
+            // 扫描器已排除实际字符串。两种包限定符后的每一段都保持名称身份。
+            return .variableName
+        case 58 where literal.count == 2:
+            return .variableName
+        case 38 where literal.count == 1 && tail != .operand:
+            // 等待操作数的单个 & 引出显式调用名，已有左值时仍保留按位与。
+            return .variableName
+        case 45 where literal.last == 62:
+            return .methodName
+        case 41:
+            return .operand
+        case 43, 45:
+            return literal.count == 2 && tail == .operand ? .operand : .other
+        default:
+            if isValueName || tail == .variableName || tail == .methodName {
+                return .operand
+            }
+            return SyntaxEngine.isWord(first) && bareNameHasEmptyPrototype(literal) == true
+                ? .operand : .other
+        }
+    }
+
     /// 业务作用：保留尚未到达列表边界的功能实参，按嵌套分组和短路运算确定有效值。
     /// 参数说明:
     /// - literal: 当前词元原字节。
@@ -1111,8 +1144,8 @@ struct PerlCodeContext: Equatable, Sendable {
                     operand: .value(group)
                 )
             }
-        case 46 where literal.count == 2, 63:
-            // 三元和范围运算作用于整个短路表达式，不能把已确定的左值当作本项最终结果。
+        case 46 where literal.count == 2, 47 where literal.count == 2, 63:
+            // 同层的 //、三元和范围运算超出单次静态短路选择，保留其它独立列表项。
             declaration.arguments[level].operand = .unknown
         default:
             if let first = literal.first, SyntaxEngine.isWord(first) {
