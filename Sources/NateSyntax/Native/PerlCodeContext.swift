@@ -338,6 +338,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private(set) var featureArgumentBudgetExceeded = false
     private var deferredQuoteName: Name?
     private var staticQuotePrefix: StaticQuotePrefix?
+    private var importGlobDepth = 0
     private var acceptsModuleVersion = false
     private var lexicalScopes: [LexicalScope] = []
     // Perl 的符号身份取决于原字节，包名和标识符都需保留组合字符的原写法。
@@ -441,22 +442,34 @@ struct PerlCodeContext: Equatable, Sendable {
         return isReadingImport && (byte == 38 || byte == 46 || byte == 47 || byte == 124)
     }
 
+    /// 业务作用：让续行优先归属尚未闭合的文件名模式，避免正文被当作独立代码或 POD。
+    /// 参数说明: 无。
+    /// 返回：已确认嵌套的文件名模式仍有未配对的左尖括号时为真。
+    var continuesImportGlob: Bool {
+        importGlobDepth > 0
+    }
+
     /// 业务作用：将导入表达式中的句柄读取和文件名模式作为一个动态操作数，隔离内部的限定符与列表标点。
     /// 参数说明:
     /// - bytes: 当前物理行的原始字节。
-    /// - start: 已遇到的左尖括号位置。
-    /// 返回：尖括号词元的排他终点，未闭合时止于本行；比较、左移和引用文档交回各自的扫描分支。
-    func importAngleEnd(in bytes: [UInt8], at start: Int) -> Int? {
-        // 只能在值起点开启句柄，否则比较和变量名后的正文会被当作文件名模式。
-        guard expectsImportOperand, start + 1 < bytes.count else {
-            return nil
-        }
-        if bytes[start + 1] == 60 {
-            return bytes[start...].starts(with: "<<>>".utf8) ? start + 4 : nil
+    /// - start: 初次遇到的左尖括号位置或未闭合模式的续行起点。
+    /// 返回：本行片段的排他终点，跨行时只保存嵌套深度。比较、左移和引用文档交回各自的扫描分支。
+    mutating func importAngleEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        var cursor = start
+        var depth = importGlobDepth
+        var canContinue = continuesImportGlob
+        if !canContinue {
+            // 只能在值起点开启句柄，否则比较和变量名后的正文会被当作文件名模式。
+            guard expectsImportOperand, start + 1 < bytes.count else {
+                return nil
+            }
+            if bytes[start + 1] == 60 {
+                return bytes[start...].starts(with: "<<>>".utf8) ? start + 4 : nil
+            }
+            cursor += 1
+            depth = 1
         }
         // 简单句柄之外的内容可构成 glob。两者都允许包名中的单引号，闭合后都可作为 // 的左值。
-        var cursor = start + 1
-        var depth = 1
         while cursor < bytes.count {
             if bytes[cursor] == 92 {
                 cursor += 2
@@ -468,12 +481,15 @@ struct PerlCodeContext: Equatable, Sendable {
             else if bytes[cursor] == 62 {
                 depth -= 1
                 if depth == 0 {
+                    importGlobDepth = 0
                     return cursor + 1
                 }
+                // Perl 在首行找到未转义的 > 后才按嵌套模式继续读取，单独的残缺开端不能吞掉后续代码。
+                canContinue = true
             }
             cursor += 1
         }
-        // 未完成的模式只占当前物理行，逐个重试内部尖括号会重复扫描同一后缀。
+        importGlobDepth = canContinue ? depth : 0
         return bytes.count
     }
 
@@ -825,8 +841,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case 42 where expectsImportOperand:
             // 只有值起点才引出类型球，乘号后仍可读取普通引号和正则。
             tail = .variableName
-        case 60 where end - start >= 2 && bytes[end - 1] == 62:
-            // 嵌套值不参与外层短路求值，但完整句柄仍决定紧接的斜杠或尖括号属于运算符。
+        case 60 where continuesImportGlob || end - start >= 2 && bytes[end - 1] == 62:
+            // 跨行模式只在首段登记操作数，闭合后的斜杠或尖括号仍属于运算符。
             tail = .operand
         case 38:
             // 显式 & 调用已开始一个表达式，不能继承同名裸调用的参数判定。
@@ -1145,7 +1161,7 @@ struct PerlCodeContext: Equatable, Sendable {
             return .variableName
         case 45 where literal.last == 62:
             return .methodName
-        case 60 where literal.last == 62, 41:
+        case 60 where continuesImportGlob || literal.last == 62, 41:
             return .operand
         case 43, 45:
             return literal.count == 2 && tail == .operand ? .operand : .other

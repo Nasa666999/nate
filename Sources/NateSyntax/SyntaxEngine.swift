@@ -54,7 +54,8 @@ public enum SyntaxEngine {
             state.supplementalDocumentBlock = state.pendingPerlHeredocs.removeFirst()
         }
         if state.supplementalDocumentBlock?.requiresExactClose == true
-            || state.blockEnd.isEmpty && state.supplementalLanguageBlock == nil,
+            || state.blockEnd.isEmpty && state.supplementalLanguageBlock == nil
+                && !state.perlCodeContext.continuesImportGlob,
             let tokens = SupplementalDocumentBlock.scan(
                 text,
                 base: base,
@@ -113,6 +114,13 @@ public enum SyntaxEngine {
                     return []
                 }
                 nextPerlDeadlineCheck = i + 4096
+            }
+            if i == 0, perlContext?.continuesImportGlob == true,
+                let end = perlContext?.importAngleEnd(in: bytes, at: i)
+            {
+                // 首段已经占据一个实参，续行中的结构符号都属于模式，只有最外层闭合后的代码才参与声明。
+                i = end
+                continue
             }
             let start = i
             var nextIsApostropheQualifier = false
