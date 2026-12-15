@@ -97,6 +97,7 @@ public struct SyntaxState: Sendable, Equatable {
     var supplementalLanguageBlock: SupplementalLanguageBlock?
     var supplementalDocumentBlock: SupplementalDocumentBlock?
     var pendingPerlHeredocs: [SupplementalDocumentBlock] = []
+    var remainingPerlScalarBytes = 0
     var perlCodeContext = PerlCodeContext()
     var markupHighlight: MarkupHighlightState?
     var phpFragmentLiteral: PHPDocumentString?
@@ -367,7 +368,7 @@ public struct SyntaxScanner: Sendable {
                 "forth", "mmixal", "rebol", "kix", "avs", "smalltalk", "gui4cli", "csound", "hollywood",
                 "matlab", "inno", "nsis", "nim", "vhdl", "tcl", "verilog", "erlang", "caml", "sas",
                 "postscript", "haskell", "gdscript", "visualprolog", "baanc", "oscript", "cobol", "vb",
-                "fcST", "html", "xml", "php", "jsp", "asp", "javascript",
+                "fcST", "html", "xml", "php", "jsp", "asp", "javascript", "perl",
             ].contains(
                 language.id
             ) || language.usesSharedCLexer || NativeBasicLanguage(rawValue: language.id) != nil
@@ -478,6 +479,7 @@ public struct SyntaxScanner: Sendable {
             language: language,
             keywords: keywords,
             perlGrammarKeywords: perlGrammarKeywords,
+            source: snapshot?.text,
             state: &state,
             deadline: deadline
         )
