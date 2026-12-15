@@ -423,12 +423,52 @@ public enum SyntaxEngine {
         return result
     }
 
-    /// 业务作用：限定可独立充当 Perl 标量名的 ASCII 标点，避免把数组末索引前缀当作变量名。
+    /// 业务作用：识别导入中的标点标量，避免变量名中的分隔符或引号改变实参边界。
     /// 参数说明:
-    /// - byte: 标量名的候选字节。
-    /// 返回：单个标点可作变量名时为真，包限定和解引用仍须在调用处按上下文区分。
-    private static func isPerlPunctuationScalar(_ byte: UInt8) -> Bool {
-        "!\"$%&'()+,-./:;<=>?@[\\]^`{|}~".utf8.contains(byte)
+    /// - bytes: 当前物理片段的原字节。
+    /// - start: 美元符号及可选空白后的首字节位置。
+    /// 返回：已确认的标点标量或控制变量的排他终点，普通名称、包限定和复合解引用交回代码扫描。
+    private static func perlImportPunctuationEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        let braced = bytes[start] == 123
+        var name = start
+        if braced {
+            name += 1
+            while name < bytes.count, PerlCodeContext.isWhitespace(bytes[name]) {
+                name += 1
+            }
+        }
+        guard name < bytes.count, "!\"$%&'()+,-./:;<=>?@[\\]^`{|}~".utf8.contains(bytes[name]) else {
+            return nil
+        }
+        let mark = bytes[name]
+        var end = name + 1
+        if mark == 94, end < bytes.count, bytes[end] == 63 || (65...95).contains(bytes[end]) {
+            // 控制变量的第二个字节也属于名称，例如 $^[ 中的左方括号不能开启下标。
+            end += 1
+        }
+        if braced {
+            // 只合并完整的标点名称，${$ref} 等解引用仍需逐层读取。
+            while end < bytes.count, PerlCodeContext.isWhitespace(bytes[end]) {
+                end += 1
+            }
+            return end < bytes.count && bytes[end] == 125 ? end + 1 : nil
+        }
+        guard end < bytes.count else {
+            return end
+        }
+        let next = bytes[end]
+        // 根包限定符是后续名称的一部分，不能把 $'name 或 $::name 截成独立标量。
+        if mark == 39 && isWord(next) || mark == 58 && next == 58 {
+            return nil
+        }
+        // 第二个美元符号引出变量引用时，保留其名称、限定符或花括号供下一步扫描。
+        if mark == 36,
+            isWord(next) || (48...57).contains(next) || next == 36 || next == 123
+                || next == 58 && end + 1 < bytes.count && bytes[end + 1] == 58
+        {
+            return nil
+        }
+        return end
     }
 
     /// 业务作用：识别 Perl 特殊标量及数组末索引，保留它们在续行中的左操作数身份。
@@ -438,52 +478,33 @@ public enum SyntaxEngine {
     /// - inImport: 正在读取功能或常量导入时为真，需先区分特殊标量和引用开端。
     /// 返回：已确认标量或末索引的排他终点。花括号中的复合解引用仍交给代码扫描。
     private static func perlScalarEnd(in bytes: [UInt8], at start: Int, inImport: Bool) -> Int? {
-        guard start + 1 < bytes.count else {
+        var name = start + 1
+        while inImport, name < bytes.count, PerlCodeContext.isWhitespace(bytes[name]) {
+            name += 1
+        }
+        guard name < bytes.count else {
             return nil
         }
-        if inImport {
-            let next = bytes[start + 1]
-            if next == 123 {
-                // 只有单个标点和可选空白构成整个名称时才合并，${$ref} 等解引用仍需逐层读取。
-                var cursor = start + 2
-                while cursor < bytes.count, PerlCodeContext.isWhitespace(bytes[cursor]) {
-                    cursor += 1
-                }
-                guard cursor < bytes.count, isPerlPunctuationScalar(bytes[cursor]) else {
-                    return nil
-                }
-                cursor += 1
-                while cursor < bytes.count, PerlCodeContext.isWhitespace(bytes[cursor]) {
-                    cursor += 1
-                }
-                return cursor < bytes.count && bytes[cursor] == 125 ? cursor + 1 : nil
-            }
-            // 引号、斜杠或尖括号属于标量时不能开启字面。$' 后紧接名称则仍按旧式根包限定读取。
-            if [34, 47, 60, 62].contains(next)
-                || next == 39 && (start + 2 == bytes.count || !isWord(bytes[start + 2]))
-            {
-                return start + 2
-            }
+        if inImport, bytes[name] != 35 {
+            return perlImportPunctuationEnd(in: bytes, at: name)
         }
-        if [33, 45, 63, 64, 124].contains(bytes[start + 1]) {
-            return start + 2
+        var end = name + 1
+        if [33, 45, 63, 64, 124].contains(bytes[name]) {
+            return end
         }
-        if bytes[start + 1] == 94, start + 2 < bytes.count, (65...90).contains(bytes[start + 2]) {
-            return start + 3
+        if bytes[name] == 94, end < bytes.count, (65...90).contains(bytes[end]) {
+            return end + 1
         }
-        if bytes[start + 1] == 36,
-            start + 2 == bytes.count || !isWord(bytes[start + 2]) && bytes[start + 2] != 123
-        {
-            return start + 2
+        if bytes[name] == 36, end == bytes.count || !isWord(bytes[end]) && bytes[end] != 123 {
+            return end
         }
-        guard start + 2 < bytes.count, bytes[start + 1] == 35 else {
+        guard bytes[name] == 35, end < bytes.count else {
             return nil
         }
-        if bytes[start + 2] == 123 {
+        if bytes[end] == 123 {
             // 解引用表达式继续走代码扫描，以保留嵌套括号、字符串与注释的实际范围。
-            return start + 2
+            return end
         }
-        var end = start + 2
         if bytes[end] == 36 {
             end += 1
         }
