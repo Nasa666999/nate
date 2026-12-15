@@ -387,10 +387,19 @@ struct PerlCodeContext: Equatable, Sendable {
         return declaration.braceDepth == braceDepth && declaration.bracketDepth == bracketDepth
     }
 
+    /// 业务作用：在功能实参中区分省略 m 的匹配、除法和定义或运算。
+    /// 参数说明:
+    /// - followedBySlash: 当前斜杠紧接另一个斜杠时为真。
+    /// 返回：等待操作数且当前斜杠能开启匹配时为真。
+    func allowsFeatureMatch(followedBySlash: Bool) -> Bool {
+        // 可省略参数的内置操作符可直接作为 // 的左值，单斜杠仍可引出匹配参数。
+        isReadingFeatureArguments && tail != .operand && !(followedBySlash && tail == .optionalArgument)
+    }
+
     /// 业务作用：在功能声明中保留双字符词元的边界，让同层短路判断能区分运算和空正则。
     /// 参数说明:
     /// - byte: 已确认连续出现两次的 ASCII 字节。
-    /// 返回：自增减、包限定、左移、逻辑或范围运算及空正则应合并时为真。
+    /// 返回：自增减、包限定、左移、逻辑、定义或及范围运算应合并时为真。
     func formsRepeatedOperator(_ byte: UInt8) -> Bool {
         if byte == 43 || byte == 45 || byte == 58 {
             return true
@@ -700,14 +709,6 @@ struct PerlCodeContext: Equatable, Sendable {
                 // 下标或代码块只影响本项。内部语句交给普通词法，闭合后再接收同层的后续实参。
                 let level = featureImports[index].arguments.count - 1
                 featureImports[index].arguments[level].receive(.unknown)
-            }
-            else if token == nil, first == 47, end - start == 2, tail != .operand, tail != .optionalArgument {
-                // 等待操作数时 // 是一次空模式匹配，其结果可继续参加下一次运算。
-                // 只有已有左值或可省略参数的操作符才会把 // 交给同层复合表达式判断。
-                let level = featureImports[index].arguments.count - 1
-                featureImports[index].arguments[level].receive(.unknown)
-                tail = .operand
-                return
             }
             else if Self.consumeFeatureArgument(
                 in: bytes[start..<end],

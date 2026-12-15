@@ -102,17 +102,13 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     /// - language: 当前固定内置语言。
     /// - bytes: 当前扫描片段的原始 UTF-8。
     /// - start: 尚未被其他字面或注释占用的候选位置。
-    /// - inHashSubscript: 当前候选位置是哈希下标的第一个有效词元时为真。
-    /// - expectsStaticQuote: 当前候选位置在功能或常量的静态实参中时为真。
-    /// - usesExtendedPerlDelimiters: 当前 Perl 词法作用域已启用额外成对定界符时为真。
+    /// - perlContext: Perl 的操作数、下标及声明语境，决定匹配入口和可用的定界符。
     /// 返回：匹配的语法及应消耗的开端字节长度，无法证明时继续普通词法。
     static func beginning(
         in bytes: [UInt8],
         at start: Int,
         language: String,
-        inHashSubscript: Bool = false,
-        expectsStaticQuote: Bool = false,
-        usesExtendedPerlDelimiters: Bool = false
+        perlContext: PerlCodeContext? = nil
     ) -> (SupplementalLanguageBlock, Int)? {
         switch language {
         case "coffeescript":
@@ -179,13 +175,29 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 return (Self(language: language, closing: "\"", kind: .string, style: "d:19"), 2)
             }
         case "perl", "raku":
+            if language == "perl", bytes[start] == 47,
+                perlContext?.allowsFeatureMatch(
+                    followedBySlash: start + 1 < bytes.count && bytes[start + 1] == 47
+                ) == true
+            {
+                // 省略 m 时沿用相同的转义、续行和修饰符规则，正文中的逻辑词和逗号不能改变实参分组。
+                return (
+                    Self(
+                        language: language,
+                        closing: "/",
+                        kind: .string,
+                        style: "perl:17",
+                        skipsEscapes: true
+                    ), 1
+                )
+            }
             return quotedOperator(
                 in: bytes,
                 at: start,
                 language: language,
-                inHashSubscript: inHashSubscript,
-                expectsStaticQuote: expectsStaticQuote,
-                usesExtendedPerlDelimiters: usesExtendedPerlDelimiters
+                inHashSubscript: perlContext?.expectsHashSubscriptKey == true,
+                expectsStaticQuote: perlContext?.expectsStaticQuote == true,
+                usesExtendedPerlDelimiters: perlContext?.usesExtendedPerlDelimiters == true
             )
         default:
             break

@@ -203,9 +203,7 @@ public enum SyntaxEngine {
                     in: bytes,
                     at: i,
                     language: language.id,
-                    inHashSubscript: perlContext?.expectsHashSubscriptKey == true,
-                    expectsStaticQuote: perlContext?.expectsStaticQuote == true,
-                    usesExtendedPerlDelimiters: perlContext?.usesExtendedPerlDelimiters == true
+                    perlContext: perlContext
                 )
             {
                 var block = block
