@@ -151,6 +151,7 @@ struct PerlCodeContext: Equatable, Sendable {
             case none
             case literal
             case expression
+            case listExpression
         }
 
         enum Operand: Equatable {
@@ -172,6 +173,10 @@ struct PerlCodeContext: Equatable, Sendable {
         /// 参数说明: 无。
         /// 返回：没有实参时为空，显式空列表和无法确定内容的表达式各自保留身份。
         var value: FeatureValue? {
+            // 单词形式的逻辑运算优先级低于逗号，本层整个列表须等待求值。
+            if condition == .listExpression {
+                return .unknown
+            }
             var current: FeatureValue
             switch operand {
             case .value(let selected), .keepLeft(let selected, receivedRight: true):
@@ -424,6 +429,10 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         while index < bytes.count {
             let byte = bytes[index]
+            // 范围运算可直接跟在数值后面，两个点都不能归入小数。
+            if byte == 46, index + 1 < bytes.count, bytes[index + 1] == 46 {
+                break
+            }
             if byte == 95 || NativeBasicCharacters.isDecimal(byte)
                 || hex && NativeBasicCharacters.isHexadecimal(byte)
             {
@@ -601,12 +610,19 @@ struct PerlCodeContext: Equatable, Sendable {
                 in: bytes[start..<end],
                 token: token,
                 quote: perlQuote,
+                isNameComponent: tail == .variableName || tail == .methodName,
                 declaration: &featureImports[index],
                 budgetExceeded: &featureArgumentBudgetExceeded
             ) {
                 // 变量名之后的花括号可以包含不带引号的哈希键。
                 if token == nil, first == 36 || first == 64 || first == 37 {
                     tail = .variableName
+                }
+                else if token == nil, end - start == 2,
+                    first == 45 && bytes[start + 1] == 62 || first == 58 && bytes[start + 1] == 58
+                {
+                    // 方法名和包限定名可以与 and、or、xor 同名。
+                    tail = .methodName
                 }
                 else {
                     tail = tail == .variableName ? .operand : .other
@@ -968,6 +984,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - literal: 当前词元原字节。
     /// - token: 词法确认的词元。
     /// - quote: 引用型词元的实际定界信息。
+    /// - isNameComponent: 当前单词是变量、方法或包限定名的一部分时为真。
     /// - declaration: 当前仍需确认的功能参数。
     /// - budgetExceeded: 需要保留的不同参数状态超出容量时阻止发布本行样式。
     /// 返回：仍可读取实参时为真，配对失败或容量不足时结束当前声明。
@@ -975,6 +992,7 @@ struct PerlCodeContext: Equatable, Sendable {
         in literal: ArraySlice<UInt8>,
         token: SyntaxToken?,
         quote: PerlQuotedFragment?,
+        isNameComponent: Bool,
         declaration: inout FeatureImport,
         budgetExceeded: inout Bool
     ) -> Bool {
@@ -1024,7 +1042,8 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             declaration.arguments[level] = FeatureArguments(
                 groupingDepth: current.groupingDepth,
-                previous: current.value
+                previous: current.value,
+                condition: current.condition == .listExpression ? .listExpression : .none
             )
             return true
         }
@@ -1057,8 +1076,20 @@ struct PerlCodeContext: Equatable, Sendable {
                     operand: .value(group)
                 )
             }
+        case 46 where literal.count == 2, 63:
+            // 三元和范围运算作用于整个短路表达式，不能把已确定的左值当作本项最终结果。
+            declaration.arguments[level].operand = .unknown
         default:
             if let first = literal.first, SyntaxEngine.isWord(first) {
+                if !isNameComponent,
+                    literal.elementsEqual("and".utf8) || literal.elementsEqual("or".utf8)
+                        || literal.elementsEqual("xor".utf8)
+                {
+                    // 只在当前分组内放弃静态选择，闭合后由外层决定该分组是否参与导入。
+                    declaration.arguments[level].condition = .listExpression
+                    declaration.arguments[level].operand = .unknown
+                    return true
+                }
                 switch declaration.arguments[level].operand {
                 case .empty, .replaceWithRight, .unarySign(plus: true):
                     // 分隔符可在下一物理行，检查点仅保留候选值，见到 => 前不能启用功能。
