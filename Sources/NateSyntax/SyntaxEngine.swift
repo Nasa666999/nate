@@ -320,8 +320,8 @@ public enum SyntaxEngine {
                         i += 1
                     }
                 }
-                if !closed, quote != 96, perlContext?.expectsStaticQuote == true {
-                    // 声明内的未闭合字面继续占用后续物理行，内部的逗号和花括号不能结束声明。
+                if !closed, quote != 96, perlContext?.isReadingImport == true {
+                    // 即使当前值不参与静态求值，后续物理行中的逗号、分号和花括号也必须留在字面内部。
                     let block = SupplementalLanguageBlock(
                         language: "perl",
                         closing: String(UnicodeScalar(quote)),

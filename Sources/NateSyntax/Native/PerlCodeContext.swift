@@ -377,6 +377,13 @@ struct PerlCodeContext: Equatable, Sendable {
         isReadingFeatureArguments || tail == .constantKeyword || tail == .constantHashKey
     }
 
+    /// 业务作用：让声明内的普通引号跨行保留正文边界，包括动态子表达式和常量值。
+    /// 参数说明: 无。
+    /// 返回：仍有未结束的功能或常量导入时为真，不授予静态名称资格。
+    var isReadingImport: Bool {
+        !featureImports.isEmpty || !constantImports.isEmpty
+    }
+
     /// 业务作用：只让同一声明层的词元参与功能参数的分组、短路选择及提交。
     /// 参数说明: 无。
     /// 返回：当前位于功能声明内且已离开实参中的下标或代码块时为真。
@@ -656,14 +663,16 @@ struct PerlCodeContext: Equatable, Sendable {
             return
         }
         var quotedScalar: Name?
-        if token?.kind == .string, token?.nativeStyle != 30, expectsStaticQuote {
-            quotedScalar = staticQuotedBytes(
-                in: bytes[start..<end],
-                style: token?.nativeStyle,
-                quote: perlQuote,
-                forConstant: !isReadingFeatureArguments
-            )
-            // 只有闭合后才能占用一个列表位置。超出暂存范围时也要等到同一字面结束。
+        if token?.kind == .string, token?.nativeStyle != 30, isReadingImport {
+            if expectsStaticQuote {
+                quotedScalar = staticQuotedBytes(
+                    in: bytes[start..<end],
+                    style: token?.nativeStyle,
+                    quote: perlQuote,
+                    forConstant: !isReadingFeatureArguments
+                )
+            }
+            // 动态值和超出静态暂存范围的值也只占一个列表位置，闭合前不能推进外层声明。
             if perlQuote?.endsLiteral == false {
                 return
             }
