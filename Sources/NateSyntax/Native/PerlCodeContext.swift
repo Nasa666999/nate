@@ -169,6 +169,7 @@ struct PerlCodeContext: Equatable, Sendable {
         var previous: FeatureValue?
         var operand: Operand = .empty
         var condition: LogicalCondition = .none
+        var inNegatedList = false
 
         /// 业务作用：取得列表位置已确认的实参，尚未完成的表达式不会提供功能名。
         /// 参数说明: 无。
@@ -241,13 +242,18 @@ struct PerlCodeContext: Equatable, Sendable {
     }
 
     private struct FeatureImport: Equatable {
+        enum WordOperator: Equatable {
+            case binary
+            case negation
+        }
+
         let action: FeatureImportAction
         let braceDepth: Int
         let bracketDepth: Int
         let outerCount: Int
         var arguments = [FeatureArguments()]
         var wordList: FeatureValue?
-        var pendingWordOperator = false
+        var pendingWordOperator: WordOperator?
 
         /// 业务作用：汇总嵌套声明及其尚未归并的列表状态，避免每个内层声明重复占用整份预算。
         /// 参数说明: 无。
@@ -715,14 +721,20 @@ struct PerlCodeContext: Equatable, Sendable {
             || end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
         if isReadingFeatureArguments {
             let index = featureImports.count - 1
-            if featureImports[index].pendingWordOperator {
-                // 注释和物理行不结束裸名称。只有下一个有效词元不是胖逗号时，
-                // and、or、xor 才按低于逗号的优先级影响当前分组的完整列表。
-                featureImports[index].pendingWordOperator = false
+            if let pending = featureImports[index].pendingWordOperator {
+                // 注释和物理行不结束裸名称，胖逗号仍可将同名逻辑词确认为字符串键。
+                featureImports[index].pendingWordOperator = nil
                 if token != nil || !bytes[start..<end].elementsEqual("=>".utf8) {
                     let level = featureImports[index].arguments.count - 1
-                    featureImports[index].arguments[level].condition = .listExpression
-                    featureImports[index].arguments[level].operand = .unknown
+                    if pending == .binary {
+                        // and、or、xor 低于逗号，影响当前分组的整个列表。
+                        featureImports[index].arguments[level].condition = .listExpression
+                        featureImports[index].arguments[level].operand = .unknown
+                    }
+                    else if token != nil || first != 40 {
+                        // not(...) 的操作数止于右括号。省略括号时，右侧逗号仍属于被否定的表达式。
+                        featureImports[index].arguments[level].inNegatedList = true
+                    }
                 }
             }
             if token == nil, first == 59 || first == 125 {
@@ -1198,6 +1210,23 @@ struct PerlCodeContext: Equatable, Sendable {
         budgetExceeded: inout Bool
     ) -> Bool {
         let level = declaration.arguments.count - 1
+        if !isNameComponent, token?.kind != .string, let first = literal.first, SyntaxEngine.isWord(first) {
+            // 先保留短路左值和已确认的实参，等下一个有效词元区分裸键、调用和逻辑运算。
+            if literal.elementsEqual("and".utf8) || literal.elementsEqual("or".utf8)
+                || literal.elementsEqual("xor".utf8)
+            {
+                declaration.pendingWordOperator = .binary
+            }
+            else if literal.elementsEqual("not".utf8) {
+                declaration.pendingWordOperator = .negation
+            }
+        }
+        if declaration.arguments[level].inNegatedList,
+            token != nil || literal.first != 40 && literal.first != 41
+        {
+            // not 右侧的内容不再提供独立功能名。圆括号仍须配对，优先级更低的单词运算仍须确认。
+            return true
+        }
         if token?.kind == .string {
             if token?.nativeStyle == 30, let quote {
                 var list = declaration.wordList ?? .empty
@@ -1285,13 +1314,6 @@ struct PerlCodeContext: Equatable, Sendable {
             declaration.arguments[level].operand = .unknown
         default:
             if let first = literal.first, SyntaxEngine.isWord(first) {
-                if !isNameComponent,
-                    literal.elementsEqual("and".utf8) || literal.elementsEqual("or".utf8)
-                        || literal.elementsEqual("xor".utf8)
-                {
-                    // 先走普通裸名称路径，让短路左值和已确认的实参保留到分隔符到达。
-                    declaration.pendingWordOperator = true
-                }
                 switch declaration.arguments[level].operand {
                 case .empty, .replaceWithRight, .unarySign(plus: true):
                     // 分隔符可在下一物理行，检查点仅保留候选值，见到 => 前不能启用功能。
