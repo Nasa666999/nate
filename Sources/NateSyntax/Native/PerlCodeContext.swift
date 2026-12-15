@@ -647,7 +647,8 @@ struct PerlCodeContext: Equatable, Sendable {
             let name = Self.staticQuotedBytes(
                 in: bytes[start..<end],
                 style: token?.nativeStyle,
-                quote: perlQuote
+                quote: perlQuote,
+                forConstant: true
             )
         {
             // 仅用已确认的字面原名记录候选键，参数分隔符到达后才可登记包符号。
@@ -1529,7 +1530,7 @@ struct PerlCodeContext: Equatable, Sendable {
             return result
         }
         guard (2...1024).contains(literal.count),
-            let value = staticQuotedBytes(in: literal, style: style, quote: quote)
+            let value = staticQuotedBytes(in: literal, style: style, quote: quote, forConstant: false)
         else {
             return .unknown
         }
@@ -1661,57 +1662,86 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - value: 已去掉定界符的参数字节。
     /// - quote: qq 的实际定界符；双引号字面为空。
-    /// 返回：可静态确认的名称字节；存在插值、非法或不支持的转义时为空。
+    /// - forConstant: 登记常量时，要求非 ASCII 名称在 Perl 中已按 Unicode 解释。
+    /// 返回：可静态确认的 UTF-8 字节；存在插值、非法转义或无法确认名称编码时为空。
     private static func decodeDoubleQuotedBytes(
         _ value: ArraySlice<UInt8>,
-        quote: PerlQuotedFragment?
+        quote: PerlQuotedFragment?,
+        forConstant: Bool
     ) -> Name? {
         var decoded: Name = []
+        var usesUnicode = false
+        var hasHighByte = false
         var index = value.startIndex
         while index < value.endIndex {
             let byte = value[index]
             index += 1
             if byte != 92 {
+                // 插值的实际内容取决于程序运行时的值，不能据此登记符号或切换词法功能。
                 guard byte != 36, byte != 64 else {
                     return nil
                 }
+                usesUnicode = usesUnicode || byte >= 128
                 decoded.append(byte)
                 continue
             }
             if let delimiter = quote?.escapedDelimiter(in: value[index...]) {
                 // 先由定界规则消费当前转义，避免把已还原的分隔符再次当成数值转义前缀。
+                usesUnicode = usesUnicode || delimiter.count > 1
                 decoded.append(contentsOf: delimiter)
                 index += delimiter.count
                 continue
             }
-            guard let code = numericEscapeByte(in: value, at: &index) else {
+            let explicitUnicode = index < value.endIndex && value[index] == 78
+            guard let scalar = numericEscapeScalar(in: value, at: &index) else {
                 return nil
             }
-            decoded.append(code)
+            // 整个字面共享字符语义，后面的 Unicode 转义也能让前面的高位字节表示对应的字符。
+            usesUnicode = usesUnicode || explicitUnicode || scalar.value > UInt8.max
+            hasHighByte = hasHighByte || !scalar.isASCII
+            decoded.append(contentsOf: scalar.utf8)
+        }
+        // 纯字节串里的高位转义可用来判断真假，但不能拼成同字节的 UTF-8 常量名。
+        if forConstant, hasHighByte, !usesUnicode {
+            return nil
         }
         return decoded
     }
 
-    /// 业务作用：读取双引号型字面中的数值转义，只接受可参与静态名称匹配的单字节结果。
+    /// 业务作用：将双引号型字面中的十六进制、八进制和显式 U+ 码点转义还原为单个 Unicode 标量。
     /// 参数说明:
     /// - value: 当前字面的完整内部字节。
     /// - index: 反斜杠后的原字节位置，成功时推进到转义之后。
-    /// 返回：十六进制或八进制转义的字节；无数字、分隔符无效或越界时为空。
-    private static func numericEscapeByte(in value: ArraySlice<UInt8>, at index: inout Int) -> UInt8? {
+    /// 返回：可按原码点编码的标量；语法不完整、代理码点、越界值或符号名称均为空。
+    private static func numericEscapeScalar(
+        in value: ArraySlice<UInt8>,
+        at index: inout Int
+    ) -> Unicode.Scalar? {
         guard index < value.endIndex else {
             return nil
         }
         let marker = value[index]
-        let radix = marker == 120 ? 16 : 8
-        let named = marker == 120 || marker == 111
-        if named {
+        let codePoint = marker == 78
+        let radix = marker == 120 || codePoint ? 16 : 8
+        let prefixed = marker == 120 || marker == 111 || codePoint
+        if prefixed {
             index += 1
         }
-        let braced = named && index < value.endIndex && value[index] == 123
+        let braced = prefixed && index < value.endIndex && value[index] == 123
         if braced {
             index += 1
+            while index < value.endIndex, value[index] == 32 || value[index] == 9 {
+                index += 1
+            }
+            if codePoint {
+                // 字符名称可能由当前程序定义，只有显式 U+ 码点可独立还原。
+                guard value[index...].starts(with: "U+".utf8) else {
+                    return nil
+                }
+                index += 2
+            }
         }
-        else if marker == 111 {
+        else if marker == 111 || codePoint {
             return nil
         }
         var code = 0
@@ -1722,7 +1752,7 @@ struct PerlCodeContext: Equatable, Sendable {
         while index < value.endIndex, braced || digits < limit {
             let byte = value[index]
             if braced, byte == 95, !previousWasUnderscore {
-                // 单个下划线可出现在数位之间或两端；连续下划线不能按完整数值解释。
+                // 连续的下划线不能按完整数值解释，U+ 还要求最后一位是数字。
                 previousWasUnderscore = true
                 index += 1
                 continue
@@ -1731,23 +1761,26 @@ struct PerlCodeContext: Equatable, Sendable {
                 break
             }
             code = code * radix + digit
-            guard code <= Int(UInt8.max) else {
+            guard code <= 0x10_FFFF else {
                 return nil
             }
             previousWasUnderscore = false
             digits += 1
             index += 1
         }
-        guard digits > 0 else {
+        guard digits > 0, !codePoint || !previousWasUnderscore else {
             return nil
         }
         if braced {
+            while index < value.endIndex, value[index] == 32 || value[index] == 9 {
+                index += 1
+            }
             guard index < value.endIndex, value[index] == 125 else {
                 return nil
             }
             index += 1
         }
-        return UInt8(code)
+        return Unicode.Scalar(code)
     }
 
     /// 业务作用：解析 Perl 静态名称数值转义的 ASCII 数位。
@@ -1768,18 +1801,22 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - literal: 含定界符的单个词元。
     /// - style: 词法编号，用于区别普通引号、q 和 qq。
     /// - quote: 扫描器已经确认的引用正文和定界符。
+    /// - forConstant: 对常量名施加 Unicode 名称约束，功能实参仍可按字节串判断真假。
     /// 返回：可确认的字面字节，未闭合、存在插值或不支持的表达式时为空。
     private static func staticQuotedBytes(
         in literal: ArraySlice<UInt8>,
         style: UInt8?,
-        quote: PerlQuotedFragment?
+        quote: PerlQuotedFragment?,
+        forConstant: Bool
     ) -> Name? {
         if let quote {
             guard style == 26 || style == 27, quote.startsLiteral, quote.endsLiteral else {
                 return nil
             }
             let value = literal[quote.body]
-            return style == 26 ? quote.unescape(value) : decodeDoubleQuotedBytes(value, quote: quote)
+            return style == 26
+                ? quote.unescape(value)
+                : decodeDoubleQuotedBytes(value, quote: quote, forConstant: forConstant)
         }
         guard literal.count >= 2, let first = literal.first, first == 34 || first == 39,
             literal.last == first
@@ -1787,7 +1824,8 @@ struct PerlCodeContext: Equatable, Sendable {
             return nil
         }
         let value = literal.dropFirst().dropLast()
-        return first == 39 ? Name(value) : decodeDoubleQuotedBytes(value, quote: nil)
+        return first == 39
+            ? Name(value) : decodeDoubleQuotedBytes(value, quote: nil, forConstant: forConstant)
     }
 
     /// 业务作用：将 Perl 字面功能名或功能集映射到高亮需要的词法功能。
