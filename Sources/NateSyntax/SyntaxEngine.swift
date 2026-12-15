@@ -330,8 +330,8 @@ public enum SyntaxEngine {
                         i += 1
                     }
                 }
-                if !closed, quote != 96, perlContext?.isReadingImport == true {
-                    // 即使当前值不参与静态求值，后续物理行中的逗号、分号和花括号也必须留在字面内部。
+                if !closed, perlContext?.isReadingImport == true {
+                    // 普通引号和反引号都要等到实际闭合，续行的逗号、分号和花括号不能改变外层导入。
                     let block = SupplementalLanguageBlock(
                         language: "perl",
                         closing: String(UnicodeScalar(quote)),

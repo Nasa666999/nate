@@ -384,7 +384,7 @@ struct PerlCodeContext: Equatable, Sendable {
         isReadingFeatureArguments || tail == .constantKeyword || tail == .constantHashKey
     }
 
-    /// 业务作用：让声明内的普通引号跨行保留正文边界，包括动态子表达式和常量值。
+    /// 业务作用：让声明内的普通引号和反引号跨行保留正文边界，包括动态子表达式和常量值。
     /// 参数说明: 无。
     /// 返回：仍有未结束的功能或常量导入时为真，不授予静态名称资格。
     var isReadingImport: Bool {
@@ -2028,7 +2028,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：用同一套定界及转义规则解析静态功能名和常量键，避免两处登记不同的名称。
     /// 参数说明:
     /// - literal: 当前物理片段的原字节，保留已经进入字面的实际行尾。
-    /// - style: 词法编号，用于区别普通引号、q 和 qq。
+    /// - style: 词法编号，用于区别普通引号、反引号与自选定界符的 q 和 qq。
     /// - quote: 扫描器已经确认的引用正文和定界符。
     /// - forConstant: 对常量名施加 Unicode 名称约束，功能实参仍可按字节串判断真假。
     /// 返回：完整且可确认的字面字节，未闭合、超长、存在插值或无法静态判断时为空。
@@ -2048,6 +2048,10 @@ struct PerlCodeContext: Equatable, Sendable {
             let value = literal.dropFirst().dropLast()
             return first == 39
                 ? Name(value) : Self.decodeDoubleQuotedBytes(value, quote: nil, forConstant: forConstant)
+        }
+        // 反引号的值取决于命令输出，不能用命令正文推断名称或真假。q 和 qq 仍可选用反引号作定界符。
+        if style == nil, quote.opening == [96] {
+            return nil
         }
         let value: ArraySlice<UInt8>
         if quote.startsLiteral && quote.endsLiteral {
