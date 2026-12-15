@@ -246,6 +246,7 @@ struct PerlCodeContext: Equatable, Sendable {
         let outerCount: Int
         var arguments = [FeatureArguments()]
         var wordList: FeatureValue?
+        var pendingWordOperator = false
 
         /// 业务作用：汇总嵌套声明及其尚未归并的列表状态，避免每个内层声明重复占用整份预算。
         /// 参数说明: 无。
@@ -598,6 +599,16 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if isReadingFeatureArguments {
             let index = featureImports.count - 1
+            if featureImports[index].pendingWordOperator {
+                // 注释和物理行不结束裸名称。只有下一个有效词元不是胖逗号时，
+                // and、or、xor 才按低于逗号的优先级影响当前分组的完整列表。
+                featureImports[index].pendingWordOperator = false
+                if token != nil || !bytes[start..<end].elementsEqual("=>".utf8) {
+                    let level = featureImports[index].arguments.count - 1
+                    featureImports[index].arguments[level].condition = .listExpression
+                    featureImports[index].arguments[level].operand = .unknown
+                }
+            }
             if token == nil, first == 59 || first == 125 {
                 // 只有实参边界确认后，功能切换才影响同一行的后续词元。
                 let declaration = featureImports.removeLast()
@@ -1089,10 +1100,8 @@ struct PerlCodeContext: Equatable, Sendable {
                     literal.elementsEqual("and".utf8) || literal.elementsEqual("or".utf8)
                         || literal.elementsEqual("xor".utf8)
                 {
-                    // 只在当前分组内放弃静态选择，闭合后由外层决定该分组是否参与导入。
-                    declaration.arguments[level].condition = .listExpression
-                    declaration.arguments[level].operand = .unknown
-                    return true
+                    // 先走普通裸名称路径，让短路左值和已确认的实参保留到分隔符到达。
+                    declaration.pendingWordOperator = true
                 }
                 switch declaration.arguments[level].operand {
                 case .empty, .replaceWithRight, .unarySign(plus: true):
