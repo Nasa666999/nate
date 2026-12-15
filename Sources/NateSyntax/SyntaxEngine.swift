@@ -116,7 +116,7 @@ public enum SyntaxEngine {
             }
             let start = i
             var nextIsApostropheQualifier = false
-            var isFeatureValueName = false
+            var isImportValueName = false
             var pendingPerlQuote = false
             var perlQuote: PerlQuotedFragment?
             defer {
@@ -131,7 +131,7 @@ public enum SyntaxEngine {
                         to: i,
                         token: token,
                         nextIsApostropheQualifier: nextIsApostropheQualifier,
-                        isFeatureValueName: isFeatureValueName,
+                        isImportValueName: isImportValueName,
                         pendingPerlQuote: pendingPerlQuote,
                         perlQuote: perlQuote
                     )
@@ -229,7 +229,7 @@ public enum SyntaxEngine {
                 )
                 state.supplementalLanguageBlock = block.depth == 0 ? nil : block
             }
-            else if bytes[i] == 60, let end = perlContext?.featureAngleEnd(in: bytes, at: i) {
+            else if bytes[i] == 60, let end = perlContext?.importAngleEnd(in: bytes, at: i) {
                 i = end
             }
             else if let perlContext,
@@ -352,9 +352,9 @@ public enum SyntaxEngine {
                     i += 1
                 }
                 let word = String(decoding: bytes[start..<i], as: UTF8.self)
-                if perlContext?.isReadingFeatureArguments == true {
+                if perlContext?.isReadingImport == true {
                     // 内置操作符与普通裸名称的语法不同，用户添加的着色词不能改变参数边界。
-                    isFeatureValueName = !(perlGrammarKeywords ?? keywords).contains(word)
+                    isImportValueName = !(perlGrammarKeywords ?? keywords).contains(word)
                 }
                 if i + 1 < bytes.count, bytes[i] == 39, isWord(bytes[i + 1]), let perlContext {
                     let separated = start == 0 || NativeBasicCharacters.isSpace(bytes[start - 1])

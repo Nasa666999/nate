@@ -387,23 +387,40 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：只让同一声明层的词元参与功能参数的分组、短路选择及提交。
     /// 参数说明: 无。
     /// 返回：当前位于功能声明内且已离开实参中的下标或代码块时为真。
-    var isReadingFeatureArguments: Bool {
+    private var isReadingFeatureArguments: Bool {
         guard let declaration = featureImports.last else {
             return false
         }
         return declaration.braceDepth == braceDepth && declaration.bracketDepth == bracketDepth
     }
 
-    /// 业务作用：在功能实参中区分省略 m 的匹配、除法和定义或运算。
+    /// 业务作用：在导入表达式的各层共享值起点，避免把比较、除法或名称中的符号当成字面开端。
+    /// 参数说明: 无。
+    /// 返回：仍在导入中，且当前语境可接受独立操作数时为真。
+    private var expectsImportOperand: Bool {
+        guard isReadingImport else {
+            return false
+        }
+        switch tail {
+        case .other, .optionalArgument, .argumentTakingSubroutine, .hashSubscriptKey,
+            .statementStart, .statementEnd, .printCommand, .printArguments,
+            .constantKeyword, .constantHashKey, .controlHead, .loopHead:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 业务作用：在导入表达式中区分省略 m 的匹配、除法和定义或运算。
     /// 参数说明:
     /// - followedBySlash: 当前斜杠紧接另一个斜杠时为真。
     /// 返回：等待操作数且当前斜杠能开启匹配时为真。
-    func allowsFeatureMatch(followedBySlash: Bool) -> Bool {
+    func allowsImportMatch(followedBySlash: Bool) -> Bool {
         // 可省略参数的内置操作符可直接作为 // 的左值，单斜杠仍可引出匹配参数。
-        isReadingFeatureArguments && tail != .operand && !(followedBySlash && tail == .optionalArgument)
+        expectsImportOperand && !(followedBySlash && tail == .optionalArgument)
     }
 
-    /// 业务作用：在功能声明中保留双字符词元的边界，让同层短路判断能区分运算和空正则。
+    /// 业务作用：在导入表达式中保留双字符词元的边界，让同层短路判断能区分运算和空正则。
     /// 参数说明:
     /// - byte: 已确认连续出现两次的 ASCII 字节。
     /// 返回：自增减、包限定、乘方、左移、逻辑、定义或及范围运算应合并时为真。
@@ -413,21 +430,19 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         // 已有左值时，乘方或左移的第二个符号不能单独引出类型球、句柄或文件名模式。
         if byte == 42 || byte == 60 {
-            return isReadingFeatureArguments && tail == .operand
+            return isReadingImport && tail == .operand
         }
-        return isReadingFeatureArguments && (byte == 38 || byte == 46 || byte == 47 || byte == 124)
+        return isReadingImport && (byte == 38 || byte == 46 || byte == 47 || byte == 124)
     }
 
-    /// 业务作用：将功能实参中的句柄读取和文件名模式作为一个动态操作数，隔离内部的限定符与列表标点。
+    /// 业务作用：将导入表达式中的句柄读取和文件名模式作为一个动态操作数，隔离内部的限定符与列表标点。
     /// 参数说明:
     /// - bytes: 当前物理行的原始字节。
     /// - start: 已遇到的左尖括号位置。
     /// 返回：尖括号词元的排他终点，未闭合时止于本行；比较、左移和引用文档交回各自的扫描分支。
-    func featureAngleEnd(in bytes: [UInt8], at start: Int) -> Int? {
-        // 已有左值时是比较；变量前缀后的 $< 是特殊标量，不能吞掉后续同层实参。
-        guard isReadingFeatureArguments, tail != .operand, tail != .variableName, tail != .methodName,
-            start + 1 < bytes.count
-        else {
+    func importAngleEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        // 只能在值起点开启句柄，否则比较和变量名后的正文会被当作文件名模式。
+        guard expectsImportOperand, start + 1 < bytes.count else {
             return nil
         }
         if bytes[start + 1] == 60 {
@@ -605,7 +620,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - end: 当前词元的排他终点。
     /// - token: 已确认的呈现词元；没有独立样式的源码仍按原字节更新状态。
     /// - nextIsApostropheQualifier: 当前原始名称后紧接可作旧式限定符的单引号。
-    /// - isFeatureValueName: 功能声明中的非保留裸名称，不受用户着色词影响。
+    /// - isImportValueName: 导入表达式中的非保留裸名称，不受用户着色词影响。
     /// - pendingPerlQuote: 当前名称可能为等待跨行定界符的引用操作符时为真。
     /// - perlQuote: 扫描器已验证的引用正文范围及定界符。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
@@ -615,7 +630,7 @@ struct PerlCodeContext: Equatable, Sendable {
         to end: Int,
         token: SyntaxToken?,
         nextIsApostropheQualifier: Bool,
-        isFeatureValueName: Bool = false,
+        isImportValueName: Bool = false,
         pendingPerlQuote: Bool,
         perlQuote: PerlQuotedFragment?
     ) {
@@ -733,7 +748,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 tail = featureArgumentTail(
                     for: bytes[start..<end],
                     token: token,
-                    isValueName: isFeatureValueName,
+                    isValueName: isImportValueName,
                     followedByQualifier: followedByQualifier
                 )
                 return
@@ -795,6 +810,12 @@ struct PerlCodeContext: Equatable, Sendable {
         case 37:
             // 已有左操作数时，百分号开启右侧表达式，不能占用下一行引用的名称。
             tail = continuesShift(quoteSeparated: true) ? .other : .variableName
+        case 42 where expectsImportOperand:
+            // 只有值起点才引出类型球，乘号后仍可读取普通引号和正则。
+            tail = .variableName
+        case 60 where end - start >= 2 && bytes[end - 1] == 62:
+            // 嵌套值不参与外层短路求值，但完整句柄仍决定紧接的斜杠或尖括号属于运算符。
+            tail = .operand
         case 38:
             // 显式 & 调用已开始一个表达式，不能继承同名裸调用的参数判定。
             if tail != .operand, start == 0 || bytes[start - 1] != 38, end < bytes.count,
@@ -1020,6 +1041,7 @@ struct PerlCodeContext: Equatable, Sendable {
             consumeWord(
                 bytes[start..<end],
                 attachedToPrefix: start > 0 && [36, 37, 38, 39, 58, 62, 64].contains(bytes[start - 1]),
+                isImportValueName: isImportValueName,
                 followedByQualifier: followedByQualifier
             )
         }
@@ -1128,22 +1150,31 @@ struct PerlCodeContext: Equatable, Sendable {
             if let nullary = bareNameHasEmptyPrototype(literal) {
                 return nullary ? .operand : .argumentTakingSubroutine
             }
-            if isValueName {
-                return .operand
-            }
-            // 可省略参数的内置操作符允许紧接 //，但其后的实际引号仍可开始参数。
-            switch String(decoding: literal, as: UTF8.self) {
-            case "getc", "pop", "pos", "readline", "readpipe", "readlink", "shift", "undef", "umask":
-                return .optionalArgument
-            case "__FILE__", "__LINE__", "__PACKAGE__", "__SUB__", "__CLASS__",
-                "fork", "getppid", "time", "times", "wait", "wantarray", "getlogin",
-                "getgrent", "gethostent", "getnetent", "getprotoent", "getpwent", "getservent",
-                "endgrent", "endhostent", "endnetent", "endprotoent", "endpwent", "endservent",
-                "setpwent", "setgrent":
-                return .operand
-            default:
-                return .other
-            }
+            return Self.importWordTail(literal, isValueName: isValueName)
+        }
+    }
+
+    /// 业务作用：让导入顶层和动态子表达式按同一规则区分裸值、可选参数和等待实参的调用。
+    /// 参数说明:
+    /// - word: 已排除限定符及已知原型的完整裸名称。
+    /// - isValueName: 该词不属于内置保留词时为真。
+    /// 返回：后继斜杠、尖括号及名称前缀所需的值语境。
+    private static func importWordTail(_ word: ArraySlice<UInt8>, isValueName: Bool) -> Tail {
+        if isValueName {
+            return .operand
+        }
+        // 可省略参数的内置操作符允许紧接 //，但其后的实际引号仍可开始参数。
+        switch String(decoding: word, as: UTF8.self) {
+        case "getc", "pop", "pos", "readline", "readpipe", "readlink", "shift", "undef", "umask":
+            return .optionalArgument
+        case "__FILE__", "__LINE__", "__PACKAGE__", "__SUB__", "__CLASS__",
+            "fork", "getppid", "time", "times", "wait", "wantarray", "getlogin",
+            "getgrent", "gethostent", "getnetent", "getprotoent", "getpwent", "getservent",
+            "endgrent", "endhostent", "endnetent", "endprotoent", "endpwent", "endservent",
+            "setpwent", "setgrent":
+            return .operand
+        default:
+            return .other
         }
     }
 
@@ -2105,11 +2136,13 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - word: 当前完整名称的原字节。
     /// - attachedToPrefix: 名称紧随可能改变其解释的标点时为真。
+    /// - isImportValueName: 当前导入内的非保留裸名称，可独立作为操作数。
     /// - followedByQualifier: 同一名称后直接接有包限定符时为真。
     /// 返回：更新续行状态，不查询或执行 Perl 代码。
     private mutating func consumeWord(
         _ word: ArraySlice<UInt8>,
         attachedToPrefix: Bool,
+        isImportValueName: Bool,
         followedByQualifier: Bool
     ) {
         switch tail {
@@ -2130,6 +2163,9 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             else if forPrint, let last = word.last, (48...57).contains(last) {
                 tail = .bareHandle
+            }
+            else if isReadingImport, !forPrint {
+                tail = .operand
             }
             else {
                 tail = .other
@@ -2279,6 +2315,9 @@ struct PerlCodeContext: Equatable, Sendable {
             else if isPrintPrefix, let last = word.last, (48...57).contains(last) {
                 // 名称末尾的数字属于裸句柄，声明过的常量已在上方保留操作数身份。
                 tail = .bareHandle
+            }
+            else if isReadingImport {
+                tail = Self.importWordTail(word, isValueName: isImportValueName)
             }
             else {
                 tail = .other

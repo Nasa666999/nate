@@ -176,7 +176,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
             }
         case "perl", "raku":
             if language == "perl", bytes[start] == 47,
-                perlContext?.allowsFeatureMatch(
+                perlContext?.allowsImportMatch(
                     followedBySlash: start + 1 < bytes.count && bytes[start + 1] == 47
                 ) == true
             {
