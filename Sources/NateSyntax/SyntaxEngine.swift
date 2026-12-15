@@ -252,7 +252,9 @@ public enum SyntaxEngine {
                 i = end
                 emit(start, i, .string, style: "coffeescript:14")
             }
-            else if language.id == "perl", let end = perlScalarEnd(in: bytes, at: i) {
+            else if let perlContext, bytes[i] == 36,
+                let end = perlScalarEnd(in: bytes, at: i, inImport: perlContext.isReadingImport)
+            {
                 i = end
                 emit(start, i, .text, style: "perl:12")
             }
@@ -416,11 +418,21 @@ public enum SyntaxEngine {
     /// 业务作用：识别 Perl 特殊标量及数组末索引，保留它们在续行中的左操作数身份。
     /// 参数说明:
     /// - bytes: 当前已进入代码区的物理片段。
-    /// - start: 标量前缀的候选起点。
+    /// - start: 已确认的美元符号位置。
+    /// - inImport: 正在读取功能或常量导入时为真，需先区分特殊标量和引用开端。
     /// 返回：已确认的特殊标量或数组末索引范围，花括号解引用只占用标量前缀。
-    private static func perlScalarEnd(in bytes: [UInt8], at start: Int) -> Int? {
-        guard bytes[start] == 36, start + 1 < bytes.count else {
+    private static func perlScalarEnd(in bytes: [UInt8], at start: Int, inImport: Bool) -> Int? {
+        guard start + 1 < bytes.count else {
             return nil
+        }
+        if inImport {
+            // 引号、斜杠或尖括号属于标量时不能开启字面。$' 后紧接名称则仍按旧式根包限定读取。
+            let next = bytes[start + 1]
+            if [34, 47, 60, 62].contains(next)
+                || next == 39 && (start + 2 == bytes.count || !isWord(bytes[start + 2]))
+            {
+                return start + 2
+            }
         }
         if [33, 45, 63, 64, 124].contains(bytes[start + 1]) {
             return start + 2
