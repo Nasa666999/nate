@@ -4,6 +4,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private enum Tail: Equatable {
         case other
         case operand
+        case optionalArgument
         case variableName
         case fileHandleName
         case printCommand
@@ -386,17 +387,53 @@ struct PerlCodeContext: Equatable, Sendable {
         return declaration.braceDepth == braceDepth && declaration.bracketDepth == bracketDepth
     }
 
-    /// 业务作用：在功能声明中区分相邻运算符和操作数位置的空正则，避免误判短路范围。
+    /// 业务作用：在功能声明中保留双字符词元的边界，让同层短路判断能区分运算和空正则。
     /// 参数说明:
     /// - byte: 已确认连续出现两次的 ASCII 字节。
-    /// 返回：应当合并为一个词元的自增减、包限定、逻辑或范围运算返回真。
+    /// 返回：自增减、包限定、逻辑或范围运算及空正则应合并时为真。
     func formsRepeatedOperator(_ byte: UInt8) -> Bool {
         if byte == 43 || byte == 45 || byte == 58 {
             return true
         }
-        // 只有左侧已经是值时，// 才能作定义或运算。等待操作数时仍可读取空模式。
-        return isReadingFeatureArguments
-            && (byte == 38 || byte == 46 || byte == 124 || byte == 47 && tail == .operand)
+        return isReadingFeatureArguments && (byte == 38 || byte == 46 || byte == 47 || byte == 124)
+    }
+
+    /// 业务作用：把功能实参中完整的文件句柄读取视为一个值，避免将右尖括号当成比较运算。
+    /// 参数说明:
+    /// - bytes: 当前物理行的原始字节。
+    /// - start: 已遇到的左尖括号位置。
+    /// 返回：空句柄、双尖括号或简单句柄的排他终点，比较、左移或未闭合时为空。
+    func featureReadlineEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        guard isReadingFeatureArguments, tail != .operand, start + 1 < bytes.count else {
+            return nil
+        }
+        if bytes[start + 1] == 62 {
+            return start + 2
+        }
+        if bytes[start + 1] == 60 {
+            return bytes[start...].starts(with: "<<>>".utf8) ? start + 4 : nil
+        }
+        var cursor = start + 1
+        if bytes[cursor] == 36 {
+            cursor += 1
+        }
+        // 仅接受有完整名称的句柄。其它内容仍由普通扫描判断操作数、引用和分隔符。
+        while cursor < bytes.count, SyntaxEngine.isWord(bytes[cursor]) {
+            cursor += 1
+            while cursor < bytes.count,
+                SyntaxEngine.isWord(bytes[cursor]) || (48...57).contains(bytes[cursor])
+            {
+                cursor += 1
+            }
+            if cursor < bytes.count, bytes[cursor] == 62 {
+                return cursor + 1
+            }
+            guard cursor + 1 < bytes.count, bytes[cursor] == 58, bytes[cursor + 1] == 58 else {
+                return nil
+            }
+            cursor += 2
+        }
+        return nil
     }
 
     /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。
@@ -548,7 +585,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - end: 当前词元的排他终点。
     /// - token: 已确认的呈现词元；没有独立样式的源码仍按原字节更新状态。
     /// - nextIsApostropheQualifier: 当前原始名称后紧接可作旧式限定符的单引号。
-    /// - isFeatureValueName: 功能声明中可作为左操作数的裸名称，不受用户着色词影响。
+    /// - isFeatureValueName: 功能声明中的非保留裸名称，不受用户着色词影响。
     /// - pendingPerlQuote: 当前名称可能为等待跨行定界符的引用操作符时为真。
     /// - perlQuote: 扫描器已验证的引用正文范围及定界符。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
@@ -662,6 +699,14 @@ struct PerlCodeContext: Equatable, Sendable {
                 let level = featureImports[index].arguments.count - 1
                 featureImports[index].arguments[level].receive(.unknown)
             }
+            else if token == nil, first == 47, end - start == 2, tail != .operand, tail != .optionalArgument {
+                // 等待操作数时 // 是一次空模式匹配，其结果可继续参加下一次运算。
+                // 只有已有左值或可省略参数的操作符才会把 // 交给同层复合表达式判断。
+                let level = featureImports[index].arguments.count - 1
+                featureImports[index].arguments[level].receive(.unknown)
+                tail = .operand
+                return
+            }
             else if Self.consumeFeatureArgument(
                 in: bytes[start..<end],
                 token: token,
@@ -674,7 +719,8 @@ struct PerlCodeContext: Equatable, Sendable {
                 tail = featureArgumentTail(
                     for: bytes[start..<end],
                     token: token,
-                    isValueName: isFeatureValueName || nextIsApostropheQualifier
+                    isValueName: isFeatureValueName,
+                    followedByQualifier: followedByQualifier
                 )
                 return
             }
@@ -1024,12 +1070,14 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - literal: 当前词元的非空原字节。
     /// - token: 已确认的呈现词元，普通符号与未着色的名称可为空。
-    /// - isValueName: 当前名称可作为值或后续单引号的包名前段时为真。
+    /// - isValueName: 当前词元为非保留的裸名称时为真。
+    /// - followedByQualifier: 名称后紧跟包限定符时为真，不能把该名称按独立调用解释。
     /// 返回：下一处单引号、&、// 或下标应依据的词法语境。
     private func featureArgumentTail(
         for literal: ArraySlice<UInt8>,
         token: SyntaxToken?,
-        isValueName: Bool
+        isValueName: Bool,
+        followedByQualifier: Bool
     ) -> Tail {
         if token?.kind == .string || token?.kind == .number || token?.nativeStyle == 12 {
             return .operand
@@ -1049,16 +1097,39 @@ struct PerlCodeContext: Equatable, Sendable {
             return .variableName
         case 45 where literal.last == 62:
             return .methodName
-        case 41:
+        case 60 where literal.last == 62, 41:
             return .operand
         case 43, 45:
             return literal.count == 2 && tail == .operand ? .operand : .other
         default:
-            if isValueName || tail == .variableName || tail == .methodName {
+            if tail == .variableName || tail == .methodName {
                 return .operand
             }
-            return SyntaxEngine.isWord(first) && bareNameHasEmptyPrototype(literal) == true
-                ? .operand : .other
+            guard SyntaxEngine.isWord(first) else {
+                return .other
+            }
+            if followedByQualifier {
+                return .operand
+            }
+            if let nullary = bareNameHasEmptyPrototype(literal) {
+                return nullary ? .operand : .argumentTakingSubroutine
+            }
+            if isValueName {
+                return .operand
+            }
+            // 可省略参数的内置操作符允许紧接 //，但其后的实际引号仍可开始参数。
+            switch String(decoding: literal, as: UTF8.self) {
+            case "getc", "pop", "pos", "readline", "readpipe", "readlink", "shift", "undef", "umask":
+                return .optionalArgument
+            case "__FILE__", "__LINE__", "__PACKAGE__", "__SUB__", "__CLASS__",
+                "fork", "getppid", "time", "times", "wait", "wantarray", "getlogin",
+                "getgrent", "gethostent", "getnetent", "getprotoent", "getpwent", "getservent",
+                "endgrent", "endhostent", "endnetent", "endprotoent", "endpwent", "endservent",
+                "setpwent", "setgrent":
+                return .operand
+            default:
+                return .other
+            }
         }
     }
 

@@ -231,6 +231,9 @@ public enum SyntaxEngine {
                 )
                 state.supplementalLanguageBlock = block.depth == 0 ? nil : block
             }
+            else if bytes[i] == 60, let end = perlContext?.featureReadlineEnd(in: bytes, at: i) {
+                i = end
+            }
             else if let perlContext,
                 let (body, end) = SupplementalDocumentBlock.perlHeredoc(
                     in: bytes,
@@ -350,10 +353,8 @@ public enum SyntaxEngine {
                 }
                 let word = String(decoding: bytes[start..<i], as: UTF8.self)
                 if perlContext?.isReadingFeatureArguments == true {
-                    // 普通裸名称和无参的内置值可以续接 //。呈现词表的自定义项不改变语法。
-                    isFeatureValueName =
-                        !(perlGrammarKeywords ?? keywords).contains(word)
-                        || ["undef", "__FILE__", "__LINE__", "__PACKAGE__", "__SUB__", "time"].contains(word)
+                    // 内置操作符与普通裸名称的语法不同，用户添加的着色词不能改变参数边界。
+                    isFeatureValueName = !(perlGrammarKeywords ?? keywords).contains(word)
                 }
                 if i + 1 < bytes.count, bytes[i] == 39, isWord(bytes[i + 1]), let perlContext {
                     let separated = start == 0 || NativeBasicCharacters.isSpace(bytes[start - 1])
