@@ -1,0 +1,233 @@
+import NateCore
+
+enum PerlOperandScanner {
+    /// 业务作用：从已确认的操作数位置读取句柄或文件名模式，隔离内部限定符和列表标点。
+    /// 参数说明:
+    /// - bytes: 当前物理行的原始字节。
+    /// - start: 初次遇到的左尖括号位置或未闭合模式的续行起点。
+    /// - continuationDepth: 前一行保留的未闭合深度，匹配最外层右尖括号后清零。
+    /// 返回：本行片段的排他终点。不能构成句柄或模式的双尖括号交回移位和引用文档分支。
+    static func angleEnd(in bytes: [UInt8], at start: Int, continuationDepth: inout Int) -> Int? {
+        var cursor = start
+        var depth = continuationDepth
+        var canContinue = depth > 0
+        if !canContinue {
+            guard start + 1 < bytes.count else {
+                return nil
+            }
+            if bytes[start + 1] == 60 {
+                return bytes[start...].starts(with: "<<>>".utf8) ? start + 4 : nil
+            }
+            cursor += 1
+            depth = 1
+        }
+        // 简单句柄之外的内容可构成 glob。两者都允许包名中的单引号，闭合后都可作为 // 的左值。
+        while cursor < bytes.count {
+            if bytes[cursor] == 92 {
+                cursor += 2
+                continue
+            }
+            if bytes[cursor] == 60 {
+                depth += 1
+            }
+            else if bytes[cursor] == 62 {
+                depth -= 1
+                if depth == 0 {
+                    continuationDepth = 0
+                    return cursor + 1
+                }
+                // Perl 在首行找到未转义的 > 后才按嵌套模式继续读取，单独的残缺开端不能吞掉后续代码。
+                canContinue = true
+            }
+            cursor += 1
+        }
+        continuationDepth = canContinue ? depth : 0
+        return bytes.count
+    }
+
+    /// 业务作用：识别导入中的标点标量，避免变量名中的分隔符或引号改变实参边界。
+    /// 参数说明:
+    /// - bytes: 当前物理片段的原字节。
+    /// - start: 美元符号及本行可选空白后的候选位置。
+    /// - base: 当前片段在同一快照中的字节起点。
+    /// - source: 可连续取证的原文，无法确认后续内容时为空。
+    /// - deadline: 所属高亮任务的共同截止。
+    /// 返回：相对当前片段起点的排他终点，可跨物理行。普通名称、包限定和复合解引用交回代码扫描。
+    private static func importPunctuationEnd(
+        in bytes: [UInt8],
+        at start: Int,
+        base: Int,
+        source: PieceTree?,
+        deadline: ContinuousClock.Instant
+    ) -> Int? {
+        /// 业务作用：复验控制变量和包限定符的紧邻字节，不跨过空白拼接名称。
+        /// 参数说明:
+        /// - offset: 从当前片段起点计数的原始字节位置。
+        /// 返回：当前片段或同一快照中的字节，缺少后继时为空。
+        func byte(at offset: Int) -> UInt8? {
+            if offset < bytes.count {
+                return bytes[offset]
+            }
+            guard let source, base >= 0, offset < source.byteCount - base else {
+                return nil
+            }
+            return source.byte(at: base + offset)
+        }
+
+        /// 业务作用：在允许留白的标量边界查找下一字节，跨行空白不能引入额外列表项。
+        /// 参数说明:
+        /// - offset: 名称或花括号的候选起点。
+        /// 返回：首个非空白字节和它的排他终点，原文或预算不足时不确认标量。
+        func significantByte(from offset: Int) -> (UInt8, Int)? {
+            var cursor = offset
+            while cursor < bytes.count {
+                if !PerlCodeContext.isWhitespace(bytes[cursor]) {
+                    return (bytes[cursor], cursor + 1)
+                }
+                cursor += 1
+            }
+            // 独立片段没有可靠的后继，只有与快照逐字节相符的物理行才可继续判定。
+            guard let source, base >= 0, bytes.count < source.byteCount - base,
+                bytes.last == 10 || bytes.last == 13,
+                source.bytes(in: ByteRange(base, base + bytes.count)) == bytes
+            else {
+                return nil
+            }
+            if let next = byte(at: cursor), !PerlCodeContext.isWhitespace(next) {
+                return (next, cursor + 1)
+            }
+            // 只在当前行无法确认时分块查阅后文，不为长空白复制整段正文，也不延长高亮任务的截止。
+            let limit = min(source.byteCount - base, 64 * 1024 * 1024)
+            while cursor < limit {
+                guard !Task.isCancelled, ContinuousClock.now < deadline else {
+                    return nil
+                }
+                let end = min(cursor + 4096, limit)
+                let chunk = source.bytes(in: ByteRange(base + cursor, base + end))
+                if let index = chunk.firstIndex(where: {
+                    !PerlCodeContext.isWhitespace($0)
+                }) {
+                    return (chunk[index], cursor + index + 1)
+                }
+                cursor = end
+            }
+            return nil
+        }
+
+        guard var (mark, end) = significantByte(from: start) else {
+            return nil
+        }
+        let braced = mark == 123
+        if braced {
+            guard let name = significantByte(from: end) else {
+                return nil
+            }
+            (mark, end) = name
+        }
+        guard "!\"$%&'()+,-./:;<=>?@[\\]^`{|}~".utf8.contains(mark) else {
+            return nil
+        }
+        if mark == 94, let suffix = byte(at: end), suffix == 63 || (65...95).contains(suffix) {
+            // 控制变量的第二个字节也属于名称，例如 $^[ 中的左方括号不能开启下标。
+            end += 1
+        }
+        if braced {
+            // 只合并完整的标点名称，${$ref} 等解引用仍需逐层读取。
+            guard let (closing, limit) = significantByte(from: end), closing == 125 else {
+                return nil
+            }
+            return limit
+        }
+        guard let next = byte(at: end) else {
+            return end
+        }
+        // 根包限定符是后续名称的一部分，不能把 $'name 或 $::name 截成独立标量。
+        if mark == 39 && SyntaxEngine.isWord(next) || mark == 58 && next == 58 {
+            return nil
+        }
+        // 第二个美元符号引出变量引用时，保留其名称、限定符或花括号供下一步扫描。
+        if mark == 36,
+            SyntaxEngine.isWord(next) || (48...57).contains(next) || next == 36 || next == 123
+                || next == 58 && byte(at: end + 1) == 58
+        {
+            return nil
+        }
+        return end
+    }
+
+    /// 业务作用：识别 Perl 特殊标量及数组末索引，保留它们在续行中的左操作数身份。
+    /// 参数说明:
+    /// - bytes: 当前已进入代码区的物理片段。
+    /// - start: 已确认的美元符号位置。
+    /// - inImport: 正在读取功能或常量导入时为真，需先区分特殊标量和引用开端。
+    /// - base: 当前片段的快照字节起点。
+    /// - source: 同一快照的连续原文，待处理引用文档隔断代码时不跨行查阅。
+    /// - deadline: 跨行确认变量名时适用的共同截止。
+    /// 返回：已确认标量或末索引的排他终点。花括号中的复合解引用仍交给代码扫描。
+    static func scalarEnd(
+        in bytes: [UInt8],
+        at start: Int,
+        inImport: Bool,
+        base: Int,
+        source: PieceTree?,
+        deadline: ContinuousClock.Instant
+    ) -> Int? {
+        var name = start + 1
+        while inImport, name < bytes.count, PerlCodeContext.isWhitespace(bytes[name]) {
+            name += 1
+        }
+        if inImport, name == bytes.count || bytes[name] != 35 {
+            return importPunctuationEnd(
+                in: bytes,
+                at: name,
+                base: base,
+                source: source,
+                deadline: deadline
+            )
+        }
+        guard name < bytes.count else {
+            return nil
+        }
+        var end = name + 1
+        if [33, 45, 63, 64, 124].contains(bytes[name]) {
+            return end
+        }
+        if bytes[name] == 94, end < bytes.count, (65...90).contains(bytes[end]) {
+            return end + 1
+        }
+        if bytes[name] == 36, end == bytes.count || !SyntaxEngine.isWord(bytes[end]) && bytes[end] != 123 {
+            return end
+        }
+        guard bytes[name] == 35, end < bytes.count else {
+            return nil
+        }
+        if bytes[end] == 123 {
+            // 解引用表达式继续走代码扫描，以保留嵌套括号、字符串与注释的实际范围。
+            return end
+        }
+        if bytes[end] == 36 {
+            end += 1
+        }
+        if end + 1 < bytes.count, bytes[end] == 58, bytes[end + 1] == 58 {
+            end += 2
+        }
+        guard end < bytes.count, SyntaxEngine.isWord(bytes[end]) else {
+            return nil
+        }
+        end += 1
+        while end < bytes.count {
+            if SyntaxEngine.isWord(bytes[end]) || (48...57).contains(bytes[end]) {
+                end += 1
+            }
+            else if end + 2 < bytes.count, bytes[end] == 58, bytes[end + 1] == 58,
+                SyntaxEngine.isWord(bytes[end + 2])
+            {
+                end += 3
+            }
+            else {
+                break
+            }
+        }
+        return end
+    }
+}

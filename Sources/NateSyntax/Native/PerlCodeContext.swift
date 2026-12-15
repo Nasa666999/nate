@@ -457,42 +457,11 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - start: 初次遇到的左尖括号位置或未闭合模式的续行起点。
     /// 返回：本行片段的排他终点，跨行时只保存嵌套深度。比较、左移和引用文档交回各自的扫描分支。
     mutating func importAngleEnd(in bytes: [UInt8], at start: Int) -> Int? {
-        var cursor = start
-        var depth = importGlobDepth
-        var canContinue = continuesImportGlob
-        if !canContinue {
-            // 只能在值起点开启句柄，否则比较和变量名后的正文会被当作文件名模式。
-            guard expectsImportOperand, start + 1 < bytes.count else {
-                return nil
-            }
-            if bytes[start + 1] == 60 {
-                return bytes[start...].starts(with: "<<>>".utf8) ? start + 4 : nil
-            }
-            cursor += 1
-            depth = 1
+        // 首段只能在值起点开启。续行已占据一个操作数，不能再要求外层仍处于等待值的状态。
+        guard continuesImportGlob || expectsImportOperand else {
+            return nil
         }
-        // 简单句柄之外的内容可构成 glob。两者都允许包名中的单引号，闭合后都可作为 // 的左值。
-        while cursor < bytes.count {
-            if bytes[cursor] == 92 {
-                cursor += 2
-                continue
-            }
-            if bytes[cursor] == 60 {
-                depth += 1
-            }
-            else if bytes[cursor] == 62 {
-                depth -= 1
-                if depth == 0 {
-                    importGlobDepth = 0
-                    return cursor + 1
-                }
-                // Perl 在首行找到未转义的 > 后才按嵌套模式继续读取，单独的残缺开端不能吞掉后续代码。
-                canContinue = true
-            }
-            cursor += 1
-        }
-        importGlobDepth = canContinue ? depth : 0
-        return bytes.count
+        return PerlOperandScanner.angleEnd(in: bytes, at: start, continuationDepth: &importGlobDepth)
     }
 
     /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。
