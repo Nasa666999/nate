@@ -308,6 +308,8 @@ struct PerlCodeContext: Equatable, Sendable {
     private enum ConstantElement: Equatable {
         case start
         case scalar
+        case pendingNegation
+        case negatedList
         case expanded(wasKey: Bool, keyCount: Int, exceededBudget: Bool)
     }
 
@@ -714,13 +716,17 @@ struct PerlCodeContext: Equatable, Sendable {
                 return
             }
         }
+        let followedByQualifier =
+            nextIsApostropheQualifier
+            || end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
         if !constantHashes.isEmpty,
             consumeConstantListToken(
                 in: bytes,
                 from: start,
                 to: end,
                 token: token,
-                quote: perlQuote
+                quote: perlQuote,
+                followedByQualifier: followedByQualifier
             )
         {
             return
@@ -732,9 +738,6 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .other
             return
         }
-        let followedByQualifier =
-            nextIsApostropheQualifier
-            || end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
         if isReadingFeatureArguments {
             let index = featureImports.count - 1
             if let pending = featureImports[index].pendingWordOperator {
@@ -1495,33 +1498,46 @@ struct PerlCodeContext: Equatable, Sendable {
         return constantHashes.count - 1
     }
 
-    /// 业务作用：区分需要展开的字面词组和作为单一元素的表达式。
+    /// 业务作用：区分可展开的常量键值列表和只占一个位置的表达式，保留当前分组的绑定范围。
     /// 参数说明:
     /// - bytes: 当前物理片段的原字节。
     /// - start: 词元的原字节起点。
     /// - end: 词元的排他终点。
     /// - token: 已确认的呈现词元。
     /// - quote: 扫描器已确认的引用片段及其完整定界信息。
-    /// 返回：字面词组已处理时为真。
+    /// - followedByQualifier: 当前名称后紧接包限定符时为真，不能按独立运算符处理。
+    /// 返回：已处理词组或表达式内部的分隔符时为真，其余词元仍参与常规结构扫描。
     private mutating func consumeConstantListToken(
         in bytes: [UInt8],
         from start: Int,
         to end: Int,
         token: SyntaxToken?,
-        quote: PerlQuotedFragment?
+        quote: PerlQuotedFragment?,
+        followedByQualifier: Bool
     ) -> Bool {
         guard let hash = constantListIndex, let element = constantHashes[hash].elements.last else {
             return false
         }
+        let level = constantHashes[hash].elements.count - 1
         let first = bytes[start]
-        if token == nil,
-            first == 41 || first == 44 || first == 125
-                || first == 61 && end - start == 2 && bytes[start + 1] == 62
-                || first == 40 && element == .start
-        {
+        let arrow = token == nil && first == 61 && end - start == 2 && bytes[start + 1] == 62
+        let separator = arrow || token == nil && first == 44
+        if element == .pendingNegation {
+            // 空白和注释不能决定 not 的身份。胖逗号确认裸键，显式参数则止于对应右括号。
+            let bounded = arrow || token == nil && first == 40
+            constantHashes[hash].elements[level] = bounded ? .scalar : .negatedList
+        }
+        if constantHashes[hash].elements[level] == .negatedList {
+            // 裸 not 的右侧逗号和词组不再产生外层键值。仍扫描嵌套结构，以便只在本组结束时恢复。
+            if separator {
+                tail = .other
+                return true
+            }
             return false
         }
-        let level = constantHashes[hash].elements.count - 1
+        if separator || token == nil && (first == 41 || first == 125 || first == 40 && element == .start) {
+            return false
+        }
         if token?.nativeStyle == 30, let quote {
             if quote.startsLiteral, element == .start {
                 constantHashes[hash].elements[level] = .expanded(
@@ -1548,7 +1564,15 @@ struct PerlCodeContext: Equatable, Sendable {
             constantHashes[hash].keyBudgetExceeded = exceededBudget
             constantHashes[hash].expectsKey = wasKey
         }
-        constantHashes[hash].elements[level] = .scalar
+        // 变量、方法和普通包名中的同名词不截断后续键，CORE::not 仍指向内置运算符。
+        if token?.kind != .string, bytes[start..<end].elementsEqual("not".utf8),
+            expectsImportOperand || tail == .coreQualifier, !followedByQualifier
+        {
+            constantHashes[hash].elements[level] = .pendingNegation
+        }
+        else {
+            constantHashes[hash].elements[level] = .scalar
+        }
         return false
     }
 
@@ -1579,8 +1603,10 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：补齐可确认的键，并准备接收同层的下一个元素。
     private mutating func finishConstantListElement(at hash: Int) {
         let level = constantHashes[hash].elements.count - 1
-        if constantHashes[hash].elements[level] == .scalar {
-            if constantHashes[hash].expectsKey, case .constantName(let name) = tail {
+        let element = constantHashes[hash].elements[level]
+        if element == .scalar || element == .negatedList {
+            // 否定表达式只贡献一个布尔值，末尾的名称不代表独立常量。
+            if element == .scalar, constantHashes[hash].expectsKey, case .constantName(let name) = tail {
                 collectConstantKey(name, at: hash)
             }
             constantHashes[hash].expectsKey.toggle()
