@@ -67,7 +67,7 @@ extension EditorView {
         }
     }
 
-    /// 业务作用：高亮基于固定快照在后台传播，身份或资源变化后拒绝迟到结果。
+    /// 业务作用：高亮基于固定快照在后台传播，正文变化时仅为不依赖后文的词法保留未编辑前缀。
     /// 参数说明:
     /// - line: 当前请求呈现的逻辑行。
     /// 返回：已验证的缓存；缺少结果时暂用中性样式并安排后台计算。
@@ -82,13 +82,14 @@ extension EditorView {
             syntaxGeneration = UUID()
             syntaxFailure = nil
             syntaxFailedLines = nil
-            // 续行、UDL 短语及原生词法前瞻依赖后续原文，正文变化后须重新确认完整前缀与修订。
+            // 续行、UDL 短语及原生词法前瞻依赖后续原文。Perl 标点标量可跨空行，
+            // 仅修改名称或右花括号也会改变前行样式和中间检查点，不能沿用旧修订的前缀。
             if !language.usesSharedCLexer,
                 ![
                     "python", "registry", "latex", "rust", "yaml", "powershell", "objc", "r", "lua", "mssql",
                     "sql", "css", "batch", "toml", "cmake", "pascal", "nncrontab", "asm", "fortran",
                     "fortran77", "ada", "asn1", "autoit", "bash", "html", "xml", "php", "jsp", "asp",
-                    "javascript",
+                    "javascript", "perl",
                 ]
                 .contains(
                     language.id
