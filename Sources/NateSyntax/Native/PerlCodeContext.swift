@@ -479,11 +479,16 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - bytes: 当前物理片段的原字节。
     /// - index: 候选单引号的位置。
-    /// 返回：名称两段相连且当前语境允许包限定时为真。
+    /// 返回：名称成分相连或根包简写成立，且当前语境允许包限定时为真。
     func usesApostropheQualifier(in bytes: [UInt8], at index: Int) -> Bool {
-        guard index > 0, index + 1 < bytes.count, SyntaxEngine.isWord(bytes[index + 1]),
-            SyntaxEngine.isWord(bytes[index - 1]) || (48...57).contains(bytes[index - 1])
-        else {
+        guard index > 0, index + 1 < bytes.count, SyntaxEngine.isWord(bytes[index + 1]) else {
+            return false
+        }
+        // 变量或调用前缀可直接限定根包，只有紧接名称时才能把单引号视为限定符。
+        if tail == .variableName, [36, 37, 38, 64].contains(bytes[index - 1]) {
+            return true
+        }
+        guard SyntaxEngine.isWord(bytes[index - 1]) || (48...57).contains(bytes[index - 1]) else {
             return false
         }
         switch tail {
@@ -597,6 +602,9 @@ struct PerlCodeContext: Equatable, Sendable {
             tail = .other
             return
         }
+        let followedByQualifier =
+            nextIsApostropheQualifier
+            || end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
         if isReadingFeatureArguments {
             let index = featureImports.count - 1
             if featureImports[index].pendingWordOperator {
@@ -624,7 +632,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 in: bytes[start..<end],
                 token: token,
                 quote: perlQuote,
-                isNameComponent: tail == .variableName || tail == .methodName,
+                isNameComponent: tail == .variableName || tail == .methodName || followedByQualifier,
                 declaration: &featureImports[index],
                 budgetExceeded: &featureArgumentBudgetExceeded
             ) {
@@ -635,16 +643,20 @@ struct PerlCodeContext: Equatable, Sendable {
                 {
                     tail = .variableName
                 }
-                else if token == nil, end - start == 2,
-                    first == 45 && bytes[start + 1] == 62 || first == 58 && bytes[start + 1] == 58
+                else if token == nil,
+                    first == 39 || first == 58 && end - start == 2 && bytes[start + 1] == 58
                 {
-                    // 方法名和包限定名可以与 and、or、xor 同名。
+                    // 扫描器已排除实际字符串。两种包限定符后的每一段都保持名称身份。
+                    tail = .variableName
+                }
+                else if token == nil, end - start == 2, first == 45, bytes[start + 1] == 62 {
                     tail = .methodName
                 }
-                else if tail == .variableName || tail == .methodName || first == 41
+                else if nextIsApostropheQualifier || tail == .variableName || tail == .methodName
+                    || first == 41
                     || token?.kind == .string || token?.kind == .number || token?.nativeStyle == 12
                 {
-                    // 变量后的花括号可含裸键，完整的值也能作为按位运算的左操作数。
+                    // 包名前段须保持到单引号到达。完整的值允许续接下标或按位运算。
                     tail = .operand
                 }
                 else {
@@ -942,8 +954,7 @@ struct PerlCodeContext: Equatable, Sendable {
             consumeWord(
                 bytes[start..<end],
                 attachedToPrefix: start > 0 && [36, 37, 38, 39, 58, 62, 64].contains(bytes[start - 1]),
-                followedByQualifier: nextIsApostropheQualifier
-                    || end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
+                followedByQualifier: followedByQualifier
             )
         }
     }
@@ -1008,7 +1019,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - literal: 当前词元原字节。
     /// - token: 词法确认的词元。
     /// - quote: 引用型词元的实际定界信息。
-    /// - isNameComponent: 当前单词是变量、方法或包限定名的一部分时为真。
+    /// - isNameComponent: 当前单词属于变量、显式调用、方法或包限定名时为真。
     /// - declaration: 当前仍需确认的功能参数。
     /// - budgetExceeded: 需要保留的不同参数状态超出容量时阻止发布本行样式。
     /// 返回：仍可读取实参时为真，配对失败或容量不足时结束当前声明。
