@@ -424,6 +424,7 @@ struct PerlCodeContext: Equatable, Sendable {
             ? NativeBasicCharacters.lowercase(bytes[index + 1]) : 0
         let hex = prefix == 120
         let hasBasePrefix = hex || prefix == 98 || prefix == 111
+        let legacyOctal = (48...55).contains(prefix) || prefix == 95
         if hasBasePrefix {
             index += 2
         }
@@ -438,7 +439,9 @@ struct PerlCodeContext: Equatable, Sendable {
             {
                 index += 1
             }
-            else if NativeBasicCharacters.lowercase(byte) == (hasBasePrefix ? 112 : 101) {
+            else if NativeBasicCharacters.lowercase(byte) == (hasBasePrefix ? 112 : 101)
+                || legacyOctal && NativeBasicCharacters.lowercase(byte) == 112
+            {
                 // 指数的符号属于数值，不能单独作为运算符使条件变为未知。
                 index += 1
                 if index < bytes.count, bytes[index] == 43 || bytes[index] == 45 {
@@ -1543,18 +1546,52 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if digits.count > 1, digits[0] == 48 {
             let prefix = NativeBasicCharacters.lowercase(digits[1])
-            if prefix == 98 || prefix == 111 {
-                return basedNumberTruth(in: digits.dropFirst(2), bits: prefix == 98 ? 1 : 3)
+            switch prefix {
+            case 98:
+                return basedNumberTruth(in: digits.dropFirst(2), bits: 1)
+            case 111:
+                return basedNumberTruth(in: digits.dropFirst(2), bits: 3)
+            case 120:
+                return basedNumberTruth(in: digits.dropFirst(2), bits: 4)
+            case 48...55 where digits.contains(112) || digits.contains(80):
+                // 旧式八进制以单个零开头，也可带二进制指数。
+                return basedNumberTruth(in: digits.dropFirst(), bits: 3)
+            default:
+                break
             }
         }
-        // 十进制和十六进制浮点数按指数折算，避免把 0e2 或下溢到零的值判为真。
+        // 十进制直接按浮点值判断，避免把 0e2 或下溢到零的值判为真。
         guard let number = Double(String(decoding: digits, as: UTF8.self)) else {
             return nil
         }
         return number != 0
     }
 
-    /// 业务作用：判定 Perl 二进制和八进制字面量，带 p 指数时按二的幂计入小数位。
+    /// 业务作用：按 Perl 的二进制浮点字面规则读取 p 后的有符号十进制指数。
+    /// 参数说明:
+    /// - suffix: 已去掉分隔符的指数部分，允许以正负号开头。
+    /// 返回：保留首次超出正规指数范围的前缀，数位缺失或后续出现非数位时为空。
+    private static func binaryExponent(_ suffix: ArraySlice<UInt8>) -> Int? {
+        let negative = suffix.first == 45
+        let digits = negative || suffix.first == 43 ? suffix.dropFirst() : suffix
+        guard !digits.isEmpty else {
+            return nil
+        }
+        let limit = negative ? -Double.leastNormalMagnitude.exponent : Double.greatestFiniteMagnitude.exponent
+        var magnitude = 0
+        for byte in digits {
+            guard (48...57).contains(byte) else {
+                return nil
+            }
+            // 首次越界的数位仍影响次正规数。余下数位只校验格式，不再累积，长指数也不会溢出。
+            if magnitude <= limit {
+                magnitude = magnitude * 10 + Int(byte - 48)
+            }
+        }
+        return negative ? -magnitude : magnitude
+    }
+
+    /// 业务作用：判定 Perl 二、八、十六进制字面量，按实际保留的小数位折算二次幂。
     /// 参数说明:
     /// - body: 去掉进制前缀和分隔符的数字。
     /// - bits: 每位数字对应的二进制位数。
@@ -1565,40 +1602,49 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         var exponent = 0
         if let marker {
-            guard let power = Int(String(decoding: body[(marker + 1)...], as: UTF8.self)) else {
+            guard let power = binaryExponent(body[(marker + 1)...]) else {
                 return nil
             }
-            // 行内数位移位量有界，远大于该范围的指数只会产生溢出或下溢。
-            let bound = body.count * bits + 2048
-            exponent = max(-bound, min(bound, power))
+            exponent = power
         }
+        let precision = Double.significandBitCount + 1
+        var usedBits = 0
+        var nonzero = false
         var fraction = false
         var hasDigit = false
-        var significand: UInt64 = 0
         for byte in body[..<(marker ?? body.endIndex)] {
             if byte == 46, !fraction, marker != nil {
                 fraction = true
                 continue
             }
-            guard byte >= 48, byte - 48 < 1 << bits else {
+            guard let digit = hexDigit(byte), digit < 1 << bits else {
                 return nil
             }
             hasDigit = true
             if fraction {
-                exponent -= bits
+                // Perl 在尾数边界只纳入末位的高位部分，后续小数位不再改变二次幂。
+                if usedBits < precision {
+                    usedBits += bits
+                    let retained = usedBits > precision ? usedBits - precision : bits
+                    exponent -= retained
+                    nonzero = nonzero || digit >> (bits - retained) != 0
+                }
             }
-            // 长数字只保留高位，其余位数由指数补偿，避免尾数整数溢出后变成零。
-            if significand > UInt64.max >> bits {
-                exponent += bits
-            }
-            else {
-                significand = (significand << bits) | UInt64(byte - 48)
+            else if nonzero || digit != 0 {
+                if !nonzero {
+                    // 首个非零整数位按四位数字去除前导零，后续数位按各自进制占用有效位。
+                    usedBits = Int.bitWidth - digit.leadingZeroBitCount - 4
+                    nonzero = true
+                }
+                usedBits += bits
             }
         }
         guard hasDigit else {
             return nil
         }
-        return Double(sign: .plus, exponent: exponent, significand: Double(significand)) != 0
+        // 先算二次幂再乘整数尾数。幂下溢后不能靠尾数放大，零乘无穷得到的 NaN 在 Perl 中也为真。
+        return exponent > Double.greatestFiniteMagnitude.exponent
+            || nonzero && exponent >= Double.leastNonzeroMagnitude.exponent
     }
 
     /// 业务作用：根据已还原的 Perl 字面值识别功能名及标量真假。
