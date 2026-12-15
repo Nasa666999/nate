@@ -60,6 +60,24 @@ enum PerlOperandScanner {
         source: PieceTree?,
         deadline: ContinuousClock.Instant
     ) -> Int? {
+        var confirmedSource: PieceTree?
+        /// 业务作用：只允许与当前片段逐字节相符的原文提供后继，避免无关正文改变标量名称或续行范围。
+        /// 参数说明: 无。
+        /// 返回：有后继且原字节一致时复用本次标量判定的原文，独立片段或快照不匹配时为空。
+        func matchingSource() -> PieceTree? {
+            if let confirmedSource {
+                return confirmedSource
+            }
+            // 控制变量和包限定也可能恰好在片段末尾，读取单个紧邻字节前同样需要确认来源。
+            guard let source, base >= 0, bytes.count < source.byteCount - base,
+                source.bytes(in: ByteRange(base, base + bytes.count)) == bytes
+            else {
+                return nil
+            }
+            confirmedSource = source
+            return source
+        }
+
         /// 业务作用：复验控制变量和包限定符的紧邻字节，不跨过空白拼接名称。
         /// 参数说明:
         /// - offset: 从当前片段起点计数的原始字节位置。
@@ -68,7 +86,7 @@ enum PerlOperandScanner {
             if offset < bytes.count {
                 return bytes[offset]
             }
-            guard let source, base >= 0, offset < source.byteCount - base else {
+            guard let source = matchingSource(), offset < source.byteCount - base else {
                 return nil
             }
             return source.byte(at: base + offset)
@@ -86,11 +104,8 @@ enum PerlOperandScanner {
                 }
                 cursor += 1
             }
-            // 独立片段没有可靠的后继，只有与快照逐字节相符的物理行才可继续判定。
-            guard let source, base >= 0, bytes.count < source.byteCount - base,
-                bytes.last == 10 || bytes.last == 13,
-                source.bytes(in: ByteRange(base, base + bytes.count)) == bytes
-            else {
+            // 只有真实行尾才能把后续空白作为跨行名称的一部分，截断片段不推测剩余正文。
+            guard bytes.last == 10 || bytes.last == 13, let source = matchingSource() else {
                 return nil
             }
             if let next = byte(at: cursor), !PerlCodeContext.isWhitespace(next) {
