@@ -245,7 +245,7 @@ struct PerlCodeContext: Equatable, Sendable {
         enum WordOperator: Equatable {
             case binary
             case negation
-            case listCall
+            case listCall(PerlListStart)
         }
 
         let action: FeatureImportAction
@@ -304,7 +304,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case start
         case scalar
         case pendingNegation
-        case pendingCall
+        case pendingCall(PerlListStart)
         case listExpression
         case expanded(wasKey: Bool, keyCount: Int, exceededBudget: Bool)
     }
@@ -728,7 +728,11 @@ struct PerlCodeContext: Equatable, Sendable {
                             featureImports[index].arguments[level].inRightwardList = true
                         }
                     }
-                    else {
+                    else if pending == .listCall(.acceptsBlock), token == nil, first == 123 {
+                        // 块内的逗号由内层结构处理。回到本层后，再区分外层分隔符和调用的其余参数。
+                        featureImports[index].pendingWordOperator = .listCall(.afterBlock)
+                    }
+                    else if case .listCall(let position) = pending {
                         // 只有已开始传参的无括号调用才接收后续功能名，不能把结果运算当成首个实参。
                         featureImports[index].arguments[level].inRightwardList =
                             PerlOperandScanner.startsListArgument(
@@ -736,7 +740,8 @@ struct PerlCodeContext: Equatable, Sendable {
                                 from: start,
                                 to: end,
                                 token: token,
-                                followedByQualifier: followedByQualifier
+                                followedByQualifier: followedByQualifier,
+                                position: position
                             )
                     }
                 }
@@ -1039,6 +1044,15 @@ struct PerlCodeContext: Equatable, Sendable {
                 tail = .operand
             }
             braceDepth = max(0, braceDepth - 1)
+            // 仅当首参代码块回到调用所在层时才恢复实参起点，块内的普通右花括号仍是操作数。
+            // 若保留左值语境，紧接的匹配、文件名模式或引用文档会被读成二元运算。
+            if isReadingFeatureArguments && featureImports.last?.pendingWordOperator == .listCall(.afterBlock)
+                || constantListIndex.map({
+                    constantHashes[$0].elements.last == .pendingCall(.afterBlock)
+                }) == true
+            {
+                tail = .argumentTakingSubroutine
+            }
         default:
             if !SyntaxEngine.isWord(first) {
                 tail = .other
@@ -1203,10 +1217,10 @@ struct PerlCodeContext: Equatable, Sendable {
     private mutating func featureCallTail(_ prototype: SubroutinePrototype) -> Tail {
         let index = featureImports.count - 1
         // 已进入右侧列表的调用不改变外层范围，内置逻辑词仍按自身的优先级处理。
-        if prototype.binding == .list, featureImports[index].pendingWordOperator == nil,
+        if let position = prototype.binding.listStart, featureImports[index].pendingWordOperator == nil,
             featureImports[index].arguments.last?.inRightwardList == false
         {
-            featureImports[index].pendingWordOperator = .listCall
+            featureImports[index].pendingWordOperator = .listCall(position)
         }
         return prototype.binding == .nullary ? .operand : .argumentTakingSubroutine
     }
@@ -1546,14 +1560,20 @@ struct PerlCodeContext: Equatable, Sendable {
             let bounded = arrow || token == nil && first == 40
             constantHashes[hash].elements[level] = bounded ? .scalar : .listExpression
         }
-        else if element == .pendingCall {
+        else if case .pendingCall(let position) = element {
+            if position == .acceptsBlock, token == nil, first == 123 {
+                // 首位 & 接收独立代码块。保留当前哈希位置，块后没有其它实参时逗号仍分隔外层键值。
+                constantHashes[hash].elements[level] = .pendingCall(.afterBlock)
+                return false
+            }
             // 名称后的方法箭头和二元运算作用在调用结果上，不改变后面独立键的归属。
             let startsList = PerlOperandScanner.startsListArgument(
                 in: bytes,
                 from: start,
                 to: end,
                 token: token,
-                followedByQualifier: followedByQualifier
+                followedByQualifier: followedByQualifier,
+                position: position
             )
             constantHashes[hash].elements[level] = startsList ? .listExpression : .scalar
         }
@@ -2216,13 +2236,13 @@ struct PerlCodeContext: Equatable, Sendable {
     private mutating func consumeSubroutine(_ prototype: SubroutinePrototype) {
         tail = prototype.binding == .nullary ? .operand : .argumentTakingSubroutine
         // 只有当前层独立表达式才能开始新的列表调用，不能覆盖外层已确定的否定或调用范围。
-        guard prototype.binding == .list, let hash = constantListIndex,
+        guard let position = prototype.binding.listStart, let hash = constantListIndex,
             constantHashes[hash].elements.last == .scalar
         else {
             return
         }
         let level = constantHashes[hash].elements.count - 1
-        constantHashes[hash].elements[level] = .pendingCall
+        constantHashes[hash].elements[level] = .pendingCall(position)
     }
 
     /// 业务作用：解析未限定的子程序声明，保留已有词法前置声明或包别名的归属。

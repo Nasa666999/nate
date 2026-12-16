@@ -1,20 +1,22 @@
 import NateCore
 
 enum PerlOperandScanner {
-    /// 业务作用：区分无括号列表调用的首个实参与已经作用在调用结果上的运算符。
+    /// 业务作用：区分无括号调用的列表起点与作用在调用结果上的运算符。
     /// 参数说明:
     /// - bytes: 当前代码片段的原字节。
-    /// - start: 名称之后首个有效词元的起点。
+    /// - start: 名称或首参代码块之后的首个有效词元起点。
     /// - end: 该词元的排他终点。
     /// - token: 扫描器已确认的字面、标量或关键字样式。
     /// - followedByQualifier: 当前词元是否仍有包限定后缀。
-    /// 返回：只有确有首个无括号实参时，调用才继续接收同层的逗号列表。
+    /// - position: 普通参数起点或已经接收首个代码块后的列表起点。
+    /// 返回：只有已开始读取无括号参数列表时，调用才继续接收同层逗号。
     static func startsListArgument(
         in bytes: [UInt8],
         from start: Int,
         to end: Int,
         token: SyntaxToken?,
-        followedByQualifier: Bool
+        followedByQualifier: Bool,
+        position: PerlListStart
     ) -> Bool {
         // 已确认的字面、数值和标量不能按其首字节解释，空匹配和小数也能独立成为参数。
         if let token, token.kind != .keyword {
@@ -22,8 +24,11 @@ enum PerlOperandScanner {
         }
         let next = start + 1 < bytes.count ? bytes[start + 1] : nil
         switch bytes[start] {
-        case 40, 41, 44, 59, 61, 62, 63, 93, 94, 124, 125:
-            // 显式参数、外层分隔或只接受左值的运算都不能开启新的右侧列表。
+        case 40:
+            // 代码块已作为首参传入时，后面的圆括号是剩余列表中的分组，不能再界定整次调用。
+            return position == .afterBlock
+        case 41, 44, 59, 61, 62, 63, 93, 94, 124, 125:
+            // 外层分隔或只接受左值的运算都不能开启新的右侧列表。
             return false
         case 33:
             return next != 61 && next != 126
