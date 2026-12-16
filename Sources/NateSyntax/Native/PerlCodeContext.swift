@@ -169,7 +169,7 @@ struct PerlCodeContext: Equatable, Sendable {
         var previous: FeatureValue?
         var operand: Operand = .empty
         var condition: LogicalCondition = .none
-        var inNegatedList = false
+        var inRightwardList = false
 
         /// 业务作用：取得列表位置已确认的实参，尚未完成的表达式不会提供功能名。
         /// 参数说明: 无。
@@ -245,6 +245,7 @@ struct PerlCodeContext: Equatable, Sendable {
         enum WordOperator: Equatable {
             case binary
             case negation
+            case listCall
         }
 
         let action: FeatureImportAction
@@ -721,9 +722,9 @@ struct PerlCodeContext: Equatable, Sendable {
                         featureImports[index].arguments[level].condition = .listExpression
                         featureImports[index].arguments[level].operand = .unknown
                     }
-                    else if token != nil || first != 40 {
-                        // not(...) 的操作数止于右括号。省略括号时，右侧逗号仍属于被否定的表达式。
-                        featureImports[index].arguments[level].inNegatedList = true
+                    else if token != nil || first != 40 && (pending == .negation || first != 44) {
+                        // 显式括号限定实参。列表调用后直接遇到逗号表示没有实参，后面的功能名仍属外层。
+                        featureImports[index].arguments[level].inRightwardList = true
                     }
                 }
             }
@@ -743,7 +744,8 @@ struct PerlCodeContext: Equatable, Sendable {
                 token: token,
                 quote: perlQuote,
                 quotedScalar: quotedScalar,
-                isNameComponent: tail == .variableName || tail == .methodName || followedByQualifier,
+                isNameComponent: expectsQualifiedNameComponent(separated: false) || tail == .methodName
+                    || followedByQualifier,
                 declaration: &featureImports[index],
                 budgetExceeded: &featureArgumentBudgetExceeded
             ) {
@@ -1112,8 +1114,8 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - token: 已确认的呈现词元，普通符号与未着色的名称可为空。
     /// - isValueName: 当前词元为非保留的裸名称时为真。
     /// - followedByQualifier: 名称后紧跟包限定符时为真，不能把该名称按独立调用解释。
-    /// 返回：下一处包限定符、类型球、显式调用、匹配或下标应依据的词法语境。
-    private func featureArgumentTail(
+    /// 返回：下一处包限定符、匹配或下标应依据的词法语境，并保留需要确认参数边界的列表调用。
+    private mutating func featureArgumentTail(
         for literal: ArraySlice<UInt8>,
         token: SyntaxToken?,
         isValueName: Bool,
@@ -1124,13 +1126,23 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         let first = literal[literal.startIndex]
         switch first {
-        case 36, 39, 64:
-            // 扫描器已排除实际字符串。两种包限定符后的每一段都保持名称身份。
+        case 36, 64:
             return .variableName
         case 37, 42:
             // 只有等待操作数时才引出哈希或类型球名称。取模、乘法和乘方之后仍可读取引号或正则。
             return tail == .operand ? .other : .variableName
-        case 58 where literal.count == 2:
+        case 39,
+            58 where literal.count == 2:
+            // 普通包调用要沿两种限定符解析实际符号，变量和显式调用不能继承同名子程序的原型。
+            if case .namePrefix(let name, _) = tail {
+                return .qualifiedName(name, forPrint: false)
+            }
+            if tail == .coreName {
+                return .coreQualifier
+            }
+            if expectsImportOperand {
+                return .qualifiedName(Self.rootPackage, forPrint: false)
+            }
             return .variableName
         case 38 where literal.count == 1 && tail != .operand:
             // 等待操作数的单个 & 引出显式调用名，已有左值时仍保留按位与。
@@ -1148,14 +1160,42 @@ struct PerlCodeContext: Equatable, Sendable {
             guard SyntaxEngine.isWord(first) else {
                 return .other
             }
-            if followedByQualifier {
+            if case .qualifiedName(let prefix, _) = tail {
+                let name = Self.qualifiedName(literal, after: prefix, isPackage: followedByQualifier)
+                if followedByQualifier {
+                    return .namePrefix(name, forPrint: false)
+                }
+                if let name, let prototype = packagePrototype(named: name) {
+                    return featureCallTail(prototype)
+                }
                 return .operand
             }
+            if followedByQualifier {
+                if literal.elementsEqual("CORE".utf8) {
+                    return .coreName
+                }
+                return .namePrefix(literal.count <= 256 ? Name(literal) : nil, forPrint: false)
+            }
             if let prototype = barePrototype(named: literal) {
-                return prototype.binding == .nullary ? .operand : .argumentTakingSubroutine
+                return featureCallTail(prototype)
             }
             return Self.importWordTail(literal, isValueName: isValueName)
         }
+    }
+
+    /// 业务作用：让功能列表中的已知调用遵守实际原型，防止右侧实参冒充独立的功能名。
+    /// 参数说明:
+    /// - prototype: 当前名称在作用域中实际生效的原型。
+    /// 返回：调用后的词法语境。列表调用保留到下一有效词元，再决定是否接收同层逗号。
+    private mutating func featureCallTail(_ prototype: SubroutinePrototype) -> Tail {
+        let index = featureImports.count - 1
+        // 已进入右侧列表的调用不改变外层范围，内置逻辑词仍按自身的优先级处理。
+        if prototype.binding == .list, featureImports[index].pendingWordOperator == nil,
+            featureImports[index].arguments.last?.inRightwardList == false
+        {
+            featureImports[index].pendingWordOperator = .listCall
+        }
+        return prototype.binding == .nullary ? .operand : .argumentTakingSubroutine
     }
 
     /// 业务作用：让导入顶层和动态子表达式按同一规则区分裸值、可选参数和等待实参的调用。
@@ -1213,10 +1253,10 @@ struct PerlCodeContext: Equatable, Sendable {
                 declaration.pendingWordOperator = .negation
             }
         }
-        if declaration.arguments[level].inNegatedList,
+        if declaration.arguments[level].inRightwardList,
             token != nil || literal.first != 40 && literal.first != 41
         {
-            // not 右侧的内容不再提供独立功能名。圆括号仍须配对，优先级更低的单词运算仍须确认。
+            // 否定或调用的右侧不再提供独立功能名。圆括号仍须配对，优先级更低的单词运算仍须确认。
             return true
         }
         if token?.kind == .string {
