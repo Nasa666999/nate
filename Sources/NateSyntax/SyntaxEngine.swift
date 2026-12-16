@@ -25,7 +25,7 @@ public enum SyntaxEngine {
     /// - language: 固定语言定义。
     /// - keywords: 与该定义一同建立的关键字集合。
     /// - perlGrammarKeywords: 随包的 Perl 关键字集合，用于区分限定符和字面引号。
-    /// - source: 同一快照的原文，用于确认跨行标点标量，独立片段只使用本地证据。
+    /// - snapshot: 供跨行标点标量确认来源和原始字节的快照，独立片段只使用本地证据。
     /// - state: 本流程独立词法状态。
     /// - deadline: 跨行字符串与 Perl 词法采用的共同截止。
     /// - allowsCoffeeInterpolation: 允许在外层字符串内单独扫描插值；表达式内部禁用重复进入。
@@ -36,7 +36,7 @@ public enum SyntaxEngine {
         language: LanguageDefinition,
         keywords: Set<String>,
         perlGrammarKeywords: Set<String>? = nil,
-        source: PieceTree? = nil,
+        snapshot: DocumentSnapshot? = nil,
         state: inout SyntaxState,
         deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(5)),
         allowsCoffeeInterpolation: Bool = true
@@ -49,8 +49,15 @@ public enum SyntaxEngine {
         }
         if language.id != "perl" {
             state.pendingPerlHeredocs.removeAll()
-            state.remainingPerlScalarBytes = 0
+            state.perlScalarContinuation = nil
             state.perlCodeContext = PerlCodeContext()
+        }
+        else if let continuation = state.perlScalarContinuation {
+            // 首段已经登记了整个标量，来源中断后不能把新正文当作旧标量，也不能从半个名称继续解释声明。
+            guard state.diagnostic == nil, continuation.matches(text, base: base, snapshot: snapshot) else {
+                state.diagnostic = "Perl 标量续片段与原快照、连续位置或实际字节不一致。"
+                return []
+            }
         }
         else if state.supplementalDocumentBlock == nil, !state.pendingPerlHeredocs.isEmpty {
             // 引用正文从下一物理行开始，同一开端行的多个定界符按声明顺序交接。
@@ -58,7 +65,7 @@ public enum SyntaxEngine {
         }
         if state.supplementalDocumentBlock?.requiresExactClose == true
             || state.blockEnd.isEmpty && state.supplementalLanguageBlock == nil
-                && !state.perlCodeContext.continuesImportGlob && state.remainingPerlScalarBytes == 0,
+                && !state.perlCodeContext.continuesImportGlob && state.perlScalarContinuation == nil,
             let tokens = SupplementalDocumentBlock.scan(
                 text,
                 base: base,
@@ -109,10 +116,11 @@ public enum SyntaxEngine {
             emit(0, bytes.count, .heading)
             return result
         }
-        if state.remainingPerlScalarBytes > 0 {
-            // 开头片段已登记一次操作数。检查点只传递剩余字节数，续行的标点和闭合括号不能再进入声明。
-            i = min(bytes.count, state.remainingPerlScalarBytes)
-            state.remainingPerlScalarBytes -= i
+        if var continuation = state.perlScalarContinuation {
+            // 只投影当前片段可见的部分，标量内的标点和闭合括号不能再进入声明。
+            i = min(bytes.count, continuation.end - base)
+            continuation.next += i
+            state.perlScalarContinuation = continuation.next < continuation.end ? continuation : nil
             emit(0, i, .text, style: "perl:12")
         }
         while i < bytes.count {
@@ -275,12 +283,18 @@ public enum SyntaxEngine {
                     at: i,
                     inImport: perlContext.isReadingImport,
                     base: base,
-                    source: state.pendingPerlHeredocs.isEmpty ? source : nil,
+                    source: state.pendingPerlHeredocs.isEmpty ? snapshot?.text : nil,
                     deadline: deadline
                 )
             {
                 i = min(bytes.count, end)
-                state.remainingPerlScalarBytes = end - i
+                if end > i, let snapshot {
+                    state.perlScalarContinuation = PerlSourceContinuation(
+                        snapshot: snapshot,
+                        next: base + i,
+                        end: base + end
+                    )
+                }
                 emit(start, i, .text, style: "perl:12")
             }
             else if let end = perlContext?.declarationNumberEnd(in: bytes, at: i) {

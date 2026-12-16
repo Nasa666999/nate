@@ -97,7 +97,7 @@ public struct SyntaxState: Sendable, Equatable {
     var supplementalLanguageBlock: SupplementalLanguageBlock?
     var supplementalDocumentBlock: SupplementalDocumentBlock?
     var pendingPerlHeredocs: [SupplementalDocumentBlock] = []
-    var remainingPerlScalarBytes = 0
+    var perlScalarContinuation: PerlSourceContinuation?
     var perlCodeContext = PerlCodeContext()
     var markupHighlight: MarkupHighlightState?
     var phpFragmentLiteral: PHPDocumentString?
@@ -479,7 +479,7 @@ public struct SyntaxScanner: Sendable {
             language: language,
             keywords: keywords,
             perlGrammarKeywords: perlGrammarKeywords,
-            source: snapshot?.text,
+            snapshot: snapshot,
             state: &state,
             deadline: deadline
         )
