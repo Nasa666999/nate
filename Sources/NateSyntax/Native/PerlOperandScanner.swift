@@ -105,6 +105,7 @@ enum PerlOperandScanner {
     /// - start: 紧随美元符号的候选位置，空白与注释必须连续判定。
     /// - inImport: 导入中的标点都可能改变实参边界，普通代码在此识别含引号的名称。
     /// - afterPrint: 打印命令还未读取参数时为真，可确认花括号内的简单句柄。
+    /// - sourceUsesUTF8: 当前词法块是否按 Perl 的 UTF-8 规则读取标识符。
     /// - base: 当前片段在同一快照中的字节起点。
     /// - source: 可连续取证的原文，无法确认后续内容时为空。
     /// - pendingHeredocs: 开端行已声明的引用正文，只有全部闭合后才能继续读取名称。
@@ -115,6 +116,7 @@ enum PerlOperandScanner {
         at start: Int,
         inImport: Bool,
         afterPrint: Bool,
+        sourceUsesUTF8: Bool,
         base: Int,
         source: PieceTree?,
         pendingHeredocs: [SupplementalDocumentBlock],
@@ -232,7 +234,13 @@ enum PerlOperandScanner {
             (mark, end) = name
             // 只有完整的简单名称可以代替通用花括号分组，例如普通名称和显式包名。
             if afterPrint,
-                let nameEnd = printNameEnd(first: mark, after: end, byte: byte, deadline: deadline),
+                let nameEnd = printNameEnd(
+                    first: mark,
+                    after: end,
+                    sourceUsesUTF8: sourceUsesUTF8,
+                    byte: byte,
+                    deadline: deadline
+                ),
                 let (closing, limit) = significantByte(from: nameEnd), closing == 125
             {
                 return limit
@@ -277,22 +285,42 @@ enum PerlOperandScanner {
     /// 参数说明:
     /// - first: 已确认的首个名称字节。
     /// - start: 首字节之后的原文偏移。
+    /// - sourceUsesUTF8: 当前词法块是否按 UTF-8 读取标识符。
     /// - byte: 提供已核对来源的相邻原字节。
     /// - deadline: 读取长名称时适用的共同截止。
     /// 返回：名称的排他终点。根包前缀、表达式或未完成的限定名交给普通代码扫描。
     private static func printNameEnd(
         first: UInt8,
         after start: Int,
+        sourceUsesUTF8: Bool,
         byte: (Int) -> UInt8?,
         deadline: ContinuousClock.Instant
     ) -> Int? {
         let isCapture = (48...57).contains(first)
         let isControl = first == 94 && byte(start).map { (65...90).contains($0) } == true
-        guard isCapture || isControl || SyntaxEngine.isWord(first) else {
-            return nil
+        // UTF-8 花括号先取一个完整字符。数字不会进入后续的标识符扫描，第二位数字使它按表达式处理。
+        if sourceUsesUTF8, isCapture {
+            return start
         }
         var cursor = start
-        var nextDeadlineCheck = start
+        if !isCapture, !isControl {
+            if sourceUsesUTF8 {
+                guard let initial = identifierCharacter(at: start - 1, byte: byte), initial.startsName else {
+                    return nil
+                }
+                cursor = initial.end
+            }
+            else if first >= 128 || !SyntaxEngine.isWord(first) {
+                return nil
+            }
+        }
+        enum Run {
+            case none
+            case ascii
+            case unicode
+        }
+        var run = Run.none
+        var nextDeadlineCheck = cursor
         while let next = byte(cursor) {
             // 长变量名仍受所属高亮期限约束，不能在时限后确认句柄。
             if cursor >= nextDeadlineCheck {
@@ -301,16 +329,42 @@ enum PerlOperandScanner {
                 }
                 nextDeadlineCheck = cursor + 4096
             }
-            if (48...57).contains(next) || !isCapture && SyntaxEngine.isWord(next) {
+            let isWord = next < 128 && SyntaxEngine.isWord(next)
+            if (48...57).contains(next) || !isCapture && isWord {
+                if run == .none {
+                    run = sourceUsesUTF8 && isWord ? .unicode : .ascii
+                }
                 cursor += 1
+            }
+            else if sourceUsesUTF8, !isControl, !isCapture, next >= 128,
+                let part = identifierCharacter(at: cursor, byte: byte),
+                part.startsName || run == .unicode && part.continuesName
+            {
+                // 首字符单独读取后，组合符必须续接一个已按 Unicode 规则开始的名称片段。
+                // 由数字开始的 ASCII 片段仍按 ASCII 扫描，直到新的 Unicode 起始字符出现。
+                run = .unicode
+                cursor = part.end
             }
             else if !isCapture, !isControl, next == 58, byte(cursor + 1) == 58 {
                 // 已有包名里的双冒号可接数字、另一组双冒号或直接结束名称。
+                run = .none
                 cursor += 2
             }
-            else if !isCapture, !isControl, next == 39, byte(cursor + 1).map(SyntaxEngine.isWord) == true {
+            else if !isCapture, !isControl, next == 39 {
                 // 旧式撇号只在后方紧跟名称时构成限定符。
-                cursor += 2
+                if sourceUsesUTF8,
+                    let part = identifierCharacter(at: cursor + 1, byte: byte), part.startsName
+                {
+                    run = .unicode
+                    cursor = part.end
+                }
+                else if let first = byte(cursor + 1), first < 128, SyntaxEngine.isWord(first) {
+                    run = .ascii
+                    cursor += 2
+                }
+                else {
+                    return nil
+                }
             }
             else {
                 break
@@ -319,12 +373,60 @@ enum PerlOperandScanner {
         return cursor
     }
 
+    /// 业务作用：按 Unicode 标量核对 Perl 名称身份，同时保持原始 UTF-8 坐标。
+    /// 参数说明:
+    /// - offset: 候选标量的首字节。
+    /// - byte: 提供已核对来源的相邻原字节。
+    /// 返回：标量的排他终点与起始、续接资格。残缺或无效字节返回空。
+    private static func identifierCharacter(
+        at offset: Int,
+        byte: (Int) -> UInt8?
+    ) -> (end: Int, startsName: Bool, continuesName: Bool)? {
+        guard let first = byte(offset) else {
+            return nil
+        }
+        if first < 128 {
+            let startsName = SyntaxEngine.isWord(first)
+            return (offset + 1, startsName, startsName || (48...57).contains(first))
+        }
+        let length: Int
+        switch first {
+        case 194...223: length = 2
+        case 224...239: length = 3
+        case 240...244: length = 4
+        default: return nil
+        }
+        var bytes = [first]
+        for index in 1..<length {
+            guard let next = byte(offset + index), (128...191).contains(next) else {
+                return nil
+            }
+            bytes.append(next)
+        }
+        let decoded = String(decoding: bytes, as: UTF8.self)
+        guard decoded.unicodeScalars.count == 1, let scalar = decoded.unicodeScalars.first,
+            scalar.value != 0xfffd
+        else {
+            return nil
+        }
+        let properties = scalar.properties
+        let isWord: Bool
+        switch properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation:
+            isWord = true
+        default:
+            isWord = properties.isAlphabetic || properties.isJoinControl
+        }
+        return (offset + length, isWord && properties.isXIDStart, isWord && properties.isXIDContinue)
+    }
+
     /// 业务作用：识别 Perl 特殊标量及数组末索引，保留它们在续行中的左操作数身份。
     /// 参数说明:
     /// - bytes: 当前已进入代码区的物理片段。
     /// - start: 已确认的美元符号位置。
     /// - inImport: 正在读取功能或常量导入时为真，需要保护实参中的全部标点名称。
     /// - afterPrint: 尚在打印命令开端时为真，允许确认简单花括号标量。
+    /// - sourceUsesUTF8: 当前词法块是否按 Perl 的 UTF-8 规则读取标识符。
     /// - base: 当前片段的快照字节起点。
     /// - source: 同一快照的连续原文，独立输入不借用未提供的后继。
     /// - pendingHeredocs: 当前开端行之后要按顺序隔离的引用文档。
@@ -335,6 +437,7 @@ enum PerlOperandScanner {
         at start: Int,
         inImport: Bool,
         afterPrint: Bool,
+        sourceUsesUTF8: Bool,
         base: Int,
         source: PieceTree?,
         pendingHeredocs: [SupplementalDocumentBlock],
@@ -352,6 +455,7 @@ enum PerlOperandScanner {
                 at: name,
                 inImport: inImport,
                 afterPrint: afterPrint,
+                sourceUsesUTF8: sourceUsesUTF8,
                 base: base,
                 source: source,
                 pendingHeredocs: pendingHeredocs,

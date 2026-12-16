@@ -60,6 +60,22 @@ struct PerlCodeContext: Equatable, Sendable {
         let depth: Int
         let package: Name?
         let features: Features
+        let sourceUsesUTF8: Bool
+    }
+
+    private struct UTF8Pragma: Equatable {
+        enum Arguments: Equatable {
+            case omitted
+            case openingParenthesis
+            case empty
+            case provided
+        }
+
+        let enabled: Bool
+        let braceDepth: Int
+        let parenthesisDepth: Int
+        let bracketDepth: Int
+        var arguments: Arguments = .omitted
     }
 
     private struct Subroutine: Equatable {
@@ -331,6 +347,8 @@ struct PerlCodeContext: Equatable, Sendable {
     private static let rootPackage = Name("main".utf8)
     private var currentPackage: Name? = Self.rootPackage
     private var features: Features = []
+    private(set) var sourceUsesUTF8 = false
+    private var utf8Pragmas: [UTF8Pragma] = []
     private static let featureArgumentLimit = 4096
     private var featureImports: [FeatureImport] = []
     private(set) var featureArgumentBudgetExceeded = false
@@ -672,6 +690,9 @@ struct PerlCodeContext: Equatable, Sendable {
                 // 模块版本只负责版本校验，后续名称、显式空列表或无参数语义仍须独立处理。
                 return
             }
+        }
+        if !utf8Pragmas.isEmpty {
+            consumeUTF8Pragma(first, isPunctuation: token == nil)
         }
         // 单独的一元加号不改变静态键、列表或哈希引用的含义。
         if first == 43, end == start + 1,
@@ -1047,10 +1068,11 @@ struct PerlCodeContext: Equatable, Sendable {
                     lexicalSubroutines[name] = previous
                 }
             }
-            // 包和功能声明只作用于所属块；退出时恢复外层包、签名及定界符语法。
+            // 包、功能和源码编码声明只作用于所属块；退出时恢复外层词法规则。
             if let scope = lexicalScopes.last, scope.depth == braceDepth {
                 currentPackage = scope.package
                 features = scope.features
+                sourceUsesUTF8 = scope.sourceUsesUTF8
                 lexicalScopes.removeLast()
             }
             if let mark = markedBraces.last, mark.depth == braceDepth {
@@ -1422,6 +1444,41 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
+    /// 业务作用：在 pragma 的当前声明边界提交源码编码，明确空导入仍保留原语境。
+    /// 参数说明:
+    /// - first: 当前有效词元的首个原字节。
+    /// - isPunctuation: 当前无独立样式的标点可以决定括号和结束符时为真。
+    /// 返回：完整声明生效后，后续花括号标量依照当前 UTF-8 规则判断句柄身份。
+    private mutating func consumeUTF8Pragma(_ first: UInt8, isPunctuation: Bool) {
+        guard let pragma = utf8Pragmas.last else {
+            return
+        }
+        let sameBlock = braceDepth == pragma.braceDepth
+        let sameLevel =
+            sameBlock && parenthesisDepth == pragma.parenthesisDepth && bracketDepth == pragma.bracketDepth
+        if isPunctuation, sameBlock, first == 125 || first == 59 && sameLevel {
+            utf8Pragmas.removeLast()
+            // 不完整的声明不能改变作用域。显式空列表只加载模块，省略列表仍会调用 pragma。
+            if sameLevel, pragma.arguments != .empty, pragma.arguments != .openingParenthesis,
+                sourceUsesUTF8 != pragma.enabled, preserveScope()
+            {
+                sourceUsesUTF8 = pragma.enabled
+            }
+            return
+        }
+        let index = utf8Pragmas.count - 1
+        switch pragma.arguments {
+        case .omitted where isPunctuation && first == 40 && sameLevel:
+            utf8Pragmas[index].arguments = .openingParenthesis
+        case .openingParenthesis where isPunctuation && first == 41:
+            utf8Pragmas[index].arguments = .empty
+        case .provided:
+            break
+        default:
+            utf8Pragmas[index].arguments = .provided
+        }
+    }
+
     /// 业务作用：为作用域内的首个包或语法变更保存外层状态。
     /// 参数说明: 无。
     /// 返回：变更可以安全应用时为真；超出保存预算时保留当前状态。
@@ -1432,7 +1489,12 @@ struct PerlCodeContext: Equatable, Sendable {
                 return false
             }
             lexicalScopes.append(
-                LexicalScope(depth: braceDepth, package: currentPackage, features: features)
+                LexicalScope(
+                    depth: braceDepth,
+                    package: currentPackage,
+                    features: features,
+                    sourceUsesUTF8: sourceUsesUTF8
+                )
             )
         }
         return true
@@ -2357,6 +2419,24 @@ struct PerlCodeContext: Equatable, Sendable {
             else {
                 tail = .other
             }
+        case _
+        where (tail == .useKeyword || tail == .noKeyword)
+            && !followedByQualifier && word.elementsEqual("utf8".utf8):
+            // 词法声明结束时才切换源码规则，模块名、版本和参数都在原作用域内读取。
+            guard utf8Pragmas.count < Self.featureArgumentLimit else {
+                featureArgumentBudgetExceeded = true
+                return
+            }
+            utf8Pragmas.append(
+                UTF8Pragma(
+                    enabled: tail == .useKeyword,
+                    braceDepth: braceDepth,
+                    parenthesisDepth: parenthesisDepth,
+                    bracketDepth: bracketDepth
+                )
+            )
+            tail = .other
+            acceptsModuleVersion = true
         case _
         where (tail == .useKeyword || tail == .noKeyword)
             && (word.elementsEqual("feature".utf8) || word.elementsEqual("experimental".utf8)):

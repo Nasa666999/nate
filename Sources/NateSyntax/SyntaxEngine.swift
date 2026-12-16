@@ -297,6 +297,7 @@ public enum SyntaxEngine {
                     at: i,
                     inImport: perlContext.isReadingImport,
                     afterPrint: perlContext.isPrintPrefix,
+                    sourceUsesUTF8: perlContext.sourceUsesUTF8,
                     base: base,
                     source: snapshot?.text,
                     pendingHeredocs: state.pendingPerlHeredocs,
