@@ -259,8 +259,8 @@ extension SupplementalDocumentBlock {
             return false
         }
         if context.followsIndirectHandle {
-            // 标量与 << 有间隔、标记紧随 << 时才能采用间接文件句柄形态。
-            let separated = start == 0 || NativeBasicCharacters.isSpace(bytes[start - 1])
+            // 标量与 << 可以用 Perl 空白分隔，包含垂直制表和换页。开端标记仍须紧接 <<。
+            let separated = start == 0 || PerlCodeContext.isWhitespace(bytes[start - 1])
             return !separated || marker != start + 2
         }
         if context.continuesShift(quoteSeparated: false) {
