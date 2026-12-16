@@ -82,14 +82,20 @@ extension SyntaxScanner {
             guard base + count < row.upper else {
                 return nil
             }
-            // 读取完整上下文前先检查单行容量，分片请求不能绕过行长、取消和共同截止。
-            guard row.count <= 1_048_576, !Task.isCancelled, ContinuousClock.now < deadline else {
+            // 比对仅复制实际片段，先限制本次输入，避免为超长前缀分配整行容量。
+            let lineLimit = 1_048_576
+            guard count <= lineLimit, !Task.isCancelled, ContinuousClock.now < deadline else {
                 state.diagnostic = "Perl 行内高亮超过单行容量或共同截止。"
                 return []
             }
-            // 首片段与快照无关时只能按实际输入判定，不能借用该行后面的名称。
+            // 首段原字节失配时退回独立扫描，无关快照中的行长和后续名称都不能影响实际输入。
             guard snapshot.text.bytes(in: ByteRange(base, base + count)).elementsEqual(text.utf8) else {
                 return nil
+            }
+            // 只有同源片段才能预读行尾，仍须在复制余下原文之前核对完整物理行的容量。
+            guard row.count <= lineLimit else {
+                state.diagnostic = "Perl 行内高亮超过单行容量。"
+                return []
             }
             updated = state
             let tokens = SyntaxEngine.scan(
