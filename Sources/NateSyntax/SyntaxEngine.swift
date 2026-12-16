@@ -412,7 +412,7 @@ public enum SyntaxEngine {
                     i += 1
                 }
                 let word = String(decoding: bytes[start..<i], as: UTF8.self)
-                if perlContext?.isReadingImport == true {
+                if perlContext?.isReadingImport == true || perlContext?.followsIndirectHandle == true {
                     // 内置操作符与普通裸名称的语法不同，用户添加的着色词不能改变参数边界。
                     isImportValueName = !(perlGrammarKeywords ?? keywords).contains(word)
                 }

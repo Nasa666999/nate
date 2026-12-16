@@ -246,16 +246,27 @@ enum PerlOperandScanner {
                 return limit
             }
         }
-        let acceptsPunctuation = inImport || afterPrint && braced
+        if afterPrint, !braced, (48...57).contains(mark) {
+            return specialNameEnd(after: end, letters: false, byte: byte, deadline: deadline)
+        }
+        let isControl = mark == 94 && byte(at: end).map(isControlSuffix) == true
+        let acceptsPunctuation = inImport || afterPrint || braced && isControl
         guard
             acceptsPunctuation
                 ? "!\"$%&'()+,-./:;<=>?@[\\]^`{|}~".utf8.contains(mark) : mark == 34 || mark == 39
         else {
             return nil
         }
-        if mark == 94, let suffix = byte(at: end), suffix == 63 || (65...95).contains(suffix) {
-            // 控制变量的第二个字节也属于名称，例如 $^[ 中的左方括号不能开启下标。
+        if isControl {
+            // 控制变量的第二个字符必须紧邻 ^。只有花括号能把之后的 ASCII 名称字节并入同一标量。
             end += 1
+            if braced {
+                guard let nameEnd = specialNameEnd(after: end, letters: true, byte: byte, deadline: deadline)
+                else {
+                    return nil
+                }
+                end = nameEnd
+            }
         }
         if braced {
             // 只合并完整的标点名称，${$ref} 等解引用仍需逐层读取。
@@ -281,6 +292,39 @@ enum PerlOperandScanner {
         return end
     }
 
+    /// 业务作用：确认 Perl 控制标量的单个控制字符，包括会与括号或运算混淆的标点。
+    /// 参数说明:
+    /// - byte: 紧邻脱字符的原字节。
+    /// 返回：字节属于控制字符的源码拼写时为真。
+    private static func isControlSuffix(_ byte: UInt8) -> Bool {
+        byte == 63 || (65...95).contains(byte)
+    }
+
+    /// 业务作用：在控制名或捕获编号的实际边界完成标量识别。
+    /// 参数说明:
+    /// - start: 必须保留的控制字符或首位数字之后的偏移。
+    /// - letters: 花括号控制名允许 ASCII 单词字符，捕获编号只允许数字。
+    /// - byte: 提供已核对来源的相邻原字节。
+    /// - deadline: 所属高亮操作的共同截止。
+    /// 返回：完整后缀的排他终点，取消或超时时为空。
+    private static func specialNameEnd(
+        after start: Int,
+        letters: Bool,
+        byte: (Int) -> UInt8?,
+        deadline: ContinuousClock.Instant
+    ) -> Int? {
+        var cursor = start
+        while let next = byte(cursor),
+            (48...57).contains(next) || letters && next < 128 && SyntaxEngine.isWord(next)
+        {
+            guard (cursor - start) % 4096 != 0 || !Task.isCancelled && ContinuousClock.now < deadline else {
+                return nil
+            }
+            cursor += 1
+        }
+        return cursor
+    }
+
     /// 业务作用：沿花括号内的标量名称确认简单句柄，保留包限定的原始拼写。
     /// 参数说明:
     /// - first: 已确认的首个名称字节。
@@ -296,23 +340,20 @@ enum PerlOperandScanner {
         byte: (Int) -> UInt8?,
         deadline: ContinuousClock.Instant
     ) -> Int? {
-        let isCapture = (48...57).contains(first)
-        let isControl = first == 94 && byte(start).map { (65...90).contains($0) } == true
         // UTF-8 花括号先取一个完整字符。数字不会进入后续的标识符扫描，第二位数字使它按表达式处理。
-        if sourceUsesUTF8, isCapture {
-            return start
+        if (48...57).contains(first) {
+            return sourceUsesUTF8
+                ? start : specialNameEnd(after: start, letters: false, byte: byte, deadline: deadline)
         }
         var cursor = start
-        if !isCapture, !isControl {
-            if sourceUsesUTF8 {
-                guard let initial = identifierCharacter(at: start - 1, byte: byte), initial.startsName else {
-                    return nil
-                }
-                cursor = initial.end
-            }
-            else if first >= 128 || !SyntaxEngine.isWord(first) {
+        if sourceUsesUTF8 {
+            guard let initial = identifierCharacter(at: start - 1, byte: byte), initial.startsName else {
                 return nil
             }
+            cursor = initial.end
+        }
+        else if first >= 128 || !SyntaxEngine.isWord(first) {
+            return nil
         }
         enum Run {
             case none
@@ -330,13 +371,13 @@ enum PerlOperandScanner {
                 nextDeadlineCheck = cursor + 4096
             }
             let isWord = next < 128 && SyntaxEngine.isWord(next)
-            if (48...57).contains(next) || !isCapture && isWord {
+            if (48...57).contains(next) || isWord {
                 if run == .none {
                     run = sourceUsesUTF8 && isWord ? .unicode : .ascii
                 }
                 cursor += 1
             }
-            else if sourceUsesUTF8, !isControl, !isCapture, next >= 128,
+            else if sourceUsesUTF8, next >= 128,
                 let part = identifierCharacter(at: cursor, byte: byte),
                 part.startsName || run == .unicode && part.continuesName
             {
@@ -345,12 +386,12 @@ enum PerlOperandScanner {
                 run = .unicode
                 cursor = part.end
             }
-            else if !isCapture, !isControl, next == 58, byte(cursor + 1) == 58 {
+            else if next == 58, byte(cursor + 1) == 58 {
                 // 已有包名里的双冒号可接数字、另一组双冒号或直接结束名称。
                 run = .none
                 cursor += 2
             }
-            else if !isCapture, !isControl, next == 39 {
+            else if next == 39 {
                 // 旧式撇号只在后方紧跟名称时构成限定符。
                 if sourceUsesUTF8,
                     let part = identifierCharacter(at: cursor + 1, byte: byte), part.startsName
@@ -444,9 +485,9 @@ enum PerlOperandScanner {
         deadline: ContinuousClock.Instant
     ) -> Int? {
         let name = start + 1
-        // 只在候选名称可能含引号时对普通代码预读，普通标识符及数组末索引沿用各自的扫描路径。
-        if inImport && (name == bytes.count || bytes[name] != 35)
-            || !inImport && name < bytes.count
+        // 打印和导入需要先确认标点和数字名称，其余普通代码只预读可能含引号或花括号的候选。
+        if (inImport || afterPrint) && (name == bytes.count || bytes[name] != 35)
+            || !inImport && !afterPrint && name < bytes.count
                 && (bytes[name] == 34 || bytes[name] == 39 || bytes[name] == 123
                     || PerlCodeContext.isWhitespace(bytes[name]))
         {
@@ -469,7 +510,7 @@ enum PerlOperandScanner {
         if [33, 45, 63, 64, 124].contains(bytes[name]) {
             return end
         }
-        if bytes[name] == 94, end < bytes.count, (65...90).contains(bytes[end]) {
+        if bytes[name] == 94, end < bytes.count, isControlSuffix(bytes[end]) {
             return end + 1
         }
         if bytes[name] == 36, end == bytes.count || !SyntaxEngine.isWord(bytes[end]) && bytes[end] != 123 {

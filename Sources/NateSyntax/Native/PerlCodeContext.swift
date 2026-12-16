@@ -638,7 +638,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - end: 当前词元的排他终点。
     /// - token: 已确认的呈现词元；没有独立样式的源码仍按原字节更新状态。
     /// - nextIsApostropheQualifier: 当前原始名称后紧接可作旧式限定符的单引号。
-    /// - isImportValueName: 导入表达式中的非保留裸名称，不受用户着色词影响。
+    /// - isImportValueName: 导入或打印句柄后的非保留裸名称，不受用户着色词影响。
     /// - pendingPerlQuote: 当前名称可能为等待跨行定界符的引用操作符时为真。
     /// - perlQuote: 扫描器已验证的引用正文范围及定界符。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
@@ -2363,7 +2363,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - word: 当前完整名称的原字节。
     /// - attachedToPrefix: 名称紧随可能改变其解释的标点时为真。
-    /// - isImportValueName: 当前导入内的非保留裸名称，可独立作为操作数。
+    /// - isImportValueName: 导入或打印句柄后可独立作为操作数的非保留裸名称。
     /// - followedByQualifier: 同一名称后直接接有包限定符时为真。
     /// 返回：更新续行状态，不查询或执行 Perl 代码。
     private mutating func consumeWord(
@@ -2561,7 +2561,8 @@ struct PerlCodeContext: Equatable, Sendable {
                 // 名称末尾的数字属于裸句柄，声明过的常量已在上方保留操作数身份。
                 tail = .bareHandle
             }
-            else if isReadingImport {
+            else if isReadingImport || tail == .indirectHandle {
+                // 短控制变量已在指定字符结束，随后裸名称可成为左移的独立操作数。
                 tail = Self.importWordTail(word, isValueName: isImportValueName)
             }
             else {
