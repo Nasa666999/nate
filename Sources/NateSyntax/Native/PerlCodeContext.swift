@@ -66,8 +66,10 @@ struct PerlCodeContext: Equatable, Sendable {
     private struct UTF8Pragma: Equatable {
         enum Arguments: Equatable {
             case omitted
-            case openingParenthesis
+            case awaitingOperand
+            case whitespaceWordList
             case empty
+            case trailingComma
             case provided
         }
 
@@ -692,7 +694,7 @@ struct PerlCodeContext: Equatable, Sendable {
             }
         }
         if !utf8Pragmas.isEmpty {
-            consumeUTF8Pragma(first, isPunctuation: token == nil)
+            consumeUTF8Pragma(bytes[start..<end], token: token, quote: perlQuote)
         }
         // 单独的一元加号不改变静态键、列表或哈希引用的含义。
         if first == 43, end == start + 1,
@@ -1446,35 +1448,57 @@ struct PerlCodeContext: Equatable, Sendable {
 
     /// 业务作用：在 pragma 的当前声明边界提交源码编码，明确空导入仍保留原语境。
     /// 参数说明:
-    /// - first: 当前有效词元的首个原字节。
-    /// - isPunctuation: 当前无独立样式的标点可以决定括号和结束符时为真。
+    /// - literal: 当前有效词元的原字节。
+    /// - token: 词元样式，用于识别已确认的 qw 引用。
+    /// - quote: 当前引用片段的正文和闭合边界。
     /// 返回：完整声明生效后，后续花括号标量依照当前 UTF-8 规则判断句柄身份。
-    private mutating func consumeUTF8Pragma(_ first: UInt8, isPunctuation: Bool) {
-        guard let pragma = utf8Pragmas.last else {
+    private mutating func consumeUTF8Pragma(
+        _ literal: ArraySlice<UInt8>,
+        token: SyntaxToken?,
+        quote: PerlQuotedFragment?
+    ) {
+        guard let pragma = utf8Pragmas.last, let first = literal.first else {
             return
         }
+        let arguments = pragma.arguments
+        let isPunctuation = token == nil && literal.count == 1
         let sameBlock = braceDepth == pragma.braceDepth
         let sameLevel =
             sameBlock && parenthesisDepth == pragma.parenthesisDepth && bracketDepth == pragma.bracketDepth
         if isPunctuation, sameBlock, first == 125 || first == 59 && sameLevel {
             utf8Pragmas.removeLast()
             // 不完整的声明不能改变作用域。显式空列表只加载模块，省略列表仍会调用 pragma。
-            if sameLevel, pragma.arguments != .empty, pragma.arguments != .openingParenthesis,
+            if sameLevel, arguments == .omitted || arguments == .provided,
                 sourceUsesUTF8 != pragma.enabled, preserveScope()
             {
                 sourceUsesUTF8 = pragma.enabled
             }
             return
         }
+        if arguments == .provided {
+            return
+        }
         let index = utf8Pragmas.count - 1
-        switch pragma.arguments {
-        case .omitted where isPunctuation && first == 40 && sameLevel:
-            utf8Pragmas[index].arguments = .openingParenthesis
-        case .openingParenthesis where isPunctuation && first == 41:
+        let awaitsOperand = arguments == .omitted || arguments == .awaitingOperand
+        // 跨行的 qw 必须读到闭合定界符，才能确认整个列表没有导入项。
+        if token?.nativeStyle == 30, let quote, awaitsOperand || arguments == .whitespaceWordList,
+            literal[quote.body].allSatisfy(Self.isWhitespace)
+        {
+            utf8Pragmas[index].arguments = quote.endsLiteral ? .empty : .whitespaceWordList
+        }
+        else if isPunctuation, awaitsOperand, first == 40 || first == 43 {
+            utf8Pragmas[index].arguments = .awaitingOperand
+        }
+        else if isPunctuation, first == 41,
+            arguments == .awaitingOperand || arguments == .empty || arguments == .trailingComma
+        {
             utf8Pragmas[index].arguments = .empty
-        case .provided:
-            break
-        default:
+        }
+        else if isPunctuation, first == 44, arguments == .empty, parenthesisDepth > pragma.parenthesisDepth {
+            // 末尾逗号可以结束空列表，逗号后的另一项则组成需要调用 pragma 的表达式。
+            utf8Pragmas[index].arguments = .trailingComma
+        }
+        else {
             utf8Pragmas[index].arguments = .provided
         }
     }
