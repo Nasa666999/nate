@@ -292,20 +292,25 @@ enum PerlOperandScanner {
             return nil
         }
         var cursor = start
+        var nextDeadlineCheck = start
         while let next = byte(cursor) {
             // 长变量名仍受所属高亮期限约束，不能在时限后确认句柄。
-            if (cursor - start) & 4095 == 0, Task.isCancelled || ContinuousClock.now >= deadline {
-                return nil
+            if cursor >= nextDeadlineCheck {
+                guard !Task.isCancelled, ContinuousClock.now < deadline else {
+                    return nil
+                }
+                nextDeadlineCheck = cursor + 4096
             }
             if (48...57).contains(next) || !isCapture && SyntaxEngine.isWord(next) {
                 cursor += 1
             }
-            else if !isCapture, !isControl, next == 39 || next == 58 && byte(cursor + 1) == 58 {
-                let component = cursor + (next == 39 ? 1 : 2)
-                guard byte(component).map(SyntaxEngine.isWord) == true else {
-                    return nil
-                }
-                cursor = component + 1
+            else if !isCapture, !isControl, next == 58, byte(cursor + 1) == 58 {
+                // 已有包名里的双冒号可接数字、另一组双冒号或直接结束名称。
+                cursor += 2
+            }
+            else if !isCapture, !isControl, next == 39, byte(cursor + 1).map(SyntaxEngine.isWord) == true {
+                // 旧式撇号只在后方紧跟名称时构成限定符。
+                cursor += 2
             }
             else {
                 break
