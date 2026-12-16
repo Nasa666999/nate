@@ -467,7 +467,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：在打印命令和它的实参列表开端保留文件句柄的语法资格。
     /// 参数说明: 无。
     /// 返回：最近词元是打印命令或该命令的首个左圆括号时为真。
-    private var isPrintPrefix: Bool {
+    var isPrintPrefix: Bool {
         tail == .printCommand || tail == .printArguments
     }
 
@@ -840,11 +840,11 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         switch first {
         case 36:
-            let separated = start == 0 || NativeBasicCharacters.isSpace(bytes[start - 1])
             if tail == .loopHead {
                 tail = .loopVariable
             }
-            else if tail == .printArguments || tail == .printCommand && separated {
+            else if isPrintPrefix {
+                // 美元符号已划分名称边界，命令与标量之间可以没有空白。
                 tail = .fileHandleName
             }
             else {

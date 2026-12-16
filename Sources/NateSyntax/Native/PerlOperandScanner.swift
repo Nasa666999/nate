@@ -99,20 +99,22 @@ enum PerlOperandScanner {
         return bytes.count
     }
 
-    /// 业务作用：确认特殊变量的完整名称，避免标量内的标点被当成引号或外层结构。
+    /// 业务作用：确认特殊变量及带花括号的打印句柄名称，保留语法角色和原字节边界。
     /// 参数说明:
     /// - bytes: 当前物理片段的原字节。
     /// - start: 紧随美元符号的候选位置，空白与注释必须连续判定。
     /// - inImport: 导入中的标点都可能改变实参边界，普通代码在此识别含引号的名称。
+    /// - afterPrint: 打印命令还未读取参数时为真，可确认花括号内的简单句柄。
     /// - base: 当前片段在同一快照中的字节起点。
     /// - source: 可连续取证的原文，无法确认后续内容时为空。
     /// - pendingHeredocs: 开端行已声明的引用正文，只有全部闭合后才能继续读取名称。
     /// - deadline: 所属高亮任务的共同截止。
-    /// 返回：相对当前片段起点的排他终点，可跨物理行。普通名称、包限定和复合解引用交回代码扫描。
+    /// 返回：相对当前片段起点的排他终点，可跨物理行。复合解引用继续走代码扫描。
     private static func punctuationEnd(
         in bytes: [UInt8],
         at start: Int,
         inImport: Bool,
+        afterPrint: Bool,
         base: Int,
         source: PieceTree?,
         pendingHeredocs: [SupplementalDocumentBlock],
@@ -228,8 +230,18 @@ enum PerlOperandScanner {
                 return nil
             }
             (mark, end) = name
+            // 只有完整的简单名称可以代替通用花括号分组，例如普通名称和显式包名。
+            if afterPrint,
+                let nameEnd = printNameEnd(first: mark, after: end, byte: byte, deadline: deadline),
+                let (closing, limit) = significantByte(from: nameEnd), closing == 125
+            {
+                return limit
+            }
         }
-        guard inImport ? "!\"$%&'()+,-./:;<=>?@[\\]^`{|}~".utf8.contains(mark) : mark == 34 || mark == 39
+        let acceptsPunctuation = inImport || afterPrint && braced
+        guard
+            acceptsPunctuation
+                ? "!\"$%&'()+,-./:;<=>?@[\\]^`{|}~".utf8.contains(mark) : mark == 34 || mark == 39
         else {
             return nil
         }
@@ -261,11 +273,53 @@ enum PerlOperandScanner {
         return end
     }
 
+    /// 业务作用：沿花括号内的标量名称确认简单句柄，保留包限定的原始拼写。
+    /// 参数说明:
+    /// - first: 已确认的首个名称字节。
+    /// - start: 首字节之后的原文偏移。
+    /// - byte: 提供已核对来源的相邻原字节。
+    /// - deadline: 读取长名称时适用的共同截止。
+    /// 返回：名称的排他终点。根包前缀、表达式或未完成的限定名交给普通代码扫描。
+    private static func printNameEnd(
+        first: UInt8,
+        after start: Int,
+        byte: (Int) -> UInt8?,
+        deadline: ContinuousClock.Instant
+    ) -> Int? {
+        let isCapture = (48...57).contains(first)
+        let isControl = first == 94 && byte(start).map { (65...90).contains($0) } == true
+        guard isCapture || isControl || SyntaxEngine.isWord(first) else {
+            return nil
+        }
+        var cursor = start
+        while let next = byte(cursor) {
+            // 长变量名仍受所属高亮期限约束，不能在时限后确认句柄。
+            if (cursor - start) & 4095 == 0, Task.isCancelled || ContinuousClock.now >= deadline {
+                return nil
+            }
+            if (48...57).contains(next) || !isCapture && SyntaxEngine.isWord(next) {
+                cursor += 1
+            }
+            else if !isCapture, !isControl, next == 39 || next == 58 && byte(cursor + 1) == 58 {
+                let component = cursor + (next == 39 ? 1 : 2)
+                guard byte(component).map(SyntaxEngine.isWord) == true else {
+                    return nil
+                }
+                cursor = component + 1
+            }
+            else {
+                break
+            }
+        }
+        return cursor
+    }
+
     /// 业务作用：识别 Perl 特殊标量及数组末索引，保留它们在续行中的左操作数身份。
     /// 参数说明:
     /// - bytes: 当前已进入代码区的物理片段。
     /// - start: 已确认的美元符号位置。
     /// - inImport: 正在读取功能或常量导入时为真，需要保护实参中的全部标点名称。
+    /// - afterPrint: 尚在打印命令开端时为真，允许确认简单花括号标量。
     /// - base: 当前片段的快照字节起点。
     /// - source: 同一快照的连续原文，独立输入不借用未提供的后继。
     /// - pendingHeredocs: 当前开端行之后要按顺序隔离的引用文档。
@@ -275,6 +329,7 @@ enum PerlOperandScanner {
         in bytes: [UInt8],
         at start: Int,
         inImport: Bool,
+        afterPrint: Bool,
         base: Int,
         source: PieceTree?,
         pendingHeredocs: [SupplementalDocumentBlock],
@@ -291,6 +346,7 @@ enum PerlOperandScanner {
                 in: bytes,
                 at: name,
                 inImport: inImport,
+                afterPrint: afterPrint,
                 base: base,
                 source: source,
                 pendingHeredocs: pendingHeredocs,

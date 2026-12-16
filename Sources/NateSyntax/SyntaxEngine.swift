@@ -296,6 +296,7 @@ public enum SyntaxEngine {
                     in: bytes,
                     at: i,
                     inImport: perlContext.isReadingImport,
+                    afterPrint: perlContext.isPrintPrefix,
                     base: base,
                     source: snapshot?.text,
                     pendingHeredocs: state.pendingPerlHeredocs,
