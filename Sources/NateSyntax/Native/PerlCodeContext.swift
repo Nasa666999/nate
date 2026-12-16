@@ -559,20 +559,21 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
-    /// 业务作用：只在已识别的名称中把单引号解释为 Perl 的旧式包限定符。
+    /// 业务作用：区分变量根包前缀、已有名称中的旧式包限定符和普通单引号字符串。
     /// 参数说明:
     /// - bytes: 当前物理片段的原字节。
     /// - index: 候选单引号的位置。
-    /// 返回：名称成分相连或根包简写成立，且当前语境允许包限定时为真。
+    /// 返回：撇号后紧跟名称，且当前正等待变量名或前方紧邻可限定的名称时为真。
     func usesApostropheQualifier(in bytes: [UInt8], at index: Int) -> Bool {
-        guard index > 0, index + 1 < bytes.count, SyntaxEngine.isWord(bytes[index + 1]) else {
+        guard index + 1 < bytes.count, SyntaxEngine.isWord(bytes[index + 1]) else {
             return false
         }
-        // 变量、类型球或调用前缀可直接限定根包，只有紧接名称时才能把单引号视为限定符。
-        if tail == .variableName, [36, 37, 38, 42, 64].contains(bytes[index - 1]) {
+        // 空白、注释和排队的引用正文不会消费变量前缀，根包名称的撇号可以位于下一代码行的开头。
+        if tail == .variableName {
             return true
         }
-        guard SyntaxEngine.isWord(bytes[index - 1]) || (48...57).contains(bytes[index - 1]) else {
+        // 已读完的名称不能隔着空白吸收后面的字符串，普通包限定仍要求两侧名称相连。
+        guard index > 0, SyntaxEngine.isWord(bytes[index - 1]) || (48...57).contains(bytes[index - 1]) else {
             return false
         }
         switch tail {
