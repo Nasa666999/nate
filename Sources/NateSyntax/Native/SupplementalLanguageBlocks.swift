@@ -673,7 +673,7 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
             style = active.style
             let closes: Bool
             if let margin = active.heredocMargin, let label = active.closer.first {
-                // LF 后的裸 CR 在编辑器中独占物理行，续行和检查点仍需保留它属于引用正文的事实。
+                // 裸 CR 可被编辑器分成多段，检查点仍需保留这些片段在正文中的同一行身份。
                 closes =
                     state?.heredocLineStart.allowsTerminator(in: line.utf8) == true
                     && margin.matches(physicalBytes, label: label)
