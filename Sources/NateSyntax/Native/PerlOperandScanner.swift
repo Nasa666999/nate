@@ -99,18 +99,20 @@ enum PerlOperandScanner {
         return bytes.count
     }
 
-    /// 业务作用：识别导入中的标点标量，避免变量名中的分隔符或引号改变实参边界。
+    /// 业务作用：确认特殊变量的完整名称，避免标量内的标点被当成引号或外层结构。
     /// 参数说明:
     /// - bytes: 当前物理片段的原字节。
     /// - start: 紧随美元符号的候选位置，空白与注释必须连续判定。
+    /// - inImport: 导入中的标点都可能改变实参边界，普通代码在此识别含引号的名称。
     /// - base: 当前片段在同一快照中的字节起点。
     /// - source: 可连续取证的原文，无法确认后续内容时为空。
     /// - pendingHeredocs: 开端行已声明的引用正文，只有全部闭合后才能继续读取名称。
     /// - deadline: 所属高亮任务的共同截止。
     /// 返回：相对当前片段起点的排他终点，可跨物理行。普通名称、包限定和复合解引用交回代码扫描。
-    private static func importPunctuationEnd(
+    private static func punctuationEnd(
         in bytes: [UInt8],
         at start: Int,
+        inImport: Bool,
         base: Int,
         source: PieceTree?,
         pendingHeredocs: [SupplementalDocumentBlock],
@@ -227,7 +229,8 @@ enum PerlOperandScanner {
             }
             (mark, end) = name
         }
-        guard "!\"$%&'()+,-./:;<=>?@[\\]^`{|}~".utf8.contains(mark) else {
+        guard inImport ? "!\"$%&'()+,-./:;<=>?@[\\]^`{|}~".utf8.contains(mark) : mark == 34 || mark == 39
+        else {
             return nil
         }
         if mark == 94, let suffix = byte(at: end), suffix == 63 || (65...95).contains(suffix) {
@@ -262,7 +265,7 @@ enum PerlOperandScanner {
     /// 参数说明:
     /// - bytes: 当前已进入代码区的物理片段。
     /// - start: 已确认的美元符号位置。
-    /// - inImport: 正在读取功能或常量导入时为真，需先区分特殊标量和引用开端。
+    /// - inImport: 正在读取功能或常量导入时为真，需要保护实参中的全部标点名称。
     /// - base: 当前片段的快照字节起点。
     /// - source: 同一快照的连续原文，独立输入不借用未提供的后继。
     /// - pendingHeredocs: 当前开端行之后要按顺序隔离的引用文档。
@@ -278,10 +281,16 @@ enum PerlOperandScanner {
         deadline: ContinuousClock.Instant
     ) -> Int? {
         let name = start + 1
-        if inImport, name == bytes.count || bytes[name] != 35 {
-            return importPunctuationEnd(
+        // 只在候选名称可能含引号时对普通代码预读，普通标识符及数组末索引沿用各自的扫描路径。
+        if inImport && (name == bytes.count || bytes[name] != 35)
+            || !inImport && name < bytes.count
+                && (bytes[name] == 34 || bytes[name] == 39 || bytes[name] == 123
+                    || PerlCodeContext.isWhitespace(bytes[name]))
+        {
+            return punctuationEnd(
                 in: bytes,
                 at: name,
+                inImport: inImport,
                 base: base,
                 source: source,
                 pendingHeredocs: pendingHeredocs,

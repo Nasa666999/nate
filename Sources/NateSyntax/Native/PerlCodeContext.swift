@@ -801,7 +801,21 @@ struct PerlCodeContext: Equatable, Sendable {
                 return
             }
         }
-        if token?.kind == .string || token?.kind == .number || token?.nativeStyle == 12 {
+        if token?.nativeStyle == 12 {
+            // 简单标量可作间接打印句柄或循环变量。数组末索引已经是一个数值操作数。
+            if end > start + 1, bytes[start + 1] != 35 {
+                if isPrintPrefix {
+                    tail = .indirectHandle
+                    return
+                }
+                if tail == .loopHead {
+                    return
+                }
+            }
+            tail = .operand
+            return
+        }
+        if token?.kind == .string || token?.kind == .number {
             tail = .operand
             return
         }
