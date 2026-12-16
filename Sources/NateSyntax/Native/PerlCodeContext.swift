@@ -32,7 +32,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case subNamePrefix(Name?)
         case subQualifier(Name?)
         case subName(Subroutine)
-        case subPrototypeStart
+        case subPrototype(PerlPrototype)
         case subAttribute(Subroutine)
         case subAttributeName(Subroutine, isPrototype: Bool)
         case controlHead
@@ -65,7 +65,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private struct Subroutine: Equatable {
         let name: Name?
         var lexicalDepth: Int? = nil
-        var prototype: Prototype = .unspecified
+        var binding: PerlCallBinding = .list
         var alias: PackageAlias? = nil
     }
 
@@ -268,14 +268,8 @@ struct PerlCodeContext: Equatable, Sendable {
         let depth: Int
     }
 
-    private enum Prototype: Equatable {
-        case unspecified
-        case empty
-        case nonempty
-    }
-
     private struct SubroutinePrototype: Equatable {
-        let isNullary: Bool
+        let binding: PerlCallBinding
         let isDefined: Bool
     }
 
@@ -309,7 +303,8 @@ struct PerlCodeContext: Equatable, Sendable {
         case start
         case scalar
         case pendingNegation
-        case negatedList
+        case pendingCall
+        case listExpression
         case expanded(wasKey: Bool, keyCount: Int, exceededBudget: Bool)
     }
 
@@ -390,7 +385,11 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明: 无。
     /// 返回：仍有未结束的功能或常量导入时为真，不授予静态名称资格。
     var isReadingImport: Bool {
-        !featureImports.isEmpty || !constantImports.isEmpty
+        // 嵌套声明原型中的美元符号是参数标记，不能把随后的右括号读作标点标量。
+        if case .subPrototype = tail {
+            return false
+        }
+        return !featureImports.isEmpty || !constantImports.isEmpty
     }
 
     /// 业务作用：只让同一声明层的词元参与功能参数的分组、短路选择及提交。
@@ -628,10 +627,13 @@ struct PerlCodeContext: Equatable, Sendable {
         perlQuote: PerlQuotedFragment?
     ) {
         let first = bytes[start]
+        if case .subPrototype(var prototype) = tail, token != nil || first != 41 {
+            // 原型内的分号分隔必选和可选参数，不应结束外层声明或发布尚未完成的子程序。
+            prototype.consume(bytes[start..<end])
+            tail = .subPrototype(prototype)
+            return
+        }
         if token?.kind == .comment {
-            if tail == .subPrototypeStart {
-                tail = .other
-            }
             return
         }
         if Self.isWhitespace(first), perlQuote == nil, token?.nativeStyle != 30 {
@@ -881,7 +883,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 )
             }
             if readsPrototype {
-                tail = .subPrototypeStart
+                tail = .subPrototype(.empty)
             }
             else {
                 tail = tail == .printCommand ? .printArguments : .other
@@ -896,8 +898,10 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             if let mark = markedParentheses.last, mark.depth == parenthesisDepth {
                 markedParentheses.removeLast()
-                if mark.readsPrototype, case .subName(var subroutine) = mark.closing {
-                    subroutine.prototype = tail == .subPrototypeStart ? .empty : .nonempty
+                if mark.readsPrototype, case .subPrototype(let prototype) = tail,
+                    case .subName(var subroutine) = mark.closing
+                {
+                    subroutine.binding = prototype.binding
                     tail = .subName(subroutine)
                 }
                 else {
@@ -1147,8 +1151,8 @@ struct PerlCodeContext: Equatable, Sendable {
             if followedByQualifier {
                 return .operand
             }
-            if let nullary = bareNameHasEmptyPrototype(literal) {
-                return nullary ? .operand : .argumentTakingSubroutine
+            if let prototype = barePrototype(named: literal) {
+                return prototype.binding == .nullary ? .operand : .argumentTakingSubroutine
             }
             return Self.importWordTail(literal, isValueName: isValueName)
         }
@@ -1361,6 +1365,10 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：按实际生效的声明更新后续裸名称的解释。
     private mutating func registerPrototype(of subroutine: Subroutine, isDefinition: Bool) {
         if let name = subroutine.name {
+            let prototype = SubroutinePrototype(
+                binding: subroutine.binding,
+                isDefined: isDefinition
+            )
             if let alias = subroutine.alias {
                 // 别名固定指向声明包；后续切包或同名包定义不会改变它的目标。
                 setLexicalBinding(alias.name, depth: alias.depth, target: .package(name))
@@ -1375,25 +1383,14 @@ struct PerlCodeContext: Equatable, Sendable {
                 setLexicalBinding(
                     name,
                     depth: depth,
-                    target: .prototype(
-                        SubroutinePrototype(
-                            isNullary: subroutine.prototype == .empty,
-                            isDefined: isDefinition
-                        )
-                    )
+                    target: .prototype(prototype)
                 )
             }
             else {
                 let previous = packagePrototype(named: name)
                 // 尚未定义的包子程序采用最新的前置声明，无原型声明也可清除先前的显式原型。
                 if isDefinition || previous?.isDefined != true {
-                    publishPackagePrototype(
-                        SubroutinePrototype(
-                            isNullary: subroutine.prototype == .empty,
-                            isDefined: isDefinition
-                        ),
-                        named: name
-                    )
+                    publishPackagePrototype(prototype, named: name)
                 }
             }
         }
@@ -1413,7 +1410,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - name: 含包前缀的实际名称。
     /// 返回：容量可用时登记原型；超出独立容量时记录停止发布的原因。
     private mutating func publishPackagePrototype(_ prototype: SubroutinePrototype, named name: Name) {
-        if prototype.isNullary {
+        if prototype.binding == .nullary {
             guard nullaryPackagePrototypes[name] != nil || nullaryPackagePrototypes.count < 4096 else {
                 packagePrototypeBudgetExceeded = true
                 return
@@ -1494,10 +1491,15 @@ struct PerlCodeContext: Equatable, Sendable {
         if element == .pendingNegation {
             // 空白和注释不能决定 not 的身份。胖逗号确认裸键，显式参数则止于对应右括号。
             let bounded = arrow || token == nil && first == 40
-            constantHashes[hash].elements[level] = bounded ? .scalar : .negatedList
+            constantHashes[hash].elements[level] = bounded ? .scalar : .listExpression
         }
-        if constantHashes[hash].elements[level] == .negatedList {
-            // 裸 not 的右侧逗号和词组不再产生外层键值。仍扫描嵌套结构，以便只在本组结束时恢复。
+        else if element == .pendingCall {
+            // 名称后直接遇到分隔符表示没有实参，显式括号只绑定括号内的值。其它首个实参开启右侧列表。
+            let bounded = separator || token == nil && (first == 40 || first == 41 || first == 125)
+            constantHashes[hash].elements[level] = bounded ? .scalar : .listExpression
+        }
+        if constantHashes[hash].elements[level] == .listExpression {
+            // 裸 not 或无括号调用中的逗号和词组不再产生外层键值，嵌套结构仍须扫描到本组结束。
             if separator {
                 tail = .other
                 return true
@@ -1533,7 +1535,7 @@ struct PerlCodeContext: Equatable, Sendable {
             constantHashes[hash].keyBudgetExceeded = exceededBudget
             constantHashes[hash].expectsKey = wasKey
         }
-        // 变量、方法和普通包名中的同名词不截断后续键，CORE::not 仍指向内置运算符。
+        // 变量、方法和普通包名中的同名词不能充当内置否定。包调用的参数边界由实际生效的原型确定。
         if token?.kind != .string, bytes[start..<end].elementsEqual("not".utf8),
             expectsImportOperand || tail == .coreQualifier, !followedByQualifier
         {
@@ -1573,8 +1575,8 @@ struct PerlCodeContext: Equatable, Sendable {
     private mutating func finishConstantListElement(at hash: Int) {
         let level = constantHashes[hash].elements.count - 1
         let element = constantHashes[hash].elements[level]
-        if element == .scalar || element == .negatedList {
-            // 否定表达式只贡献一个布尔值，末尾的名称不代表独立常量。
+        if element == .scalar || element == .listExpression {
+            // 表达式内部的末尾名称不代表独立常量，离开本组时只结算外层的当前位置。
             if element == .scalar, constantHashes[hash].expectsKey, case .constantName(let name) = tail {
                 collectConstantKey(name, at: hash)
             }
@@ -1654,7 +1656,13 @@ struct PerlCodeContext: Equatable, Sendable {
         stagedConstantKeyCount -= declaration.names.count
         // 只有完整导入能替换旧子程序。值表达式里的调用在此前使用原符号。
         for name in declaration.names {
-            publishPackagePrototype(SubroutinePrototype(isNullary: true, isDefined: true), named: name)
+            publishPackagePrototype(
+                SubroutinePrototype(
+                    binding: .nullary,
+                    isDefined: true
+                ),
+                named: name
+            )
         }
     }
 
@@ -2121,17 +2129,17 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：按词法绑定和当前包解析裸调用，以区分左操作数与可接收参数的子程序。
     /// 参数说明:
     /// - word: 当前未限定的名称原字节。
-    /// 返回：可确认的原型为空时为真、可接收参数时为假、名称未知时为空。
-    private func bareNameHasEmptyPrototype(_ word: ArraySlice<UInt8>) -> Bool? {
+    /// 返回：生效的词法或包原型，名称未知时为空。
+    private func barePrototype(named word: ArraySlice<UInt8>) -> SubroutinePrototype? {
         guard word.count <= 256 else {
             return nil
         }
         if !lexicalSubroutines.isEmpty, let binding = lexicalSubroutines[Name(word)] {
             switch binding.target {
             case .prototype(let prototype):
-                return prototype.isNullary
+                return prototype
             case .package(let name):
-                return packagePrototype(named: name)?.isNullary
+                return packagePrototype(named: name)
             }
         }
         guard !nullaryPackagePrototypes.isEmpty || !argumentPackagePrototypes.isEmpty,
@@ -2139,7 +2147,23 @@ struct PerlCodeContext: Equatable, Sendable {
         else {
             return nil
         }
-        return packagePrototype(named: name)?.isNullary
+        return packagePrototype(named: name)
+    }
+
+    /// 业务作用：应用已解析的子程序原型，区分左移操作数、单参数调用与接收右侧列表的调用。
+    /// 参数说明:
+    /// - prototype: 当前作用域中实际生效的原型。
+    /// 返回：更新后续操作数语境，常量哈希中的列表调用等到下一个有效词元再确定参数边界。
+    private mutating func consumeSubroutine(_ prototype: SubroutinePrototype) {
+        tail = prototype.binding == .nullary ? .operand : .argumentTakingSubroutine
+        // 只有当前层独立表达式才能开始新的列表调用，不能覆盖外层已确定的否定或调用范围。
+        guard prototype.binding == .list, let hash = constantListIndex,
+            constantHashes[hash].elements.last == .scalar
+        else {
+            return
+        }
+        let level = constantHashes[hash].elements.count - 1
+        constantHashes[hash].elements[level] = .pendingCall
     }
 
     /// 业务作用：解析未限定的子程序声明，保留已有词法前置声明或包别名的归属。
@@ -2195,8 +2219,8 @@ struct PerlCodeContext: Equatable, Sendable {
             if followedByQualifier {
                 tail = .namePrefix(name, forPrint: forPrint)
             }
-            else if let name, let isNullary = packagePrototype(named: name)?.isNullary {
-                tail = isNullary ? .operand : .argumentTakingSubroutine
+            else if let name, let prototype = packagePrototype(named: name) {
+                consumeSubroutine(prototype)
             }
             else if forPrint, let last = word.last, (48...57).contains(last) {
                 tail = .bareHandle
@@ -2346,8 +2370,8 @@ struct PerlCodeContext: Equatable, Sendable {
                     }
                 }
             }
-            if let isNullary = bareNameHasEmptyPrototype(word) {
-                tail = isNullary ? .operand : .argumentTakingSubroutine
+            if let prototype = barePrototype(named: word) {
+                consumeSubroutine(prototype)
             }
             else if isPrintPrefix, let last = word.last, (48...57).contains(last) {
                 // 名称末尾的数字属于裸句柄，声明过的常量已在上方保留操作数身份。
