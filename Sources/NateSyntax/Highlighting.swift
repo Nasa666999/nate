@@ -98,6 +98,7 @@ public struct SyntaxState: Sendable, Equatable {
     var supplementalDocumentBlock: SupplementalDocumentBlock?
     var pendingPerlHeredocs: [SupplementalDocumentBlock] = []
     var perlScalarContinuation: PerlSourceContinuation?
+    var perlLineProjection: PerlLineProjection?
     var perlCodeContext = PerlCodeContext()
     var markupHighlight: MarkupHighlightState?
     var phpFragmentLiteral: PHPDocumentString?
@@ -411,6 +412,16 @@ public struct SyntaxScanner: Sendable {
     /// - state: 当前流程独立持有的行首状态，结束后推进到下一行。
     /// 返回：当前片段的语法呈现范围，不修改正文。
     public func highlight(_ text: String, base: Int, state: inout SyntaxState) -> [SyntaxToken] {
+        if language.id == "perl" {
+            if let tokens = perlFragment(text, base: base, state: &state) {
+                return tokens
+            }
+        }
+        else if state.perlLineProjection != nil {
+            // 其它语言不能承接已经预读到 Perl 行尾的词法状态。
+            state.diagnostic = "未完成的 Perl 行内片段不能切换语言。"
+            return []
+        }
         if let native = nativeHighlight(text, base: base, state: &state) {
             return native
         }
