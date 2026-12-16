@@ -51,10 +51,21 @@ enum PerlHeredocMargin: Sendable {
         }
         // 先匹配完整后缀再检查前缀，不能用两端去空白的结果提前关闭正文。
         let length = label.utf8.count
-        return line.suffix(length).elementsEqual(label.utf8)
-            && line.dropLast(length).allSatisfy { byte in
+        guard line.suffix(length).elementsEqual(label.utf8) else {
+            return false
+        }
+        let indentation = line.dropLast(length)
+        let count = indentation.count
+        if count < 4096 {
+            return indentation.allSatisfy { byte in
                 byte == 32 || byte == 9
             }
+        }
+        // 长缩进用标准库的字节扫描，避免近似后缀反复触发逐字节的 Swift 闭包。
+        // 必须匹配整个前缀；内嵌空字节会提前停止扫描，仍不能成为合法缩进。
+        return String(decoding: indentation, as: UTF8.self).withCString {
+            strspn($0, " \t") == count
+        }
     }
 }
 
