@@ -635,134 +635,7 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
     let closer: [String]
     let kind: SyntaxKind
     let style: String
-    var requiresExactClose = false
-
-    /// 业务作用：确定 Perl 带引号的 here-document 开端，将当前行之后的原文交给对应的定界状态。
-    /// 参数说明:
-    /// - bytes: 尚在扫描的代码行原字节。
-    /// - start: 当前可识别代码词元的位置。
-    /// - context: 扫描至当前位置的 Perl 续行语境。
-    /// 返回：确认的正文状态及开端的排他终点；普通移位运算交回常规词法。
-    static func perlHeredoc(in bytes: [UInt8], at start: Int, context: PerlCodeContext) -> (Self, Int)? {
-        guard bytes[start] == 60, start + 2 < bytes.count, bytes[start + 1] == 60 else {
-            return nil
-        }
-        var cursor = start + 2
-        while cursor < bytes.count, bytes[cursor] == 32 || bytes[cursor] == 9 {
-            cursor += 1
-        }
-        guard cursor < bytes.count else {
-            return nil
-        }
-        let quote = bytes[cursor]
-        let number: Int
-        switch quote {
-        case 39: number = 23
-        case 34: number = 24
-        case 96: number = 25
-        default: return nil
-        }
-        // 只有值起始位置能够开启引用正文；把左操作数当成定界符上下文会改变之后每行的词法。
-        guard !perlFollowsShiftOperand(in: bytes, at: start, quoteAt: cursor, context: context) else {
-            return nil
-        }
-        let opener = cursor + 1
-        cursor = opener
-        while cursor < bytes.count, cursor - opener <= 4096,
-            bytes[cursor] != quote, bytes[cursor] != 10, bytes[cursor] != 13, bytes[cursor] != 92
-        {
-            cursor += 1
-        }
-        guard cursor < bytes.count, bytes[cursor] == quote else {
-            return nil
-        }
-        let label = String(decoding: bytes[opener..<cursor], as: UTF8.self)
-        return (
-            Self(
-                language: "perl",
-                closer: [label],
-                kind: .string,
-                style: "perl:\(number)",
-                requiresExactClose: true
-            ),
-            cursor + 1
-        )
-    }
-
-    /// 业务作用：区分 Perl 的左移操作数和打印语句可选的文件句柄，按代码上下文决定能否开启引用正文。
-    /// 参数说明:
-    /// - bytes: 当前已识别到候选指令的原始代码行。
-    /// - start: 两个左尖括号的首字节。
-    /// - quote: 候选定界符起始引号的位置。
-    /// - context: 当前原字节边界之前已扫描的代码语境。
-    /// 返回：已有左移操作数时为真；可在当前位置开始引用表达式时为假。
-    private static func perlFollowsShiftOperand(
-        in bytes: [UInt8],
-        at start: Int,
-        quoteAt quote: Int,
-        context: PerlCodeContext
-    ) -> Bool {
-        if context.allowsHeredocAfterPrefix {
-            return false
-        }
-        if context.followsIndirectHandle {
-            // 标量与 << 有间隔、引号紧随 << 时才能采用间接文件句柄形态。
-            let separated = start == 0 || NativeBasicCharacters.isSpace(bytes[start - 1])
-            return !separated || quote != start + 2
-        }
-        if context.continuesShift(quoteSeparated: false) {
-            return true
-        }
-        var end = start
-        while end > 0, bytes[end - 1] == 32 || bytes[end - 1] == 9 {
-            end -= 1
-        }
-        guard end > 0 else {
-            return context.continuesShift(quoteSeparated: quote != start + 2)
-        }
-        if end > 1, bytes[end - 2] == 36, [33, 36, 63].contains(bytes[end - 1]) {
-            return true
-        }
-        if end >= 2, [43, 45].contains(bytes[end - 1]), bytes[end - 2] == bytes[end - 1],
-            end == 2 || bytes[end - 3] != bytes[end - 1]
-        {
-            return true
-        }
-        let name = perlNameStart(in: bytes, before: end)
-        if name < end, name >= 2, bytes[name - 2] == 36, bytes[name - 1] == 35 {
-            return true
-        }
-        guard name < end, name > 0, [36, 64, 37].contains(bytes[name - 1]) else {
-            let previous = bytes[end - 1]
-            if previous == 62, end >= 2, bytes[end - 2] == 61 {
-                return false
-            }
-            return (48...57).contains(previous) || [34, 39, 41, 62, 93, 96, 125].contains(previous)
-        }
-        return true
-    }
-
-    /// 业务作用：沿 Perl 名称的原字节识别变量或关键字边界，包限定和 UTF-8 名称作为同一词元处理。
-    /// 参数说明:
-    /// - bytes: 当前代码行。
-    /// - end: 候选名称的排他终点。
-    /// 返回：名称的下界；末尾没有名称成分时返回原终点。
-    private static func perlNameStart(in bytes: [UInt8], before end: Int) -> Int {
-        var start = end
-        while start > 0 {
-            let byte = bytes[start - 1]
-            if SyntaxEngine.isWord(byte) || (48...57).contains(byte) {
-                start -= 1
-            }
-            else if byte == 58, start > 1, bytes[start - 2] == 58 {
-                start -= 2
-            }
-            else {
-                break
-            }
-        }
-        return start
-    }
+    var heredocMargin: PerlHeredocMargin?
 
     /// 业务作用：区分 Perl 正文与 POD、Raku 文档块及 txt2tags 整行文字，块内标记不冒充代码关键词。
     /// 参数说明:
@@ -797,11 +670,15 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         if let active = state, active.language == language {
             kind = active.kind
             style = active.style
-            let closes =
-                active.requiresExactClose
-                ? active.closer.first?.utf8.elementsEqual(physicalBytes) == true
-                : physical.first == active.closer.first?.first
+            let closes: Bool
+            if let margin = active.heredocMargin, let label = active.closer.first {
+                closes = margin.matches(physicalBytes, label: label)
+            }
+            else {
+                closes =
+                    physical.first == active.closer.first?.first
                     && words.starts(with: active.closer, by: { $0 == $1 })
+            }
             if closes {
                 state = nil
             }

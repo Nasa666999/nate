@@ -63,7 +63,7 @@ public enum SyntaxEngine {
             // 引用正文从下一物理行开始，同一开端行的多个定界符按声明顺序交接。
             state.supplementalDocumentBlock = state.pendingPerlHeredocs.removeFirst()
         }
-        if state.supplementalDocumentBlock?.requiresExactClose == true
+        if state.supplementalDocumentBlock?.heredocMargin != nil
             || state.blockEnd.isEmpty && state.supplementalLanguageBlock == nil
                 && !state.perlCodeContext.continuesImportGlob && state.perlScalarContinuation == nil,
             let tokens = SupplementalDocumentBlock.scan(
