@@ -121,6 +121,10 @@ public enum SyntaxEngine {
             i = min(bytes.count, continuation.end - base)
             continuation.next += i
             state.perlScalarContinuation = continuation.next < continuation.end ? continuation : nil
+            if state.perlScalarContinuation != nil, let comment = bytes.firstIndex(of: 35) {
+                // 标量内注释仍由普通行注释分支着色，检查点接续位置包含完整行尾。
+                i = comment
+            }
             emit(0, i, .text, style: "perl:12")
         }
         while i < bytes.count {
@@ -294,6 +298,10 @@ public enum SyntaxEngine {
                         next: base + i,
                         end: base + end
                     )
+                    // 只对跨行确认的标量分离尾注，使首段仍只登记一次操作数，同行的 $#array 保持完整。
+                    if let comment = bytes[start...].firstIndex(of: 35) {
+                        i = comment
+                    }
                 }
                 emit(start, i, .text, style: "perl:12")
             }

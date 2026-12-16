@@ -48,7 +48,7 @@ enum PerlOperandScanner {
     /// 业务作用：识别导入中的标点标量，避免变量名中的分隔符或引号改变实参边界。
     /// 参数说明:
     /// - bytes: 当前物理片段的原字节。
-    /// - start: 美元符号及本行可选空白后的候选位置。
+    /// - start: 紧随美元符号的候选位置，空白与注释必须连续判定。
     /// - base: 当前片段在同一快照中的字节起点。
     /// - source: 可连续取证的原文，无法确认后续内容时为空。
     /// - deadline: 所属高亮任务的共同截止。
@@ -92,37 +92,55 @@ enum PerlOperandScanner {
             return source.byte(at: base + offset)
         }
 
-        /// 业务作用：在允许留白的标量边界查找下一字节，跨行空白不能引入额外列表项。
+        /// 业务作用：在变量名或花括号边界跳过 Perl 空白及其引出的行注释，保持标量的单个实参身份。
         /// 参数说明:
         /// - offset: 名称或花括号的候选起点。
-        /// 返回：首个非空白字节和它的排他终点，原文或预算不足时不确认标量。
+        /// 返回：首个有效字节和它的排他终点，原文或预算不足时不确认标量。
         func significantByte(from offset: Int) -> (UInt8, Int)? {
-            var cursor = offset
-            while cursor < bytes.count {
-                if !PerlCodeContext.isWhitespace(bytes[cursor]) {
-                    return (bytes[cursor], cursor + 1)
+            var inComment = false
+
+            /// 业务作用：跨读取块保留注释范围，避免把注释正文中的标点当成名称或闭合符。
+            /// 参数说明:
+            /// - chunk: 当前片段或同一快照中接续的原字节。
+            /// - origin: 本块首字节相对当前片段的偏移。
+            /// 返回：本块中遇到的有效字节及位置，仍处于空白或注释中时为空。
+            func candidate(in chunk: [UInt8], origin: Int) -> (UInt8, Int)? {
+                for index in max(0, offset - origin)..<chunk.count {
+                    let value = chunk[index]
+                    if inComment {
+                        if value == 10 || value == 13 {
+                            inComment = false
+                        }
+                    }
+                    else if value == 35, origin + index > offset {
+                        // 先遇到空白才可跳过注释，紧邻美元符号的井号保留给数组末索引。
+                        inComment = true
+                    }
+                    else if !PerlCodeContext.isWhitespace(value) {
+                        return (value, origin + index + 1)
+                    }
                 }
-                cursor += 1
+                return nil
             }
-            // 只有真实行尾才能把后续空白作为跨行名称的一部分，截断片段不推测剩余正文。
+
+            if offset < bytes.count, let found = candidate(in: bytes, origin: 0) {
+                return found
+            }
+            // 只有真实行尾才能沿快照继续，截断片段不能从无关正文拼接变量名。
             guard bytes.last == 10 || bytes.last == 13, let source = matchingSource() else {
                 return nil
             }
-            if let next = byte(at: cursor), !PerlCodeContext.isWhitespace(next) {
-                return (next, cursor + 1)
-            }
-            // 只在当前行无法确认时分块查阅后文，不为长空白复制整段正文，也不延长高亮任务的截止。
+            var cursor = max(offset, bytes.count)
             let limit = min(source.byteCount - base, 64 * 1024 * 1024)
+            // 只在当前行无法确认时分块查阅后文，长注释和空白共用高亮任务的截止。
             while cursor < limit {
                 guard !Task.isCancelled, ContinuousClock.now < deadline else {
                     return nil
                 }
                 let end = min(cursor + 4096, limit)
                 let chunk = source.bytes(in: ByteRange(base + cursor, base + end))
-                if let index = chunk.firstIndex(where: {
-                    !PerlCodeContext.isWhitespace($0)
-                }) {
-                    return (chunk[index], cursor + index + 1)
+                if let found = candidate(in: chunk, origin: cursor) {
+                    return found
                 }
                 cursor = end
             }
@@ -187,10 +205,7 @@ enum PerlOperandScanner {
         source: PieceTree?,
         deadline: ContinuousClock.Instant
     ) -> Int? {
-        var name = start + 1
-        while inImport, name < bytes.count, PerlCodeContext.isWhitespace(bytes[name]) {
-            name += 1
-        }
+        let name = start + 1
         if inImport, name == bytes.count || bytes[name] != 35 {
             return importPunctuationEnd(
                 in: bytes,
