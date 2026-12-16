@@ -105,6 +105,7 @@ enum PerlOperandScanner {
     /// - start: 紧随美元符号的候选位置，空白与注释必须连续判定。
     /// - base: 当前片段在同一快照中的字节起点。
     /// - source: 可连续取证的原文，无法确认后续内容时为空。
+    /// - pendingHeredocs: 开端行已声明的引用正文，只有全部闭合后才能继续读取名称。
     /// - deadline: 所属高亮任务的共同截止。
     /// 返回：相对当前片段起点的排他终点，可跨物理行。普通名称、包限定和复合解引用交回代码扫描。
     private static func importPunctuationEnd(
@@ -112,6 +113,7 @@ enum PerlOperandScanner {
         at start: Int,
         base: Int,
         source: PieceTree?,
+        pendingHeredocs: [SupplementalDocumentBlock],
         deadline: ContinuousClock.Instant
     ) -> Int? {
         var confirmedSource: PieceTree?
@@ -186,6 +188,20 @@ enum PerlOperandScanner {
             }
             var cursor = max(offset, bytes.count)
             let limit = min(source.byteCount - base, 64 * 1024 * 1024)
+            if offset <= bytes.count, !pendingHeredocs.isEmpty {
+                // 仅第一次跨出开端行时跳过队列。随后查找名称或右花括号已经使用正文之后的原始偏移。
+                guard cursor < limit,
+                    let resume = SupplementalDocumentBlock.perlCodeStart(
+                        after: pendingHeredocs,
+                        in: source,
+                        range: ByteRange(base + cursor, base + limit),
+                        deadline: deadline
+                    )
+                else {
+                    return nil
+                }
+                cursor = resume - base
+            }
             // 只在当前行无法确认时分块查阅后文，长注释和空白共用高亮任务的截止。
             while cursor < limit {
                 guard !Task.isCancelled, ContinuousClock.now < deadline else {
@@ -248,7 +264,8 @@ enum PerlOperandScanner {
     /// - start: 已确认的美元符号位置。
     /// - inImport: 正在读取功能或常量导入时为真，需先区分特殊标量和引用开端。
     /// - base: 当前片段的快照字节起点。
-    /// - source: 同一快照的连续原文，待处理引用文档隔断代码时不跨行查阅。
+    /// - source: 同一快照的连续原文，独立输入不借用未提供的后继。
+    /// - pendingHeredocs: 当前开端行之后要按顺序隔离的引用文档。
     /// - deadline: 跨行确认变量名时适用的共同截止。
     /// 返回：已确认标量或末索引的排他终点。花括号中的复合解引用仍交给代码扫描。
     static func scalarEnd(
@@ -257,6 +274,7 @@ enum PerlOperandScanner {
         inImport: Bool,
         base: Int,
         source: PieceTree?,
+        pendingHeredocs: [SupplementalDocumentBlock],
         deadline: ContinuousClock.Instant
     ) -> Int? {
         let name = start + 1
@@ -266,6 +284,7 @@ enum PerlOperandScanner {
                 at: name,
                 base: base,
                 source: source,
+                pendingHeredocs: pendingHeredocs,
                 deadline: deadline
             )
         }

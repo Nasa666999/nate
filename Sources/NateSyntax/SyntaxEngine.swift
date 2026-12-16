@@ -53,14 +53,18 @@ public enum SyntaxEngine {
             state.perlCodeContext = PerlCodeContext()
         }
         else if let continuation = state.perlScalarContinuation {
-            // 首段已经登记了整个标量，来源中断后不能把新正文当作旧标量，也不能从半个名称继续解释声明。
-            guard state.diagnostic == nil, continuation.matches(text, base: base, snapshot: snapshot) else {
+            // 已确认的标量可以跨过引用正文。每个中间片段都须同源，正文也不能越过后继标量的终点。
+            let inHeredoc =
+                state.supplementalDocumentBlock?.heredocMargin != nil || !state.pendingPerlHeredocs.isEmpty
+            guard state.diagnostic == nil, continuation.matches(text, base: base, snapshot: snapshot),
+                !inHeredoc || text.utf8.count < continuation.end - base
+            else {
                 state.diagnostic = "Perl 标量续片段与原快照、连续位置或实际字节不一致。"
                 return []
             }
         }
-        else if state.supplementalDocumentBlock == nil, !state.pendingPerlHeredocs.isEmpty {
-            // 引用正文从下一物理行开始，同一开端行的多个定界符按声明顺序交接。
+        if state.supplementalDocumentBlock == nil, !state.pendingPerlHeredocs.isEmpty {
+            // 排队的引用正文优先于尚未闭合的标量，同一开端行的多个定界符按声明顺序交接。
             state.supplementalDocumentBlock = state.pendingPerlHeredocs.removeFirst()
         }
         if state.supplementalDocumentBlock?.heredocMargin != nil
@@ -73,6 +77,8 @@ public enum SyntaxEngine {
                 state: &state.supplementalDocumentBlock
             )
         {
+            // 正文和终止行只推进原文字节位置。最后一项闭合后再接回标量，不能重复登记实参。
+            state.perlScalarContinuation?.next += text.utf8.count
             return tokens
         }
         let bytes = Array(text.utf8)
@@ -287,7 +293,8 @@ public enum SyntaxEngine {
                     at: i,
                     inImport: perlContext.isReadingImport,
                     base: base,
-                    source: state.pendingPerlHeredocs.isEmpty ? snapshot?.text : nil,
+                    source: snapshot?.text,
+                    pendingHeredocs: state.pendingPerlHeredocs,
                     deadline: deadline
                 )
             {

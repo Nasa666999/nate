@@ -1,4 +1,5 @@
 import Foundation
+import NateCore
 
 enum PerlHeredocMargin: Sendable {
     case exact
@@ -9,7 +10,8 @@ enum PerlHeredocMargin: Sendable {
     /// - line: 已去掉 CR 或 LF 的原始行。
     /// - label: 开端给出的实际闭合标签，可以为空。
     /// 返回：普通标签从行首精确匹配，可缩进标签只允许在其前面增加空格和制表符。
-    func matches(_ line: Substring.UTF8View, label: String) -> Bool {
+    func matches<Bytes: BidirectionalCollection>(_ line: Bytes, label: String) -> Bool
+    where Bytes.Element == UInt8 {
         if self == .exact {
             return line.elementsEqual(label.utf8)
         }
@@ -25,6 +27,67 @@ enum PerlHeredocMargin: Sendable {
 extension SupplementalDocumentBlock {
     // Perl 的标签缓冲还需容纳前后换行和结尾空字节，容量按还原后的实际标签字节计算。
     private static let perlLabelLimit = 253
+
+    /// 业务作用：跨行确认标量时按声明顺序越过引用正文，正文中的标点和伪终止行不能组成变量名。
+    /// 参数说明:
+    /// - pending: 当前开端行尚未呈现的引用文档，前瞻不消耗实际队列。
+    /// - source: 已与开端片段逐字节核对的原文。
+    /// - range: 从首个正文行开始、计入标量前瞻预算的绝对字节范围。
+    /// - deadline: 整次高亮共用的截止时刻。
+    /// 返回：所有终止行之后的代码起点。队列未闭合、超出容量或操作中断时不确认后继。
+    static func perlCodeStart(
+        after pending: [Self],
+        in source: PieceTree,
+        range: ByteRange,
+        deadline: ContinuousClock.Instant
+    ) -> Int? {
+        var documents = pending[...]
+        var lineStart = range.lower
+        var cursor = lineStart
+        while cursor < range.upper {
+            // 分块查找行尾，长正文既不能延长共同截止，也不需要复制整段引用文档。
+            guard !Task.isCancelled, ContinuousClock.now < deadline else {
+                return nil
+            }
+            let end = min(cursor + 4096, range.upper)
+            let chunk = source.bytes(in: ByteRange(cursor, end))
+            for index in chunk.indices where chunk[index] == 10 || chunk[index] == 13 {
+                let lineEnd = cursor + index
+                // CRLF 即使横跨两个读取块也只有一个行尾，不能将 LF 当成空标签的终止行。
+                if lineEnd < lineStart {
+                    continue
+                }
+                var next = lineEnd + 1
+                if chunk[index] == 13, next < range.upper,
+                    (next < end ? chunk[index + 1] : source.byte(at: next)) == 10
+                {
+                    next += 1
+                }
+                guard next - lineStart <= 1_048_576, let active = documents.first,
+                    let margin = active.heredocMargin, let label = active.closer.first
+                else {
+                    return nil
+                }
+                // 只对跨块的行回读原文，前瞻与逐行呈现共用同一套标签和缩进判定。
+                let line =
+                    lineStart >= cursor
+                    ? chunk[(lineStart - cursor)..<index]
+                    : source.bytes(in: ByteRange(lineStart, lineEnd))[...]
+                if margin.matches(line, label: label) {
+                    documents.removeFirst()
+                    if documents.isEmpty {
+                        return next
+                    }
+                }
+                lineStart = next
+            }
+            if end - lineStart >= 1_048_576 {
+                return nil
+            }
+            cursor = end
+        }
+        return nil
+    }
 
     /// 业务作用：识别 Perl 引用文档开端，将下一物理行起的正文交给对应的定界状态。
     /// 参数说明:
