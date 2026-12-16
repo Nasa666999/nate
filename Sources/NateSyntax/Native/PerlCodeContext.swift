@@ -384,7 +384,7 @@ struct PerlCodeContext: Equatable, Sendable {
 
     /// 业务作用：让声明内的普通引号和反引号跨行保留正文边界，包括动态子表达式和常量值。
     /// 参数说明: 无。
-    /// 返回：仍有未结束的功能或常量导入时为真，不授予静态名称资格。
+    /// 返回：功能或常量导入尚未结束且当前不在原型内时为真，不授予静态名称资格。
     var isReadingImport: Bool {
         // 嵌套声明原型中的美元符号是参数标记，不能把随后的右括号读作标点标量。
         if case .subPrototype = tail {
@@ -722,9 +722,22 @@ struct PerlCodeContext: Equatable, Sendable {
                         featureImports[index].arguments[level].condition = .listExpression
                         featureImports[index].arguments[level].operand = .unknown
                     }
-                    else if token != nil || first != 40 && (pending == .negation || first != 44) {
-                        // 显式括号限定实参。列表调用后直接遇到逗号表示没有实参，后面的功能名仍属外层。
-                        featureImports[index].arguments[level].inRightwardList = true
+                    else if pending == .negation {
+                        // 显式括号只限定本次否定，不能解除外层列表调用对同组逗号的约束。
+                        if token != nil || first != 40 {
+                            featureImports[index].arguments[level].inRightwardList = true
+                        }
+                    }
+                    else {
+                        // 只有已开始传参的无括号调用才接收后续功能名，不能把结果运算当成首个实参。
+                        featureImports[index].arguments[level].inRightwardList =
+                            PerlOperandScanner.startsListArgument(
+                                in: bytes,
+                                from: start,
+                                to: end,
+                                token: token,
+                                followedByQualifier: followedByQualifier
+                            )
                     }
                 }
             }
@@ -1534,9 +1547,15 @@ struct PerlCodeContext: Equatable, Sendable {
             constantHashes[hash].elements[level] = bounded ? .scalar : .listExpression
         }
         else if element == .pendingCall {
-            // 名称后直接遇到分隔符表示没有实参，显式括号只绑定括号内的值。其它首个实参开启右侧列表。
-            let bounded = separator || token == nil && (first == 40 || first == 41 || first == 125)
-            constantHashes[hash].elements[level] = bounded ? .scalar : .listExpression
+            // 名称后的方法箭头和二元运算作用在调用结果上，不改变后面独立键的归属。
+            let startsList = PerlOperandScanner.startsListArgument(
+                in: bytes,
+                from: start,
+                to: end,
+                token: token,
+                followedByQualifier: followedByQualifier
+            )
+            constantHashes[hash].elements[level] = startsList ? .listExpression : .scalar
         }
         if constantHashes[hash].elements[level] == .listExpression {
             // 裸 not 或无括号调用中的逗号和词组不再产生外层键值，嵌套结构仍须扫描到本组结束。

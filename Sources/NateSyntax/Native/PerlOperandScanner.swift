@@ -1,6 +1,55 @@
 import NateCore
 
 enum PerlOperandScanner {
+    /// 业务作用：区分无括号列表调用的首个实参与已经作用在调用结果上的运算符。
+    /// 参数说明:
+    /// - bytes: 当前代码片段的原字节。
+    /// - start: 名称之后首个有效词元的起点。
+    /// - end: 该词元的排他终点。
+    /// - token: 扫描器已确认的字面、标量或关键字样式。
+    /// - followedByQualifier: 当前词元是否仍有包限定后缀。
+    /// 返回：只有确有首个无括号实参时，调用才继续接收同层的逗号列表。
+    static func startsListArgument(
+        in bytes: [UInt8],
+        from start: Int,
+        to end: Int,
+        token: SyntaxToken?,
+        followedByQualifier: Bool
+    ) -> Bool {
+        // 已确认的字面、数值和标量不能按其首字节解释，空匹配和小数也能独立成为参数。
+        if let token, token.kind != .keyword {
+            return true
+        }
+        let next = start + 1 < bytes.count ? bytes[start + 1] : nil
+        switch bytes[start] {
+        case 40, 41, 44, 59, 61, 62, 63, 93, 94, 124, 125:
+            // 显式参数、外层分隔或只接受左值的运算都不能开启新的右侧列表。
+            return false
+        case 33:
+            return next != 61 && next != 126
+        case 38:
+            return next != 38
+        case 45:
+            // 负号可引出实参，方法箭头则接收前一调用的返回值。
+            return next != 62
+        case 46:
+            // .7 是数值实参，分开的点号拼接已有的调用结果。
+            return next.map {
+                (48...57).contains($0)
+            } ?? false
+        default:
+            guard !followedByQualifier, (2...3).contains(end - start) else {
+                return true
+            }
+            switch String(decoding: bytes[start..<end], as: UTF8.self) {
+            case "eq", "ne", "lt", "le", "gt", "ge", "cmp":
+                return false
+            default:
+                return true
+            }
+        }
+    }
+
     /// 业务作用：从已确认的操作数位置读取句柄或文件名模式，隔离内部限定符和列表标点。
     /// 参数说明:
     /// - bytes: 当前物理行的原始字节。
