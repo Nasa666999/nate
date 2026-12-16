@@ -636,13 +636,14 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
     let kind: SyntaxKind
     let style: String
     var heredocMargin: PerlHeredocMargin?
+    var heredocLineStart = PerlHeredocLineStart()
 
     /// 业务作用：区分 Perl 正文与 POD、Raku 文档块及 txt2tags 整行文字，块内标记不冒充代码关键词。
     /// 参数说明:
     /// - line: 保留原字节的实际物理片段。
     /// - base: 此片段的原文起点。
     /// - language: 当前内置语言标识。
-    /// - state: 上一行仍然适用的同文件块状态。
+    /// - state: 上一行仍然适用的同文件块状态，含引用正文在混合行尾处的起始语境。
     /// 返回：命中时完整呈现当前物理行，并在真实结束指令或围栏之后解除块状态。
     static func scan(
         _ line: String,
@@ -672,7 +673,10 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
             style = active.style
             let closes: Bool
             if let margin = active.heredocMargin, let label = active.closer.first {
-                closes = margin.matches(physicalBytes, label: label)
+                // LF 后的裸 CR 在编辑器中独占物理行，续行和检查点仍需保留它属于引用正文的事实。
+                closes =
+                    state?.heredocLineStart.allowsTerminator(in: line.utf8) == true
+                    && margin.matches(physicalBytes, label: label)
             }
             else {
                 closes =

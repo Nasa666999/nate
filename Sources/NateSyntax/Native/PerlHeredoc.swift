@@ -1,6 +1,39 @@
 import Foundation
 import NateCore
 
+struct PerlHeredocLineStart: Equatable, Sendable {
+    private let usesCR: Bool
+    private var followsLF: Bool
+    private var leadingCR = false
+
+    /// 业务作用：按开端行或上一份文档的终止行确定本份正文的起始换行语境。
+    /// 参数说明:
+    /// - lastByte: 正文之前一行的最后一个原字节，未进入引用文档时为空。
+    /// 返回：保留 LF 后的待判定状态，同时允许采用 CR 行尾的文档以独立 CR 结束空标签。
+    init(after lastByte: UInt8? = nil) {
+        usesCR = lastByte == 13
+        followsLF = lastByte == 10
+    }
+
+    /// 业务作用：保留编辑器的物理行边界，同时阻止 LF 后的独立 CR 冒充空终止行。
+    /// 参数说明:
+    /// - line: 当前完整物理行，含原始行尾。
+    /// 返回：推进下一行的起始语境。仅在当前行没有前置 CR 正文时允许匹配标签。
+    mutating func allowsTerminator<Bytes: BidirectionalCollection>(in line: Bytes) -> Bool
+    where Bytes.Element == UInt8 {
+        // LF 后的裸 CR 仍是正文，连续的 CR 也不能使下一段文字成为独占一行的标签。
+        if followsLF, line.elementsEqual([13]) {
+            leadingCR = true
+            return false
+        }
+        let allowed = !leadingCR
+        leadingCR = false
+        // LF 和 CRLF 输入都按末尾 LF 判断。采用 CR 的正文中，完整 CRLF 后仍可出现独立的 CR 空行。
+        followsLF = line.last == 10 && (!usesCR || line.dropLast().last != 13)
+        return allowed
+    }
+}
+
 enum PerlHeredocMargin: Sendable {
     case exact
     case indented
@@ -42,6 +75,7 @@ extension SupplementalDocumentBlock {
         deadline: ContinuousClock.Instant
     ) -> Int? {
         var documents = pending[...]
+        var boundary = documents.first?.heredocLineStart ?? PerlHeredocLineStart()
         var lineStart = range.lower
         var cursor = lineStart
         while cursor < range.upper {
@@ -68,16 +102,20 @@ extension SupplementalDocumentBlock {
                 else {
                     return nil
                 }
-                // 只对跨块的行回读原文，前瞻与逐行呈现共用同一套标签和缩进判定。
+                // 保留行尾到判定结束。即使 CRLF 横跨读取块，前瞻和逐行呈现也须看到相同的原字节。
                 let line =
-                    lineStart >= cursor
-                    ? chunk[(lineStart - cursor)..<index]
-                    : source.bytes(in: ByteRange(lineStart, lineEnd))[...]
-                if margin.matches(line, label: label) {
+                    lineStart >= cursor && next <= end
+                    ? chunk[(lineStart - cursor)..<(next - cursor)]
+                    : source.bytes(in: ByteRange(lineStart, next))[...]
+                if boundary.allowsTerminator(in: line),
+                    margin.matches(line.dropLast(next - lineEnd), label: label)
+                {
                     documents.removeFirst()
                     if documents.isEmpty {
                         return next
                     }
+                    // 后继正文从本行之后开始，队列中的各份正文可采用不同的行尾。
+                    boundary = PerlHeredocLineStart(after: line.last)
                 }
                 lineStart = next
             }
@@ -146,7 +184,8 @@ extension SupplementalDocumentBlock {
                 closer: [label],
                 kind: .string,
                 style: style,
-                heredocMargin: indented ? .indented : .exact
+                heredocMargin: indented ? .indented : .exact,
+                heredocLineStart: PerlHeredocLineStart(after: bytes.last)
             ),
             cursor
         )

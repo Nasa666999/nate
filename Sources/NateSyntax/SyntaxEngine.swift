@@ -79,6 +79,10 @@ public enum SyntaxEngine {
         {
             // 正文和终止行只推进原文字节位置。最后一项闭合后再接回标量，不能重复登记实参。
             state.perlScalarContinuation?.next += text.utf8.count
+            if state.supplementalDocumentBlock == nil, !state.pendingPerlHeredocs.isEmpty {
+                // 下一份正文紧跟本次终止行，不能沿用队列开端所在行的换行格式。
+                state.pendingPerlHeredocs[0].heredocLineStart = PerlHeredocLineStart(after: text.utf8.last)
+            }
             return tokens
         }
         let bytes = Array(text.utf8)
