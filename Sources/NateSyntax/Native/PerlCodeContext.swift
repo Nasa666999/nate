@@ -540,6 +540,13 @@ struct PerlCodeContext: Equatable, Sendable {
         return index
     }
 
+    /// 业务作用：让普通变量、打印句柄和循环变量在名称开始前共用相同的限定符与引号规则。
+    /// 参数说明: 无。
+    /// 返回：已读取变量前缀，仍需取得名称才能判定后续操作数时为真。
+    private var awaitsVariableName: Bool {
+        tail == .variableName || tail == .fileHandleName || tail == .loopVariable
+    }
+
     /// 业务作用：限定符及变量前缀后的名称继续按代码读取，跨行时也不能取得引用操作符的身份。
     /// 参数说明:
     /// - separated: 当前词元与前一词元之间有空白或物理行边界时为真。
@@ -553,8 +560,7 @@ struct PerlCodeContext: Equatable, Sendable {
         case .packageQualifier, .subKeyword, .subQualifier, .subAttribute, .subAttributeName:
             return false
         default:
-            return tail != .methodName && tail != .coreQualifier
-                && tail != .variableName && tail != .fileHandleName
+            return tail != .methodName && tail != .coreQualifier && !awaitsVariableName
                 && tail != .packageKeyword
         }
     }
@@ -569,7 +575,7 @@ struct PerlCodeContext: Equatable, Sendable {
             return false
         }
         // 空白、注释和排队的引用正文不会消费变量前缀，根包名称的撇号可以位于下一代码行的开头。
-        if tail == .variableName {
+        if awaitsVariableName {
             return true
         }
         // 已读完的名称不能隔着空白吸收后面的字符串，普通包限定仍要求两侧名称相连。
@@ -590,12 +596,12 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：词法语境已确认当前位置可读取名称成分时为真。
     func expectsQualifiedNameComponent(separated: Bool) -> Bool {
         switch tail {
-        case .packageKeyword, .packageQualifier, .subKeyword, .subQualifier, .variableName, .fileHandleName:
+        case .packageKeyword, .packageQualifier, .subKeyword, .subQualifier:
             return true
         case .qualifiedName(_, let forPrint):
             return !forPrint || !separated
         default:
-            return false
+            return awaitsVariableName
         }
     }
 
@@ -1085,6 +1091,10 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明: 无。
     /// 返回：更新下一名称的限定、变量、句柄或声明身份。
     private mutating func consumeQualifier() {
+        // 根包限定符只指定名称起点，不能把尚未读完的变量改成包调用，否则会丢失句柄或循环头语境。
+        if awaitsVariableName {
+            return
+        }
         switch tail {
         case .operand: tail = .variableName
         case .indirectHandle: tail = .fileHandleName
