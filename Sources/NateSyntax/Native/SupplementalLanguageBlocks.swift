@@ -664,6 +664,27 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         while let last = physicalBytes.last, last == 10 || last == 13 {
             physicalBytes = physicalBytes.dropLast()
         }
+        if let active = state, active.language == language,
+            let margin = active.heredocMargin, let label = active.closer.first
+        {
+            // 引用正文不含文档指令。沿原字节匹配标签，避免长正文因重复分词耗尽共同截止。
+            if state?.heredocLineStart.allowsTerminator(
+                lastByte: line.utf8.last,
+                precedingByte: line.utf8.dropLast().last
+            ) == true, margin.matches(physicalBytes, label: label) {
+                state = nil
+            }
+            guard !line.isEmpty else {
+                return []
+            }
+            return [
+                SyntaxToken(
+                    range: ByteRange(base, base + line.utf8.count),
+                    kind: active.kind,
+                    lexicalStyle: active.style
+                )
+            ]
+        }
         let physical = String(decoding: physicalBytes, as: UTF8.self)
         let words = physical.split(maxSplits: 2, whereSeparator: { $0 == " " || $0 == "\t" }).prefix(2)
         let kind: SyntaxKind
@@ -671,19 +692,9 @@ struct SupplementalDocumentBlock: Equatable, Sendable {
         if let active = state, active.language == language {
             kind = active.kind
             style = active.style
-            let closes: Bool
-            if let margin = active.heredocMargin, let label = active.closer.first {
-                // 裸 CR 可被编辑器分成多段，检查点仍需保留这些片段在正文中的同一行身份。
-                closes =
-                    state?.heredocLineStart.allowsTerminator(in: line.utf8) == true
-                    && margin.matches(physicalBytes, label: label)
-            }
-            else {
-                closes =
-                    physical.first == active.closer.first?.first
-                    && words.starts(with: active.closer, by: { $0 == $1 })
-            }
-            if closes {
+            if physical.first == active.closer.first?.first,
+                words.starts(with: active.closer, by: { $0 == $1 })
+            {
                 state = nil
             }
         }

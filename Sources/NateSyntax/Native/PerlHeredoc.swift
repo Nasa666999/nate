@@ -17,20 +17,20 @@ struct PerlHeredocLineStart: Equatable, Sendable {
 
     /// 业务作用：在编辑器保留物理行边界时，按引用文档的换行语境判定标签能否独占一行。
     /// 参数说明:
-    /// - line: 当前完整物理行，含原始行尾。
+    /// - lastByte: 当前物理行的最后一个原字节，空行无原字节时为空。
+    /// - precedingByte: 末字节前的相邻字节，没有时为空。
     /// 返回：推进正文行的起始语境。只有当前片段可构成完整终止行时才允许匹配标签。
-    mutating func allowsTerminator<Bytes: BidirectionalCollection>(in line: Bytes) -> Bool
-    where Bytes.Element == UInt8 {
+    mutating func allowsTerminator(lastByte: UInt8?, precedingByte: UInt8?) -> Bool {
         // 以 LF 或 CRLF 开始的正文只在 LF 处换行。裸 CR 前后的片段同属一行，均不能匹配标签。
         // CR 输入仍按物理边界读标签，但紧邻裸 LF 的单个 CR 继续保留在正文中。
-        if line.last == 13, !usesCR || followsLF && line.count == 1 {
+        if lastByte == 13, !usesCR || followsLF && precedingByte == nil {
             continuesBodyLine = true
             return false
         }
         let allowed = !continuesBodyLine
         continuesBodyLine = false
         // 对采用 CR 的正文，完整 CRLF 后仍可出现独立的 CR 空行。
-        followsLF = line.last == 10 && (!usesCR || line.dropLast().last != 13)
+        followsLF = lastByte == 10 && (!usesCR || precedingByte != 13)
         return allowed
     }
 }
@@ -77,53 +77,43 @@ extension SupplementalDocumentBlock {
     ) -> Int? {
         var documents = pending[...]
         var boundary = documents.first?.heredocLineStart ?? PerlHeredocLineStart()
+        var row = source.lineNumber(at: range.lower)
         var lineStart = range.lower
-        var cursor = lineStart
-        while cursor < range.upper {
-            // 分块查找行尾，长正文既不能延长共同截止，也不需要复制整段引用文档。
-            guard !Task.isCancelled, ContinuousClock.now < deadline else {
+        // 起点须为真实行首，不能把截断的行尾或 CRLF 的内部位置当成正文开端。
+        guard source.lineStart(row) == lineStart else {
+            return nil
+        }
+        while lineStart < range.upper {
+            // 复用正文索引跳过长行，仍须在每行读取前检查共同截止与取消。
+            guard !Task.isCancelled, ContinuousClock.now < deadline,
+                let active = documents.first, let margin = active.heredocMargin,
+                let label = active.closer.first
+            else {
                 return nil
             }
-            let end = min(cursor + 4096, range.upper)
-            let chunk = source.bytes(in: ByteRange(cursor, end))
-            for index in chunk.indices where chunk[index] == 10 || chunk[index] == 13 {
-                let lineEnd = cursor + index
-                // CRLF 即使横跨两个读取块也只有一个行尾，不能将 LF 当成空标签的终止行。
-                if lineEnd < lineStart {
-                    continue
-                }
-                var next = lineEnd + 1
-                if chunk[index] == 13, next < range.upper,
-                    (next < end ? chunk[index + 1] : source.byte(at: next)) == 10
-                {
-                    next += 1
-                }
-                guard next - lineStart <= 1_048_576, let active = documents.first,
-                    let margin = active.heredocMargin, let label = active.closer.first
-                else {
-                    return nil
-                }
-                // 保留行尾到判定结束。即使 CRLF 横跨读取块，前瞻和逐行呈现也须看到相同的原字节。
-                let line =
-                    lineStart >= cursor && next <= end
-                    ? chunk[(lineStart - cursor)..<(next - cursor)]
-                    : source.bytes(in: ByteRange(lineStart, next))[...]
-                if boundary.allowsTerminator(in: line),
-                    margin.matches(line.dropLast(next - lineEnd), label: label)
-                {
-                    documents.removeFirst()
-                    if documents.isEmpty {
-                        return next
-                    }
-                    // 后继正文从本行之后开始，队列中的各份正文可采用不同的行尾。
-                    boundary = PerlHeredocLineStart(after: line.last)
-                }
-                lineStart = next
-            }
-            if end - lineStart >= 1_048_576 {
+            let next = source.lineStart(row + 1)
+            let length = next - lineStart
+            guard (1...1_048_576).contains(length), next <= range.upper,
+                let last = source.byte(at: next - 1), last == 10 || last == 13
+            else {
                 return nil
             }
-            cursor = end
+            let before = length > 1 ? source.byte(at: next - 2) : nil
+            let lineEnd = next - (last == 10 && before == 13 ? 2 : 1)
+            // 只有可能成为终止标签的行才读取内容。未带缩进的标签须和整行正文等长。
+            if boundary.allowsTerminator(lastByte: last, precedingByte: before),
+                margin != .exact || lineEnd - lineStart == label.utf8.count,
+                margin.matches(source.bytes(in: ByteRange(lineStart, lineEnd)), label: label)
+            {
+                documents.removeFirst()
+                if documents.isEmpty {
+                    return next
+                }
+                // 后继正文从本行之后开始，队列中的各份正文可采用不同的行尾。
+                boundary = PerlHeredocLineStart(after: last)
+            }
+            lineStart = next
+            row += 1
         }
         return nil
     }

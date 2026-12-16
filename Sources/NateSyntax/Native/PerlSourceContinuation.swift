@@ -36,6 +36,19 @@ struct PerlSourceContinuation: Sendable, Equatable {
         else {
             return false
         }
-        return snapshot.text.bytes(in: ByteRange(base, base + text.utf8.count)).elementsEqual(text.utf8)
+        // 长正文仍逐字节确认来源。直接比较 UTF-8 缓冲区，避免每个字节重复经过集合迭代。
+        var input = text
+        let original = snapshot.text.bytes(in: ByteRange(base, base + text.utf8.count))
+        return input.withUTF8 { supplied in
+            original.withUnsafeBufferPointer { expected in
+                guard expected.count == supplied.count else {
+                    return false
+                }
+                guard let left = expected.baseAddress, let right = supplied.baseAddress else {
+                    return expected.isEmpty
+                }
+                return memcmp(left, right, expected.count) == 0
+            }
+        }
     }
 }
