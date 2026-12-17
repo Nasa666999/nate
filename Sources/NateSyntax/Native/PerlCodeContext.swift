@@ -109,7 +109,8 @@ struct PerlCodeContext: Equatable, Sendable {
 
         static let signatures = Self(rawValue: 1 << 0)
         static let extraPairedDelimiters = Self(rawValue: 1 << 1)
-        static let all: Self = [.signatures, .extraPairedDelimiters]
+        static let bitwise = Self(rawValue: 1 << 2)
+        static let all: Self = [.signatures, .extraPairedDelimiters, .bitwise]
     }
 
     private struct FeatureScalar: Equatable {
@@ -508,6 +509,10 @@ struct PerlCodeContext: Equatable, Sendable {
         {
             return start + 3
         }
+        if next == 46, [38, 94, 124].contains(first), features.contains(.bitwise) {
+            // bitwise 启用时点号属于运算符，关闭时紧随其后的 .7 仍可独立作数值。
+            return start + 2
+        }
         if first == 46, next == 46 {
             return third == 46 ? start + 3 : start + 2
         }
@@ -808,9 +813,9 @@ struct PerlCodeContext: Equatable, Sendable {
             return
         }
         if tail == .useKeyword,
-            let enabled = Self.versionEnablesSignatures(in: bytes, startingAt: start)
+            let selection = Self.versionFeatures(in: bytes, startingAt: start)
         {
-            selectFeatures(enabled ? .signatures : [])
+            selectFeatures(selection)
             tail = .other
             return
         }
@@ -2032,18 +2037,18 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
-    /// 业务作用：识别 use VERSION 选择的签名语法，未确认的版本外观继续按普通词元读取。
+    /// 业务作用：识别 use VERSION 选择的签名和点号位运算语法，未确认的版本继续按普通词元读取。
     /// 参数说明:
     /// - bytes: 当前物理片段的原字节。
     /// - start: use 后第一个有效词元的位置。
-    /// 返回：当前版本集是否启用签名；未读到完整版本时为空。
-    private static func versionEnablesSignatures(in bytes: [UInt8], startingAt start: Int) -> Bool? {
+    /// 返回：当前版本启用的词法功能，未读到完整版本时为空。
+    private static func versionFeatures(in bytes: [UInt8], startingAt start: Int) -> Features? {
         guard let end = versionEnd(in: bytes, at: start) else {
             return nil
         }
         let dotted = bytes[start] == 118
         let first = dotted ? start + 1 : start
-        return signatureBundle(bytes[first..<end], dotted: dotted)
+        return featureBundle(bytes[first..<end], dotted: dotted)
     }
 
     /// 业务作用：在有界原文中确认十进制和 v 字符串版本范围。
@@ -2075,8 +2080,8 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - version: 无引号的有界版本字节。
     /// - dotted: 使用分段形式时为真；十进制形式的次版本占小数点后三位。
-    /// 返回：有效版本是否启用签名；缺少有效版本成分时为空。
-    private static func signatureBundle(_ version: ArraySlice<UInt8>, dotted: Bool) -> Bool? {
+    /// 返回：版本集启用的词法功能，缺少有效版本成分时为空。
+    private static func featureBundle(_ version: ArraySlice<UInt8>, dotted: Bool) -> Features? {
         guard version.count <= 32 else {
             return nil
         }
@@ -2096,7 +2101,10 @@ struct PerlCodeContext: Equatable, Sendable {
         guard let minor = Int(String(decoding: minorBytes, as: UTF8.self)) else {
             return nil
         }
-        return major > 5 || major == 5 && minor >= 36
+        if major > 5 || major == 5 && minor >= 36 {
+            return [.signatures, .bitwise]
+        }
+        return major == 5 && minor >= 28 ? .bitwise : []
     }
 
     /// 业务作用：逐词读取当前 qw 片段，保留长列表末端的功能名和标量真假。
@@ -2495,12 +2503,13 @@ struct PerlCodeContext: Equatable, Sendable {
         if name.elementsEqual("extra_paired_delimiters".utf8) {
             return .extraPairedDelimiters
         }
-        if name.elementsEqual("signatures".utf8)
-            || name.first == 58 && signatureBundle(name.dropFirst(), dotted: true) == true
-        {
+        if name.elementsEqual("signatures".utf8) {
             return .signatures
         }
-        return []
+        if name.elementsEqual("bitwise".utf8) {
+            return .bitwise
+        }
+        return name.first == 58 ? featureBundle(name.dropFirst(), dotted: true) ?? [] : []
     }
 
     /// 业务作用：拼接已扫描的限定名，限制保存名称所需的空间和逐词元处理时间。

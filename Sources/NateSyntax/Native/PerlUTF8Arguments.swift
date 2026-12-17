@@ -395,7 +395,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             case "..", "...": operation = .range
             case "+", "-", "*", "/", "%", "**", "<<", ">>", ".", "<", ">",
                 "==", "!=", "<=", ">=", "<=>", "=~", "!~", "eq", "ne", "lt", "le", "gt", "ge", "cmp", "isa",
-                "&", "|", "^", "~~":
+                "&", "|", "^", "&.", "|.", "^.", "~~":
                 operation = .scalarExpression
             case "x" where value != nil:
                 operation = .scalarExpression
