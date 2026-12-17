@@ -110,6 +110,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private struct FeatureScalar: Equatable {
         let features: Features
         let isTruthy: Bool?
+        var negativeTruth: Bool? = nil
     }
 
     private struct FeatureValue: Equatable {
@@ -516,7 +517,7 @@ struct PerlCodeContext: Equatable, Sendable {
         tail == .hashSubscriptKey
     }
 
-    /// 业务作用：优先识别 use 与 no 的模块版本，在功能参数中保留进制、小数和指数的完整数字范围。
+    /// 业务作用：优先识别 use 与 no 的模块版本，在功能和 UTF-8 实参中保留完整数字范围。
     /// 参数说明:
     /// - bytes: 当前物理片段。
     /// - start: 候选版本或数值条件的起点。
@@ -525,7 +526,7 @@ struct PerlCodeContext: Equatable, Sendable {
         if acceptsModuleVersion, let end = Self.versionEnd(in: bytes, at: start) {
             return end
         }
-        guard isReadingFeatureArguments else {
+        guard isReadingFeatureArguments || isReadingUTF8Arguments else {
             return nil
         }
         var index = start
@@ -1497,7 +1498,9 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         if token?.nativeStyle == 30, let quote {
             // 闭合后才知道 qw 是空列表、字面标量还是含多个条目的列表。
-            utf8Pragmas[index].wordList.appendWords(Self.featureWords(in: literal, quote: quote))
+            utf8Pragmas[index].wordList.appendWords(
+                Self.featureWords(in: literal, quote: quote, tracksNumericStrings: true)
+            )
             if quote.endsLiteral {
                 let words = utf8Pragmas[index].wordList
                 utf8Pragmas[index].wordList = .empty
@@ -1506,7 +1509,7 @@ struct PerlCodeContext: Equatable, Sendable {
                     value = .empty
                 }
                 else if words.form == .literalScalar, let truth = words.last?.isTruthy {
-                    value = .constant(truth: truth, numeric: false)
+                    value = .constant(truth: truth, negativeTruth: words.last?.negativeTruth)
                 }
                 else {
                     value = .dynamic
@@ -1518,7 +1521,10 @@ struct PerlCodeContext: Equatable, Sendable {
             if quote?.endsLiteral != false {
                 let value =
                     quotedScalar.map {
-                        PerlUTF8Arguments.Value.constant(truth: Self.isTruthyString($0), numeric: false)
+                        PerlUTF8Arguments.Value.constant(
+                            truth: Self.isTruthyString($0),
+                            negativeTruth: Self.numericStringTruth($0[...])
+                        )
                     } ?? .dynamic
                 utf8Pragmas[index].arguments.receive(value)
             }
@@ -1526,7 +1532,7 @@ struct PerlCodeContext: Equatable, Sendable {
         else if token?.kind == .number {
             let value =
                 Self.numericTruth(in: literal).map {
-                    PerlUTF8Arguments.Value.constant(truth: $0, numeric: true)
+                    PerlUTF8Arguments.Value.constant(truth: $0, negativeTruth: $0)
                 } ?? .dynamic
             utf8Pragmas[index].arguments.receive(value)
         }
@@ -1975,10 +1981,12 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - literal: 当前词组片段的原字节。
     /// - quote: 扫描器已确认的正文范围及定界符。
+    /// - tracksNumericStrings: UTF-8 导入需要保存字符串取负时的真假。
     /// 返回：当前片段可确认的功能名及末项标量，空白片段不占实参位置。
     private static func featureWords(
         in literal: ArraySlice<UInt8>,
-        quote: PerlQuotedFragment
+        quote: PerlQuotedFragment,
+        tracksNumericStrings: Bool = false
     ) -> FeatureValue {
         // 逐个读取词条，沿用物理行的统一预算。长列表中后面的有效功能名仍可生效。
         var result = FeatureValue.empty
@@ -1994,7 +2002,11 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             if end - start <= 1024 {
                 let decoded = quote.unescape(literal[start..<end])
-                result.appendWords(featureValue(named: decoded[...]))
+                var word = featureValue(named: decoded[...])
+                if tracksNumericStrings {
+                    word.last?.negativeTruth = numericStringTruth(decoded[...])
+                }
+                result.appendWords(word)
             }
             else {
                 result.appendWords(FeatureValue(last: FeatureScalar(features: [], isTruthy: true)))
@@ -2002,6 +2014,24 @@ struct PerlCodeContext: Equatable, Sendable {
             start = end
         }
         return result
+    }
+
+    /// 业务作用：确认引号标量可参与编译期数值取负，避免用字符串真假代替数值真假。
+    /// 参数说明:
+    /// - bytes: 完整还原后的字符串原字节。
+    /// 返回：十进制数值或 Perl 的零值特例对应的真假；其它拼写仍需由程序求值。
+    private static func numericStringTruth(_ bytes: ArraySlice<UInt8>) -> Bool? {
+        if bytes.elementsEqual("0 but true".utf8) {
+            return false
+        }
+        let leading = bytes.drop(while: Self.isWhitespace)
+        guard let end = leading.lastIndex(where: { !isWhitespace($0) }),
+            leading[...end].allSatisfy({ (48...57).contains($0) || [43, 45, 46, 69, 101].contains($0) }),
+            let value = Double(String(decoding: leading[...end], as: UTF8.self))
+        else {
+            return nil
+        }
+        return value != 0
     }
 
     /// 业务作用：只按数字本身判断 Perl 短路条件，字符串仍按各自的真假规则处理。

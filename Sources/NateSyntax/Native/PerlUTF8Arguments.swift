@@ -1,7 +1,7 @@
 struct PerlUTF8Arguments: Equatable, Sendable {
     enum Value: Equatable {
         case empty
-        case constant(truth: Bool, numeric: Bool)
+        case constant(truth: Bool, negativeTruth: Bool?)
         case dynamic
     }
 
@@ -9,22 +9,26 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         case plus
         case minus
         case negate
+        case wordNegate
 
         /// 业务作用：保留已知一元运算对空列表身份和标量条件的影响。
         /// 参数说明:
         /// - value: 一元运算接收的实参值。
-        /// 返回：一元加号保留原值；负号仅处理数值，逻辑取反仅处理已知标量。
+        /// 返回：加号保留原值，负号使用数值语境的真假，逻辑取反使用原标量的真假。
         func applying(to value: Value) -> Value {
             if self == .plus {
                 return value
             }
-            guard case .constant(let truth, let numeric) = value else {
+            guard case .constant(let truth, let negativeTruth) = value else {
                 return .dynamic
             }
-            if self == .negate {
-                return .constant(truth: !truth, numeric: true)
+            if self == .negate || self == .wordNegate {
+                return .constant(truth: !truth, negativeTruth: !truth)
             }
-            return numeric ? value : .dynamic
+            guard let negativeTruth else {
+                return .dynamic
+            }
+            return .constant(truth: negativeTruth, negativeTruth: negativeTruth)
         }
     }
 
@@ -44,10 +48,10 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             switch self {
             case .wordOr: 1
             case .wordAnd: 2
-            case .comma: 3
-            case .logicalOr, .definedOr: 5
-            case .logicalAnd: 6
-            case .scalarExpression: 7
+            case .comma: 4
+            case .logicalOr, .definedOr: 6
+            case .logicalAnd: 7
+            case .scalarExpression: 8
             }
         }
 
@@ -83,8 +87,9 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             switch self {
             case .question: 0
             case .binary(let operation, _): operation.precedence
-            case .alternative: 4
-            case .prefix: 8
+            case .alternative: 5
+            case .prefix(.wordNegate): 3
+            case .prefix: 9
             }
         }
 
@@ -185,9 +190,12 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             case "!" where value == nil:
                 pending.append(.prefix(.negate))
                 return
+            case "not" where value == nil:
+                pending.append(.prefix(.wordNegate))
+                return
             case "?":
                 // 相同优先级的三元运算保留到右侧继续处理。
-                reduce(through: 5)
+                reduce(through: Binary.logicalOr.precedence)
                 guard let value else {
                     invalidate()
                     return
@@ -257,6 +265,10 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     mutating func consumeOperator(_ literal: ArraySlice<UInt8>) {
         let index = frames.count - 1
         if literal.count == 1, literal.first == 40 {
+            // not 接显式参数括号时按完整调用归约；裸 not 仍接收右侧逗号和符号逻辑运算。
+            if frames[index].value == nil, frames[index].pending.last == .prefix(.wordNegate) {
+                frames[index].pending[frames[index].pending.count - 1] = .prefix(.negate)
+            }
             // 只包裹内层值的连续括号共用一个状态，免于为每一对括号保留相同内容。
             if frames[index].value == nil, frames[index].pending.isEmpty {
                 frames[index].groupingDepth += 1
