@@ -1,7 +1,24 @@
 struct PerlUTF8Arguments: Equatable, Sendable {
+    enum Negation: Equatable {
+        case truth(Bool)
+        case negativeZeroString
+
+        /// 业务作用：还原取负结果的真假及下一次取负语义。
+        /// 参数说明: 无。
+        /// 返回：数值真假继续适用，字符串 -0 本身为真，下一次取负产生数值零。
+        var value: Value {
+            switch self {
+            case .truth(let truth):
+                return .constant(truth: truth, negativeTruth: self)
+            case .negativeZeroString:
+                return .constant(truth: true, negativeTruth: .truth(false))
+            }
+        }
+    }
+
     enum Value: Equatable {
         case empty
-        case constant(truth: Bool, negativeTruth: Bool?)
+        case constant(truth: Bool, negativeTruth: Negation?)
         case literalList(lastTruth: Bool)
         case dynamic
 
@@ -36,18 +53,15 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 return .dynamic
             }
             if self == .explicitNegate, let truth = value.literalTailTruth {
-                return .constant(truth: !truth, negativeTruth: !truth)
+                return .constant(truth: !truth, negativeTruth: .truth(!truth))
             }
             guard case .constant(let truth, let negativeTruth) = value else {
                 return .dynamic
             }
             if self == .negate || self == .wordNegate {
-                return .constant(truth: !truth, negativeTruth: !truth)
+                return .constant(truth: !truth, negativeTruth: .truth(!truth))
             }
-            guard let negativeTruth else {
-                return .dynamic
-            }
-            return .constant(truth: negativeTruth, negativeTruth: negativeTruth)
+            return negativeTruth?.value ?? .dynamic
         }
     }
 
@@ -103,7 +117,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                     return .dynamic
                 }
                 let result = truth != rightTruth
-                return .constant(truth: result, negativeTruth: result)
+                return .constant(truth: result, negativeTruth: .truth(result))
             case .wordAnd, .logicalAnd: return truth ? right : left
             case .definedOr: return left
             case .comma, .assignment, .range, .scalarExpression: return .dynamic
@@ -570,7 +584,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             // not() 的语法空括号直接提供假值。qw() 或内嵌空列表已登记实参，不能作同样折叠。
             let value: Value =
                 explicitEmpty
-                ? .constant(truth: false, negativeTruth: false) : frames[index].finish(grouped: true)
+                ? .constant(truth: false, negativeTruth: .truth(false)) : frames[index].finish(grouped: true)
             if depth == 1, index > 0 {
                 frames.removeLast()
                 outerOperatorCount -= frames[index - 1].pending.count

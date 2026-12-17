@@ -66,6 +66,13 @@ struct PerlCodeContext: Equatable, Sendable {
         let package: Name?
         let features: Features
         let sourceUsesUTF8: Bool
+        let numericWarnings: NumericWarnings
+    }
+
+    private enum NumericWarnings: Equatable {
+        case standard
+        case enabled
+        case disabled
     }
 
     private struct UTF8Pragma: Equatable {
@@ -102,6 +109,17 @@ struct PerlCodeContext: Equatable, Sendable {
         case enable
         case disableFeatures
         case disableExperimental
+        case warnings(enabled: Bool)
+
+        /// 业务作用：让 warnings 实参单独解析警告类别，不改变 feature 词表。
+        /// 参数说明: 无。
+        /// 返回：当前声明操作词法警告时为真。
+        var readsWarningCategories: Bool {
+            if case .warnings = self {
+                return true
+            }
+            return false
+        }
     }
 
     private struct Features: OptionSet, Sendable {
@@ -110,13 +128,15 @@ struct PerlCodeContext: Equatable, Sendable {
         static let signatures = Self(rawValue: 1 << 0)
         static let extraPairedDelimiters = Self(rawValue: 1 << 1)
         static let bitwise = Self(rawValue: 1 << 2)
+        static let numericWarningCategory = Self(rawValue: 1 << 3)
+        static let otherWarningCategory = Self(rawValue: 1 << 4)
         static let all: Self = [.signatures, .extraPairedDelimiters, .bitwise]
     }
 
     private struct FeatureScalar: Equatable {
         let features: Features
         let isTruthy: Bool?
-        var negativeTruth: Bool? = nil
+        var negativeTruth: PerlUTF8Arguments.Negation? = nil
     }
 
     private struct FeatureValue: Equatable {
@@ -137,11 +157,13 @@ struct PerlCodeContext: Equatable, Sendable {
         var features: Features = []
         var last: FeatureScalar?
         var form: ListForm = .literalScalar
+        var containsUnknown: Bool = false
 
         static let empty = Self(form: .explicitEmpty)
         static let unknown = Self(
             last: FeatureScalar(features: [], isTruthy: nil),
-            form: .expression
+            form: .expression,
+            containsUnknown: true
         )
 
         /// 业务作用：按列表语境合并实参，同时保留逗号表达式在标量语境中的最终值。
@@ -151,6 +173,7 @@ struct PerlCodeContext: Equatable, Sendable {
         mutating func append(_ value: Self) {
             features.formUnion(value.features)
             last = value.last
+            containsUnknown = containsUnknown || value.containsUnknown
             // 单个空列表会抑制导入调用，逗号连接的多个空列表会实际传入零个参数。
             form = form.isEmpty && value.form.isEmpty ? .evaluatedEmpty : .expression
         }
@@ -356,6 +379,7 @@ struct PerlCodeContext: Equatable, Sendable {
     private static let rootPackage = Name("main".utf8)
     private var currentPackage: Name? = Self.rootPackage
     private var features: Features = []
+    private var numericWarnings: NumericWarnings = .standard
     private(set) var sourceUsesUTF8 = false
     private var utf8Pragmas: [UTF8Pragma] = []
     private static let featureArgumentLimit = 4096
@@ -813,9 +837,12 @@ struct PerlCodeContext: Equatable, Sendable {
             return
         }
         if tail == .useKeyword,
-            let selection = Self.versionFeatures(in: bytes, startingAt: start)
+            let defaults = Self.versionDefaults(in: bytes, startingAt: start)
         {
-            selectFeatures(selection)
+            selectFeatures(defaults.features)
+            if defaults.enablesWarnings {
+                selectNumericWarnings(.enabled)
+            }
             tail = .other
             return
         }
@@ -1155,6 +1182,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 currentPackage = scope.package
                 features = scope.features
                 sourceUsesUTF8 = scope.sourceUsesUTF8
+                numericWarnings = scope.numericWarnings
                 lexicalScopes.removeLast()
             }
             if let mark = markedBraces.last, mark.depth == braceDepth {
@@ -1255,6 +1283,30 @@ struct PerlCodeContext: Equatable, Sendable {
             return
         }
         let arguments = declaration.arguments[0].value
+        if case .warnings(let enabled) = declaration.action {
+            // 空括号省略 pragma 调用。未能确定动态警告列表时，不再根据旧配置折叠可能产生警告的转换。
+            guard arguments?.form != .explicitEmpty else {
+                return
+            }
+            if arguments?.containsUnknown == true {
+                selectNumericWarnings(.standard)
+            }
+            else if arguments == nil || arguments?.form == .evaluatedEmpty
+                || arguments?.features.contains(.numericWarningCategory) == true
+            {
+                selectNumericWarnings(enabled ? .enabled : .disabled)
+            }
+            else if arguments?.features.contains(.otherWarningCategory) == true {
+                if numericWarnings == .standard {
+                    // 首次显式指定其它类别时，numeric 保持关闭，且已有明确词法掩码。
+                    selectNumericWarnings(.disabled)
+                }
+            }
+            else {
+                selectNumericWarnings(.standard)
+            }
+            return
+        }
         // 省略实参和求值后为空的列表都会执行零参数调用。显式 () 和未知表达式保留当前配置。
         if declaration.action == .disableFeatures, arguments == nil || arguments?.form == .evaluatedEmpty {
             selectFeatures([])
@@ -1422,7 +1474,13 @@ struct PerlCodeContext: Equatable, Sendable {
         if token?.kind == .string {
             if token?.nativeStyle == 30, let quote {
                 var list = declaration.wordList ?? .empty
-                list.appendWords(featureWords(in: literal, quote: quote))
+                list.appendWords(
+                    featureWords(
+                        in: literal,
+                        quote: quote,
+                        readsWarningCategories: declaration.action.readsWarningCategories
+                    )
+                )
                 if !quote.endsLiteral {
                     declaration.wordList = list
                     return true
@@ -1433,7 +1491,10 @@ struct PerlCodeContext: Equatable, Sendable {
             else {
                 let value =
                     quotedScalar.map {
-                        featureValue(named: $0[...])
+                        featureValue(
+                            named: $0[...],
+                            readsWarningCategories: declaration.action.readsWarningCategories
+                        )
                     } ?? .unknown
                 declaration.arguments[level].receive(value)
             }
@@ -1509,7 +1570,12 @@ struct PerlCodeContext: Equatable, Sendable {
                 switch declaration.arguments[level].operand {
                 case .empty, .replaceWithRight, .unarySign(plus: true):
                     // 分隔符可在下一物理行，检查点仅保留候选值，见到 => 前不能启用功能。
-                    declaration.arguments[level].operand = .bareword(featureValue(named: literal))
+                    declaration.arguments[level].operand = .bareword(
+                        featureValue(
+                            named: literal,
+                            readsWarningCategories: declaration.action.readsWarningCategories
+                        )
+                    )
                     return true
                 default:
                     break
@@ -1575,7 +1641,7 @@ struct PerlCodeContext: Equatable, Sendable {
         if token?.nativeStyle == 30, let quote {
             // 闭合后才知道 qw 是空列表、字面标量还是含多个条目的列表。
             utf8Pragmas[index].wordList.appendWords(
-                Self.featureWords(in: literal, quote: quote, tracksNumericStrings: true)
+                Self.featureWords(in: literal, quote: quote, numericWarnings: numericWarnings)
             )
             if quote.endsLiteral {
                 let words = utf8Pragmas[index].wordList
@@ -1602,7 +1668,7 @@ struct PerlCodeContext: Equatable, Sendable {
                     quotedScalar.map {
                         PerlUTF8Arguments.Value.constant(
                             truth: Self.isTruthyString($0),
-                            negativeTruth: Self.numericStringTruth($0[...])
+                            negativeTruth: Self.stringNegation($0[...], numericWarnings: numericWarnings)
                         )
                     } ?? .dynamic
                 utf8Pragmas[index].arguments.receive(value)
@@ -1611,7 +1677,7 @@ struct PerlCodeContext: Equatable, Sendable {
         else if token?.kind == .number {
             let value =
                 Self.numericTruth(in: literal).map {
-                    PerlUTF8Arguments.Value.constant(truth: $0, negativeTruth: $0)
+                    PerlUTF8Arguments.Value.constant(truth: $0, negativeTruth: .truth($0))
                 } ?? .dynamic
             utf8Pragmas[index].arguments.receive(value)
         }
@@ -1677,6 +1743,16 @@ struct PerlCodeContext: Equatable, Sendable {
         }
     }
 
+    /// 业务作用：将 numeric 警告语境保存在当前词法块，控制可能产生警告的折叠。
+    /// 参数说明:
+    /// - selection: 当前声明可确定的数值警告语境。
+    /// 返回：更新当前块语境，容量不足时保留仍可恢复的外层状态。
+    private mutating func selectNumericWarnings(_ selection: NumericWarnings) {
+        if selection != numericWarnings, preserveScope() {
+            numericWarnings = selection
+        }
+    }
+
     /// 业务作用：确认限定取反的真实包归属，避免把方法及显式子程序调用折叠为运算符。
     /// 参数说明:
     /// - word: 当前限定名的末段原字节。
@@ -1705,7 +1781,8 @@ struct PerlCodeContext: Equatable, Sendable {
                     depth: braceDepth,
                     package: currentPackage,
                     features: features,
-                    sourceUsesUTF8: sourceUsesUTF8
+                    sourceUsesUTF8: sourceUsesUTF8,
+                    numericWarnings: numericWarnings
                 )
             )
         }
@@ -2048,8 +2125,10 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - bytes: 当前物理片段的原字节。
     /// - start: use 后第一个有效词元的位置。
-    /// 返回：当前版本启用的词法功能，未读到完整版本时为空。
-    private static func versionFeatures(in bytes: [UInt8], startingAt start: Int) -> Features? {
+    /// 返回：版本选择的功能及是否开启警告，未读到完整版本时为空。
+    private static func versionDefaults(in bytes: [UInt8], startingAt start: Int)
+        -> (features: Features, enablesWarnings: Bool)?
+    {
         guard let end = versionEnd(in: bytes, at: start) else {
             return nil
         }
@@ -2087,8 +2166,10 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 参数说明:
     /// - version: 无引号的有界版本字节。
     /// - dotted: 使用分段形式时为真；十进制形式的次版本占小数点后三位。
-    /// 返回：版本集启用的词法功能，缺少有效版本成分时为空。
-    private static func featureBundle(_ version: ArraySlice<UInt8>, dotted: Bool) -> Features? {
+    /// 返回：版本集启用的词法功能和默认警告，缺少有效版本成分时为空。
+    private static func featureBundle(_ version: ArraySlice<UInt8>, dotted: Bool)
+        -> (features: Features, enablesWarnings: Bool)?
+    {
         guard version.count <= 32 else {
             return nil
         }
@@ -2109,21 +2190,23 @@ struct PerlCodeContext: Equatable, Sendable {
             return nil
         }
         if major > 5 || major == 5 && minor >= 36 {
-            return [.signatures, .bitwise]
+            return ([.signatures, .bitwise], true)
         }
-        return major == 5 && minor >= 28 ? .bitwise : []
+        return (major == 5 && minor >= 28 ? .bitwise : [], major == 5 && minor >= 35)
     }
 
     /// 业务作用：逐词读取当前 qw 片段，保留长列表末端的功能名和标量真假。
     /// 参数说明:
     /// - literal: 当前词组片段的原字节。
     /// - quote: 扫描器已确认的正文范围及定界符。
-    /// - tracksNumericStrings: UTF-8 导入需要保存字符串取负时的真假。
+    /// - numericWarnings: UTF-8 实参的当前数值警告状态，未提供时不额外计算词条取负。
+    /// - readsWarningCategories: 词条属于 warnings 类别列表时为真。
     /// 返回：当前片段可确认的功能名及末项标量，空白片段不占实参位置。
     private static func featureWords(
         in literal: ArraySlice<UInt8>,
         quote: PerlQuotedFragment,
-        tracksNumericStrings: Bool = false
+        numericWarnings: NumericWarnings? = nil,
+        readsWarningCategories: Bool = false
     ) -> FeatureValue {
         // 逐个读取词条，沿用物理行的统一预算。长列表中后面的有效功能名仍可生效。
         var result = FeatureValue.empty
@@ -2139,9 +2222,9 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             if end - start <= 1024 {
                 let decoded = quote.unescape(literal[start..<end])
-                var word = featureValue(named: decoded[...])
-                if tracksNumericStrings {
-                    word.last?.negativeTruth = numericStringTruth(decoded[...])
+                var word = featureValue(named: decoded[...], readsWarningCategories: readsWarningCategories)
+                if let numericWarnings {
+                    word.last?.negativeTruth = stringNegation(decoded[...], numericWarnings: numericWarnings)
                 }
                 result.appendWords(word)
             }
@@ -2153,22 +2236,95 @@ struct PerlCodeContext: Equatable, Sendable {
         return result
     }
 
-    /// 业务作用：确认引号标量可参与编译期数值取负，避免用字符串真假代替数值真假。
+    /// 业务作用：按 Perl 的字符串取负规则确认值，保留可能发出数值警告的运行时表达式。
     /// 参数说明:
     /// - bytes: 完整还原后的字符串原字节。
-    /// 返回：十进制数值或 Perl 的零值特例对应的真假；其它拼写仍需由程序求值。
-    private static func numericStringTruth(_ bytes: ArraySlice<UInt8>) -> Bool? {
+    /// - numericWarnings: 当前词法作用域的数值警告语境。
+    /// 返回：可确定的真假及额外一层取负语义，可能产生警告的转换为空。
+    private static func stringNegation(_ bytes: ArraySlice<UInt8>, numericWarnings: NumericWarnings)
+        -> PerlUTF8Arguments.Negation?
+    {
         if bytes.elementsEqual("0 but true".utf8) {
-            return false
+            return .truth(false)
         }
-        let leading = bytes.drop(while: Self.isWhitespace)
-        guard let end = leading.lastIndex(where: { !isWhitespace($0) }),
-            leading[...end].allSatisfy({ (48...57).contains($0) || [43, 45, 46, 69, 101].contains($0) }),
-            let value = Double(String(decoding: leading[...end], as: UTF8.self))
-        else {
+        if let first = bytes.first, (65...90).contains(first) || (97...122).contains(first) || first == 95 {
+            // Perl 对字母或下划线开头的字符串加负号，原串的非空结果保持为真。
+            return .truth(true)
+        }
+        let leftTrimmed = bytes.drop(while: Self.isWhitespace)
+        let trimmed =
+            leftTrimmed.lastIndex(where: { !isWhitespace($0) }).map { leftTrimmed[...$0] }
+            ?? leftTrimmed[leftTrimmed.endIndex...]
+        let numberEnd = decimalPrefixEnd(in: trimmed)
+        let complete = numberEnd == trimmed.endIndex
+        let decimal = numberEnd.flatMap {
+            Double(String(decoding: trimmed[..<$0], as: UTF8.self))
+        }
+        if bytes.first == 43 {
+            // 前导 + 直接改成字符串负号，即使 +0 的结果也是真值。后续取负才转换为数值零。
+            return complete && decimal == 0 ? .negativeZeroString : .truth(true)
+        }
+        if complete, let decimal {
+            return .truth(decimal != 0)
+        }
+        let unsigned = trimmed.first == 43 || trimmed.first == 45 ? trimmed.dropFirst() : trimmed
+        let lower = unsigned.map(NativeBasicCharacters.lowercase)
+        if lower.elementsEqual("inf".utf8) || lower.elementsEqual("infinity".utf8)
+            || lower.elementsEqual("nan".utf8)
+            || bytes.first == 45
+        {
+            // 非数字负号串翻转为加号串，无穷和 NaN 的数值结果也是真。
+            return .truth(true)
+        }
+        guard numericWarnings == .disabled else {
             return nil
         }
-        return value != 0
+        // 关闭 numeric 后，Perl 可以折叠有后缀的数字和没有数字前缀的零值。
+        return .truth(lower.starts(with: "inf".utf8) || lower.starts(with: "nan".utf8) || (decimal ?? 0) != 0)
+    }
+
+    /// 业务作用：识别字符串数值转换可读取的十进制前缀，保留不完整指数后的有效尾数。
+    /// 参数说明:
+    /// - bytes: 去掉首尾 Perl 空白的静态字符串原字节。
+    /// 返回：有效数字的排他终点，没有任何数位时为空。
+    private static func decimalPrefixEnd(in bytes: ArraySlice<UInt8>) -> Int? {
+        var end = bytes.startIndex
+        if bytes.first == 43 || bytes.first == 45 {
+            end += 1
+        }
+        let integral = end
+        while end < bytes.endIndex, NativeBasicCharacters.isDecimal(bytes[end]) {
+            end += 1
+        }
+        let hasIntegral = end > integral
+        if end < bytes.endIndex, bytes[end] == 46 {
+            end += 1
+            let fractional = end
+            while end < bytes.endIndex, NativeBasicCharacters.isDecimal(bytes[end]) {
+                end += 1
+            }
+            guard hasIntegral || end > fractional else {
+                return nil
+            }
+        }
+        else if !hasIntegral {
+            return nil
+        }
+        if end < bytes.endIndex, bytes[end] == 69 || bytes[end] == 101 {
+            let mantissaEnd = end
+            end += 1
+            if end < bytes.endIndex, bytes[end] == 43 || bytes[end] == 45 {
+                end += 1
+            }
+            let exponent = end
+            while end < bytes.endIndex, NativeBasicCharacters.isDecimal(bytes[end]) {
+                end += 1
+            }
+            if end == exponent {
+                return mantissaEnd
+            }
+        }
+        return end
     }
 
     /// 业务作用：只按数字本身判断 Perl 短路条件，字符串仍按各自的真假规则处理。
@@ -2285,9 +2441,24 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：根据已还原的 Perl 字面值识别功能名及标量真假。
     /// 参数说明:
     /// - name: 完整静态值的原字节。
-    /// 返回：该字面对应的功能及短路条件。
-    private static func featureValue(named name: ArraySlice<UInt8>) -> FeatureValue {
-        let mentioned = namedFeatures(name)
+    /// - readsWarningCategories: 字面参数属于 warnings 声明时为真。
+    /// 返回：当前声明下可确认的功能名或警告类别及短路条件。
+    private static func featureValue(named name: ArraySlice<UInt8>, readsWarningCategories: Bool = false)
+        -> FeatureValue
+    {
+        let mentioned: Features
+        if !readsWarningCategories {
+            mentioned = namedFeatures(name)
+        }
+        else if name.elementsEqual("numeric".utf8) || name.elementsEqual("all".utf8) {
+            mentioned = .numericWarningCategory
+        }
+        else if name.elementsEqual("FATAL".utf8) || name.elementsEqual("NONFATAL".utf8) {
+            mentioned = []
+        }
+        else {
+            mentioned = .otherWarningCategory
+        }
         let isTruthy = isTruthyString(name)
         return FeatureValue(features: mentioned, last: FeatureScalar(features: mentioned, isTruthy: isTruthy))
     }
@@ -2516,7 +2687,7 @@ struct PerlCodeContext: Equatable, Sendable {
         if name.elementsEqual("bitwise".utf8) {
             return .bitwise
         }
-        return name.first == 58 ? featureBundle(name.dropFirst(), dotted: true) ?? [] : []
+        return name.first == 58 ? featureBundle(name.dropFirst(), dotted: true)?.features ?? [] : []
     }
 
     /// 业务作用：拼接已扫描的限定名，限制保存名称所需的空间和逐词元处理时间。
@@ -2689,9 +2860,14 @@ struct PerlCodeContext: Equatable, Sendable {
             acceptsModuleVersion = true
         case _
         where (tail == .useKeyword || tail == .noKeyword)
-            && (word.elementsEqual("feature".utf8) || word.elementsEqual("experimental".utf8)):
+            && !followedByQualifier
+            && (word.elementsEqual("feature".utf8) || word.elementsEqual("experimental".utf8)
+                || word.elementsEqual("warnings".utf8)):
             let action: FeatureImportAction
-            if tail == .useKeyword {
+            if word.elementsEqual("warnings".utf8) {
+                action = .warnings(enabled: tail == .useKeyword)
+            }
+            else if tail == .useKeyword {
                 action = .enable
             }
             else {
