@@ -494,6 +494,12 @@ struct PerlCodeContext: Equatable, Sendable {
             return nil
         }
         let first = bytes[start]
+        // x= 只在独立运算位置合并，紧随变量前缀或限定符的 x 仍是名称。
+        if first == 120,
+            expectsQualifiedNameComponent(separated: false) || tail == .methodName || tail == .coreQualifier
+        {
+            return nil
+        }
         let next = bytes[start + 1]
         let third = start + 2 < bytes.count ? bytes[start + 2] : nil
         if third == 61,
