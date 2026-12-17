@@ -1153,7 +1153,9 @@ struct PerlCodeContext: Equatable, Sendable {
             braceDepth = max(0, braceDepth - 1)
             // 仅当首参代码块回到调用所在层时才恢复实参起点，块内的普通右花括号仍是操作数。
             // 若保留左值语境，紧接的匹配、文件名模式或引用文档会被读成二元运算。
-            if isReadingFeatureArguments && featureImports.last?.pendingWordOperator == .listCall(.afterBlock)
+            if isReadingUTF8Arguments && utf8Pragmas.last?.arguments.awaitsArgumentsAfterBlock == true
+                || isReadingFeatureArguments
+                    && featureImports.last?.pendingWordOperator == .listCall(.afterBlock)
                 || constantListIndex.map({
                     constantHashes[$0].elements.last == .pendingCall(.afterBlock)
                 }) == true
@@ -1591,7 +1593,7 @@ struct PerlCodeContext: Equatable, Sendable {
             utf8Pragmas[index].arguments.receive(value)
         }
         else if isPunctuation, first == 91 || first == 123 {
-            utf8Pragmas[index].arguments.receive(.dynamic, hasSubscript: true)
+            utf8Pragmas[index].arguments.receive(.dynamic, subscriptOpening: first)
         }
         else if token?.nativeStyle == 12 {
             utf8Pragmas[index].arguments.receive(.dynamic)

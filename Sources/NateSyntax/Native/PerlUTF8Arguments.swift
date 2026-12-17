@@ -130,6 +130,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         enum Call: Equatable {
             case name
             case variable
+            case afterBlock
             case arguments(PerlCallBinding?)
             case parenthesized(depth: Int)
         }
@@ -163,8 +164,11 @@ struct PerlUTF8Arguments: Equatable, Sendable {
 
         /// 业务作用：判断已解析的调用是否能接收无括号实参。
         /// 参数说明: 无。
-        /// 返回：已确认的非空原型调用时为真，裸名称仍等待显式括号或普通运算。
+        /// 返回：绑定允许省略括号传参时为真。首参块之后继续等待其余实参。
         var canReadImplicitArgument: Bool {
+            if call == .afterBlock {
+                return true
+            }
             guard case .arguments(let binding?) = call else {
                 return false
             }
@@ -175,10 +179,10 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// 参数说明: 无。
         /// 返回：一元调用仅接收右操作数，列表调用继续接收同层逗号，外层短路及三元状态继续保留。
         mutating func beginImplicitArgument() {
-            guard canReadImplicitArgument, case .arguments(let binding) = call else {
+            guard canReadImplicitArgument else {
                 return
             }
-            pending.append(binding == .unary ? .prefix(.runtime) : .rightwardCall)
+            pending.append(call == .arguments(.unary) ? .prefix(.runtime) : .rightwardCall)
             value = nil
             call = nil
         }
@@ -372,17 +376,29 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         frames.count + outerOperatorCount + (frames.last?.pending.count ?? 0)
     }
 
+    /// 业务作用：块关闭后让扫描器按实参起点识别模式、句柄和引用。
+    /// 参数说明: 无。
+    /// 返回：当前调用已读完首参代码块，后续仍可开始列表时为真。
+    var awaitsArgumentsAfterBlock: Bool {
+        frames.last?.call == .afterBlock
+    }
+
     /// 业务作用：把完整的字面量或动态值加入当前导入表达式。
     /// 参数说明:
     /// - value: 当前已确认的实参值。
-    /// - hasSubscript: 当前词元开启下标或代码块时为真，其正文由独立语境扫描。
+    /// - subscriptOpening: 下标或代码块的左定界符，其正文由独立语境扫描。
     /// 返回：只有完整的空列表仍可抑制 pragma。
-    mutating func receive(_ value: Value, hasSubscript: Bool = false) {
+    mutating func receive(_ value: Value, subscriptOpening: UInt8? = nil) {
         let index = frames.count - 1
         if case .parenthesized = frames[index].call {
             return
         }
-        if hasSubscript {
+        if let subscriptOpening {
+            if subscriptOpening == 123, frames[index].call == .arguments(.blockList) {
+                // 首参块已耗用一个参数。离开块后只有实际开始传参，右侧逗号才归入该调用。
+                frames[index].call = .afterBlock
+                return
+            }
             frames[index].beginImplicitArgument()
             frames[index].value = .dynamic
             frames[index].call = nil
@@ -417,10 +433,14 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 frames[index].call = depth == 1 ? nil : .parenthesized(depth: depth - 1)
             }
         }
-        else if opens, frames[index].call != nil, frames[index].call != .variable {
+        else if opens, let call = frames[index].call, call != .variable, call != .afterBlock {
             frames[index].call = .parenthesized(depth: 1)
         }
         else if opens {
+            if frames[index].call == .afterBlock {
+                // 首参代码块已经结束，后继分组属于剩余列表的首个实参。
+                frames[index].beginImplicitArgument()
+            }
             // not 接显式参数括号时按完整调用归约；裸 not 仍接收右侧逗号和符号逻辑运算。
             if frames[index].value == nil, frames[index].pending.last == .prefix(.wordNegate) {
                 frames[index].pending[frames[index].pending.count - 1] = .prefix(.negate)
