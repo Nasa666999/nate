@@ -1494,8 +1494,8 @@ struct PerlCodeContext: Equatable, Sendable {
         {
             utf8Pragmas[index].arguments = .empty
         }
-        else if isPunctuation, first == 44, arguments == .empty, parenthesisDepth > pragma.parenthesisDepth {
-            // 末尾逗号可以结束空列表，逗号后的另一项则组成需要调用 pragma 的表达式。
+        else if isPunctuation, first == 44, arguments == .empty {
+            // 声明末尾和组内末尾的逗号都可结束单个空列表，随后出现另一项才会调用 pragma。
             utf8Pragmas[index].arguments = .trailingComma
         }
         else {
