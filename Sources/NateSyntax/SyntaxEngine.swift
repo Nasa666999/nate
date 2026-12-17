@@ -449,7 +449,7 @@ public enum SyntaxEngine {
                 emit(start, i, .tag)
             }
             else {
-                if let end = perlContext?.utf8ComparisonEnd(in: bytes, at: i) {
+                if let end = perlContext?.utf8OperatorEnd(in: bytes, at: i) {
                     i = end
                 }
                 else if let perlContext, i + 1 < bytes.count,

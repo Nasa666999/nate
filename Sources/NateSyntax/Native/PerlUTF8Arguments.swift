@@ -10,14 +10,18 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         case minus
         case negate
         case wordNegate
+        case runtime
 
         /// 业务作用：保留已知一元运算对空列表身份和标量条件的影响。
         /// 参数说明:
         /// - value: 一元运算接收的实参值。
-        /// 返回：加号保留原值，负号使用数值语境的真假，逻辑取反使用原标量的真假。
+        /// 返回：已知标量的一元结果，涉及取引用、位操作或状态变更时返回动态值。
         func applying(to value: Value) -> Value {
             if self == .plus {
                 return value
+            }
+            if self == .runtime {
+                return .dynamic
             }
             guard case .constant(let truth, let negativeTruth) = value else {
                 return .dynamic
@@ -40,19 +44,21 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         case logicalOr
         case definedOr
         case logicalAnd
+        case range
         case scalarExpression
 
         /// 业务作用：按 Perl 的绑定顺序确定实参中的短路、逗号及普通标量运算。
         /// 参数说明: 无。
-        /// 返回：优先级越大越先归约，三元运算介于逗号与符号逻辑运算之间。
+        /// 返回：优先级越大越先归约，三元运算介于逗号与范围运算之间。
         var precedence: Int {
             switch self {
             case .wordOr, .wordXor: 1
             case .wordAnd: 2
-            case .comma: 4
-            case .logicalOr, .definedOr: 6
-            case .logicalAnd: 7
-            case .scalarExpression: 8
+            case .comma: 5
+            case .range: 7
+            case .logicalOr, .definedOr: 8
+            case .logicalAnd: 9
+            case .scalarExpression: 10
             }
         }
 
@@ -76,7 +82,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 return .constant(truth: result, negativeTruth: result)
             case .wordAnd, .logicalAnd: return truth ? right : left
             case .definedOr: return left
-            case .comma, .scalarExpression: return .dynamic
+            case .comma, .range, .scalarExpression: return .dynamic
             }
         }
     }
@@ -84,6 +90,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     private enum Pending: Equatable {
         case prefix(Prefix)
         case binary(Binary, left: Value)
+        case rightwardCall
         case question(condition: Value)
         case alternative(condition: Value, positive: Value)
 
@@ -94,9 +101,10 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             switch self {
             case .question: 0
             case .binary(let operation, _): operation.precedence
-            case .alternative: 5
+            case .alternative: 6
+            case .rightwardCall: 4
             case .prefix(.wordNegate): 3
-            case .prefix: 9
+            case .prefix: 11
             }
         }
 
@@ -121,7 +129,8 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     private struct Frame: Equatable {
         enum Call: Equatable {
             case name
-            case arguments
+            case variable
+            case arguments(PerlCallBinding?)
             case parenthesized(depth: Int)
         }
 
@@ -136,6 +145,13 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// - operand: 独立词元或已闭合分组的值。
         /// 返回：连续出现两个操作数时，将本层保留为动态表达式。
         mutating func receive(_ operand: Value) {
+            if call == .variable {
+                // 后续完整标量或名称仍属于前导符号引出的同一个变量。
+                value = .dynamic
+                call = nil
+                return
+            }
+            beginImplicitArgument()
             if value == nil {
                 value = operand
                 call = nil
@@ -143,6 +159,28 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             else {
                 invalidate()
             }
+        }
+
+        /// 业务作用：判断已解析的调用是否能接收无括号实参。
+        /// 参数说明: 无。
+        /// 返回：已确认的非空原型调用时为真，裸名称仍等待显式括号或普通运算。
+        var canReadImplicitArgument: Bool {
+            guard case .arguments(let binding?) = call else {
+                return false
+            }
+            return binding != .nullary
+        }
+
+        /// 业务作用：在确实开始传参时保留调用的右侧边界。
+        /// 参数说明: 无。
+        /// 返回：一元调用仅接收右操作数，列表调用继续接收同层逗号，外层短路及三元状态继续保留。
+        mutating func beginImplicitArgument() {
+            guard canReadImplicitArgument, case .arguments(let binding) = call else {
+                return
+            }
+            pending.append(binding == .unary ? .prefix(.runtime) : .rightwardCall)
+            value = nil
+            call = nil
         }
 
         /// 业务作用：在另一个操作符或分组边界到来时，从右至左归约已完成的实参。
@@ -188,8 +226,14 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// - literal: 已确认处于语法层的运算词元原字节。
         /// - isValueName: 词法已识别为裸名称或包限定名称成分时为真。
         /// - isCoreNegation: 词法已确认当前名称是 CORE::not 运算符时为真。
+        /// - binding: 当前名称实际解析出的调用原型。
         /// 返回：等待后续操作数或分支；不支持的运算只保留动态身份。
-        mutating func consumeOperator(_ literal: ArraySlice<UInt8>, isValueName: Bool, isCoreNegation: Bool) {
+        mutating func consumeOperator(
+            _ literal: ArraySlice<UInt8>,
+            isValueName: Bool,
+            isCoreNegation: Bool,
+            binding: PerlCallBinding?
+        ) {
             guard !opaque else {
                 return
             }
@@ -202,19 +246,42 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                     return
                 }
                 // 限定名和方法名中的逻辑词仍是名称，整个调用只占一个操作数。
-                call = .arguments
+                call = .arguments(binding)
+                return
+            }
+            if call == .variable, let first = literal.first, SyntaxEngine.isWord(first) {
+                receive(.dynamic)
+                return
+            }
+            let expectsValue = value == nil || canReadImplicitArgument
+            if literal.count == 1, let sigil = literal.first,
+                [36, 64].contains(sigil) && (expectsValue || call == .variable || call == .name)
+                    || [37, 38, 42].contains(sigil) && value == nil
+            {
+                // 解引用链和显式 & 调用从同一项继续读取，符号后的名称不能取得运算符身份。
+                beginImplicitArgument()
+                value = .dynamic
+                call = sigil == 38 ? .name : .variable
                 return
             }
             let operation: Binary
             switch literal.count <= 5 ? String(decoding: literal, as: UTF8.self) : "" {
-            case "+" where value == nil:
+            case "+" where expectsValue:
+                beginImplicitArgument()
                 pending.append(.prefix(.plus))
                 return
-            case "-" where value == nil:
+            case "-" where expectsValue:
+                beginImplicitArgument()
                 pending.append(.prefix(.minus))
                 return
-            case "!" where value == nil:
+            case "!" where expectsValue:
+                beginImplicitArgument()
                 pending.append(.prefix(.negate))
+                return
+            case "++" where expectsValue, "--" where expectsValue,
+                "~" where expectsValue, "~." where expectsValue, "\\" where expectsValue:
+                beginImplicitArgument()
+                pending.append(.prefix(.runtime))
                 return
             case "not" where value == nil:
                 pending.append(.prefix(.wordNegate))
@@ -237,8 +304,8 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 call = nil
                 return
             case "?":
-                // 相同优先级的三元运算保留到右侧继续处理。
-                reduce(through: Binary.logicalOr.precedence)
+                // 范围及更紧的运算先构成条件，三元运算本身继续向右结合。
+                reduce(through: Binary.range.precedence)
                 guard let value else {
                     invalidate()
                     return
@@ -264,17 +331,18 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             case "||": operation = .logicalOr
             case "//": operation = .definedOr
             case "&&": operation = .logicalAnd
+            case "..", "...": operation = .range
             case "+", "-", "*", "/", "%", "**", "<<", ">>", ".", "<", ">",
                 "==", "!=", "<=", ">=", "<=>", "=~", "!~", "eq", "ne", "lt", "le", "gt", "ge", "cmp", "isa",
-                "&", "|", "^":
+                "&", "|", "^", "~~":
                 operation = .scalarExpression
             case "x" where value != nil:
                 operation = .scalarExpression
             default:
-                if isValueName || literal.elementsEqual("undef".utf8) {
+                if isValueName || binding != nil || literal.elementsEqual("undef".utf8) {
                     receive(.dynamic)
                     if !opaque {
-                        call = .arguments
+                        call = .arguments(binding)
                     }
                 }
                 else {
@@ -315,6 +383,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             return
         }
         if hasSubscript {
+            frames[index].beginImplicitArgument()
             frames[index].value = .dynamic
             frames[index].call = nil
         }
@@ -328,8 +397,14 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     /// - literal: 当前语法层的原始运算词元。
     /// - isValueName: 当前词元可构成动态名称值时为真。
     /// - isCoreNegation: 当前词元是显式 CORE 取反运算符时为真。
+    /// - binding: 当前名称适用的词法或包调用原型。
     /// 返回：保留尚未闭合的表达式以供后续物理行或检查点续读。
-    mutating func consumeOperator(_ literal: ArraySlice<UInt8>, isValueName: Bool, isCoreNegation: Bool) {
+    mutating func consumeOperator(
+        _ literal: ArraySlice<UInt8>,
+        isValueName: Bool,
+        isCoreNegation: Bool,
+        binding: PerlCallBinding?
+    ) {
         let index = frames.count - 1
         let opens = literal.count == 1 && literal.first == 40
         let closes = literal.count == 1 && literal.first == 41
@@ -342,7 +417,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 frames[index].call = depth == 1 ? nil : .parenthesized(depth: depth - 1)
             }
         }
-        else if opens, frames[index].call != nil {
+        else if opens, frames[index].call != nil, frames[index].call != .variable {
             frames[index].call = .parenthesized(depth: 1)
         }
         else if opens {
@@ -372,7 +447,12 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             }
         }
         else {
-            frames[index].consumeOperator(literal, isValueName: isValueName, isCoreNegation: isCoreNegation)
+            frames[index].consumeOperator(
+                literal,
+                isValueName: isValueName,
+                isCoreNegation: isCoreNegation,
+                binding: binding
+            )
         }
     }
 
