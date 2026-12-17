@@ -1,6 +1,11 @@
 struct PerlCodeContext: Equatable, Sendable {
     private typealias Name = [UInt8]
 
+    enum DynamicQuoteFragment {
+        case opening
+        case continuation
+    }
+
     private enum Tail: Equatable {
         case other
         case operand
@@ -476,6 +481,31 @@ struct PerlCodeContext: Equatable, Sendable {
         return isReadingImport && (byte == 38 || byte == 46 || byte == 47 || byte == 124)
     }
 
+    /// 业务作用：在 UTF-8 实参中保留比较和绑定运算的完整词元，以确定分支范围。
+    /// 参数说明:
+    /// - bytes: 当前物理行的原字节。
+    /// - start: 候选运算符的位置。
+    /// 返回：多字符比较、匹配绑定或右移的排他终点；其它标点沿用普通语境。
+    func utf8ComparisonEnd(in bytes: [UInt8], at start: Int) -> Int? {
+        guard start + 1 < bytes.count,
+            bytes[start] == 60 || bytes[start] == 61 || bytes[start] == 33 || bytes[start] == 62,
+            isReadingUTF8Arguments
+        else {
+            return nil
+        }
+        let next = bytes[start + 1]
+        if next == 61 {
+            if bytes[start] == 60, start + 2 < bytes.count, bytes[start + 2] == 62 {
+                return start + 3
+            }
+            return start + 2
+        }
+        if next == 126 && (bytes[start] == 61 || bytes[start] == 33) || next == 62 && bytes[start] == 62 {
+            return start + 2
+        }
+        return nil
+    }
+
     /// 业务作用：让续行优先归属尚未闭合的文件名模式，避免正文被当作独立代码或 POD。
     /// 参数说明: 无。
     /// 返回：已确认嵌套的文件名模式仍有未配对的左尖括号时为真。
@@ -655,6 +685,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - isImportValueName: 导入或打印句柄后的非保留裸名称，不受用户着色词影响。
     /// - pendingPerlQuote: 当前名称可能为等待跨行定界符的引用操作符时为真。
     /// - perlQuote: 扫描器已验证的引用正文范围及定界符。
+    /// - dynamicQuoteFragment: 跨行动态引用的首次定界或已登记操作数的续片段。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
     mutating func consume(
         in bytes: [UInt8],
@@ -664,7 +695,8 @@ struct PerlCodeContext: Equatable, Sendable {
         nextIsApostropheQualifier: Bool,
         isImportValueName: Bool = false,
         pendingPerlQuote: Bool,
-        perlQuote: PerlQuotedFragment?
+        perlQuote: PerlQuotedFragment?,
+        dynamicQuoteFragment: DynamicQuoteFragment? = nil
     ) {
         let first = bytes[start]
         if case .subPrototype(var prototype) = tail, token != nil || first != 41 {
@@ -682,7 +714,7 @@ struct PerlCodeContext: Equatable, Sendable {
         if let name = deferredQuoteName {
             deferredQuoteName = nil
             // 只有扫描器确认了开启定界符，先前等待的名称才取得引用身份。
-            if perlQuote == nil {
+            if perlQuote == nil, !isReadingUTF8Arguments || dynamicQuoteFragment != .opening {
                 consume(
                     in: name,
                     from: 0,
@@ -722,16 +754,23 @@ struct PerlCodeContext: Equatable, Sendable {
                 forConstant: !isReadingFeatureArguments && !isReadingUTF8Arguments
             )
         }
-        if !utf8Pragmas.isEmpty {
-            consumeUTF8Pragma(bytes[start..<end], token: token, quote: perlQuote, quotedScalar: quotedScalar)
+        let followedByQualifier =
+            nextIsApostropheQualifier
+            || end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
+        if !utf8Pragmas.isEmpty, dynamicQuoteFragment != .continuation {
+            // 跨行模式或命令的首段已经占据操作数，后续正文不能冲掉外层选择和待闭合的问号。
+            consumeUTF8Pragma(
+                bytes[start..<end],
+                token: token,
+                quote: perlQuote,
+                quotedScalar: quotedScalar,
+                isValueName: isImportValueName || followedByQualifier || token?.kind == .keyword
+            )
         }
         if readsQuotedImport, perlQuote?.endsLiteral == false {
             // 动态值和超出静态暂存范围的值也只占一个列表位置，闭合前不能推进外层声明。
             return
         }
-        let followedByQualifier =
-            nextIsApostropheQualifier
-            || end + 1 < bytes.count && bytes[end] == 58 && bytes[end + 1] == 58
         if !constantHashes.isEmpty,
             consumeConstantListToken(
                 in: bytes,
@@ -1466,12 +1505,14 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - token: 词元样式，用于区分数值、标量和引用。
     /// - quote: 当前引用片段的正文和闭合边界。
     /// - quotedScalar: 完整还原的静态引用内容，动态或不完整时为空。
+    /// - isValueName: 已识别的裸名称或紧随包限定符的名称成分。
     /// 返回：完整声明生效后，后续花括号标量依照当前 UTF-8 规则判断句柄身份。
     private mutating func consumeUTF8Pragma(
         _ literal: ArraySlice<UInt8>,
         token: SyntaxToken?,
         quote: PerlQuotedFragment?,
-        quotedScalar: Name?
+        quotedScalar: Name?,
+        isValueName: Bool
     ) {
         guard let first = literal.first else {
             return
@@ -1547,7 +1588,7 @@ struct PerlCodeContext: Equatable, Sendable {
             return
         }
         else {
-            utf8Pragmas[index].arguments.consumeOperator(literal)
+            utf8Pragmas[index].arguments.consumeOperator(literal, isValueName: isValueName)
         }
         if utf8Pragmas[index].retainedCount + (featureImports.last?.retainedCount ?? 0)
             > Self.featureArgumentLimit

@@ -158,6 +158,7 @@ public enum SyntaxEngine {
             var isImportValueName = false
             var pendingPerlQuote = false
             var perlQuote: PerlQuotedFragment?
+            var dynamicPerlQuoteFragment: PerlCodeContext.DynamicQuoteFragment?
             defer {
                 if i > start, perlContext != nil {
                     let token = result.last.flatMap { candidate in
@@ -172,7 +173,8 @@ public enum SyntaxEngine {
                         nextIsApostropheQualifier: nextIsApostropheQualifier,
                         isImportValueName: isImportValueName,
                         pendingPerlQuote: pendingPerlQuote,
-                        perlQuote: perlQuote
+                        perlQuote: perlQuote,
+                        dynamicQuoteFragment: dynamicPerlQuoteFragment
                     )
                 }
             }
@@ -215,6 +217,9 @@ public enum SyntaxEngine {
                         startsLiteral: opensPerlQuote,
                         includesOpeningDelimiter: opensPerlQuote
                     )
+                    if perlContext != nil, perlQuote == nil {
+                        dynamicPerlQuoteFragment = opensPerlQuote ? .opening : .continuation
+                    }
                     result.append(
                         SyntaxToken(
                             range: ByteRange(base + start, base + i),
@@ -444,7 +449,10 @@ public enum SyntaxEngine {
                 emit(start, i, .tag)
             }
             else {
-                if let perlContext, i + 1 < bytes.count,
+                if let end = perlContext?.utf8ComparisonEnd(in: bytes, at: i) {
+                    i = end
+                }
+                else if let perlContext, i + 1 < bytes.count,
                     bytes[i] == bytes[i + 1] && perlContext.formsRepeatedOperator(bytes[i])
                         || (bytes[i] == 45 || bytes[i] == 61) && bytes[i + 1] == 62
                 {

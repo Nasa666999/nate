@@ -112,10 +112,17 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     }
 
     private struct Frame: Equatable {
+        enum Call: Equatable {
+            case name
+            case arguments
+            case parenthesized(depth: Int)
+        }
+
         var groupingDepth = 0
         var value: Value?
         var pending: [Pending] = []
         var opaque = false
+        var call: Call?
 
         /// 业务作用：读取单个已确认的值，防止相邻未知语法被合并成可折叠的分支。
         /// 参数说明:
@@ -124,6 +131,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         mutating func receive(_ operand: Value) {
             if value == nil {
                 value = operand
+                call = nil
             }
             else {
                 invalidate()
@@ -148,6 +156,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             opaque = true
             value = .dynamic
             pending.removeAll()
+            call = nil
         }
 
         /// 业务作用：在实际边界确认空分组、末尾逗号和已选中的空分支。
@@ -170,17 +179,19 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// 业务作用：按当前表达式位置登记前缀、逻辑和三元运算，区分冒号与低优先级列表分隔。
         /// 参数说明:
         /// - literal: 已确认处于语法层的运算词元原字节。
+        /// - isValueName: 词法已识别为裸名称或包限定名称成分时为真。
         /// 返回：等待后续操作数或分支；不支持的运算只保留动态身份。
-        mutating func consumeOperator(_ literal: ArraySlice<UInt8>) {
+        mutating func consumeOperator(_ literal: ArraySlice<UInt8>, isValueName: Bool) {
             guard !opaque else {
                 return
             }
-            guard literal.count <= 3 else {
-                invalidate()
+            if call == .name, let first = literal.first, SyntaxEngine.isWord(first) {
+                // 限定名和方法名中的逻辑词仍是名称，整个调用只占一个操作数。
+                call = .arguments
                 return
             }
             let operation: Binary
-            switch String(decoding: literal, as: UTF8.self) {
+            switch literal.count <= 5 ? String(decoding: literal, as: UTF8.self) : "" {
             case "+" where value == nil:
                 pending.append(.prefix(.plus))
                 return
@@ -193,6 +204,23 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             case "not" where value == nil:
                 pending.append(.prefix(.wordNegate))
                 return
+            case "::", "'":
+                guard value == nil || value == .dynamic else {
+                    invalidate()
+                    return
+                }
+                value = .dynamic
+                call = .name
+                return
+            case "->" where value != nil:
+                value = .dynamic
+                call = .name
+                return
+            case "++" where value != nil,
+                "--" where value != nil:
+                value = .dynamic
+                call = nil
+                return
             case "?":
                 // 相同优先级的三元运算保留到右侧继续处理。
                 reduce(through: Binary.logicalOr.precedence)
@@ -202,6 +230,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 }
                 pending.append(.question(condition: value))
                 self.value = nil
+                call = nil
                 return
             case ":":
                 reduce(through: 1)
@@ -211,6 +240,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 }
                 pending[pending.count - 1] = .alternative(condition: condition, positive: value)
                 self.value = nil
+                call = nil
                 return
             case ",", "=>": operation = .comma
             case "or": operation = .wordOr
@@ -218,9 +248,23 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             case "||": operation = .logicalOr
             case "//": operation = .definedOr
             case "&&": operation = .logicalAnd
-            case "+", "-", "*", "/", "%", "**", "<<", ">>", ".", "<", ">": operation = .scalarExpression
+            case "+", "-", "*", "/", "%", "**", "<<", ">>", ".", "<", ">",
+                "==", "!=", "<=", ">=", "<=>", "=~", "!~", "eq", "ne", "lt", "le", "gt", "ge", "cmp", "isa",
+                "&", "|", "^":
+                operation = .scalarExpression
+            case "x" where value != nil:
+                operation = .scalarExpression
             default:
-                invalidate()
+                if isValueName || literal.elementsEqual("undef".utf8) {
+                    receive(.dynamic)
+                    if !opaque {
+                        call = .arguments
+                    }
+                }
+                else {
+                    // 运算范围无法确认时保留调用资格，不能越过可能归属于同组列表的分隔符。
+                    invalidate()
+                }
                 return
             }
             reduce(through: operation.precedence)
@@ -230,6 +274,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             }
             pending.append(.binary(operation, left: value))
             self.value = nil
+            call = nil
         }
     }
 
@@ -250,8 +295,12 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     /// 返回：只有完整的空列表仍可抑制 pragma。
     mutating func receive(_ value: Value, hasSubscript: Bool = false) {
         let index = frames.count - 1
+        if case .parenthesized = frames[index].call {
+            return
+        }
         if hasSubscript {
             frames[index].value = .dynamic
+            frames[index].call = nil
         }
         else {
             frames[index].receive(value)
@@ -261,10 +310,25 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     /// 业务作用：在每个匹配的括号内独立处理中间值和优先级，闭合后交给外层。
     /// 参数说明:
     /// - literal: 当前语法层的原始运算词元。
+    /// - isValueName: 当前词元可构成动态名称值时为真。
     /// 返回：保留尚未闭合的表达式以供后续物理行或检查点续读。
-    mutating func consumeOperator(_ literal: ArraySlice<UInt8>) {
+    mutating func consumeOperator(_ literal: ArraySlice<UInt8>, isValueName: Bool) {
         let index = frames.count - 1
-        if literal.count == 1, literal.first == 40 {
+        let opens = literal.count == 1 && literal.first == 40
+        let closes = literal.count == 1 && literal.first == 41
+        if case .parenthesized(let depth) = frames[index].call {
+            // 显式实参只改变调用自身。仍跟踪括号闭合，以免调用内的冒号、逻辑词或逗号进入外层。
+            if opens {
+                frames[index].call = .parenthesized(depth: depth + 1)
+            }
+            else if closes {
+                frames[index].call = depth == 1 ? nil : .parenthesized(depth: depth - 1)
+            }
+        }
+        else if opens, frames[index].call != nil {
+            frames[index].call = .parenthesized(depth: 1)
+        }
+        else if opens {
             // not 接显式参数括号时按完整调用归约；裸 not 仍接收右侧逗号和符号逻辑运算。
             if frames[index].value == nil, frames[index].pending.last == .prefix(.wordNegate) {
                 frames[index].pending[frames[index].pending.count - 1] = .prefix(.negate)
@@ -278,7 +342,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 frames.append(Frame(groupingDepth: 1))
             }
         }
-        else if literal.count == 1, literal.first == 41, frames[index].groupingDepth > 0 {
+        else if closes, frames[index].groupingDepth > 0 {
             let depth = frames[index].groupingDepth
             let value = frames[index].finish(grouped: true)
             if depth == 1, index > 0 {
@@ -291,7 +355,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             }
         }
         else {
-            frames[index].consumeOperator(literal)
+            frames[index].consumeOperator(literal, isValueName: isValueName)
         }
     }
 
