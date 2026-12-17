@@ -1619,7 +1619,7 @@ struct PerlCodeContext: Equatable, Sendable {
             utf8Pragmas[index].arguments.receive(.dynamic, subscriptOpening: first)
         }
         else if token?.nativeStyle == 12 || scannedAngleOperand {
-            utf8Pragmas[index].arguments.receive(.dynamic)
+            utf8Pragmas[index].arguments.receive(.dynamic, isScalarName: token?.nativeStyle == 12)
         }
         else {
             let binding = utf8CallBinding(for: literal, followedByQualifier: followedByQualifier)
@@ -1660,11 +1660,18 @@ struct PerlCodeContext: Equatable, Sendable {
         else if tail != .coreQualifier, let prototype = barePrototype(named: word) {
             return prototype.binding
         }
-        // 已知的一元内置词只消费右操作数，同名普通包调用仍以实际声明为准。
+        // 内置一元及列表运算分别采用自身语法，同名普通包调用仍以实际声明为准。
         switch word.count <= 9 ? String(decoding: word, as: UTF8.self) : "" {
-        case "abs", "chr", "cos", "defined", "exp", "fc", "hex", "int", "lc", "lcfirst", "length", "log",
-            "oct", "ord", "quotemeta", "ref", "scalar", "sin", "sqrt", "uc", "ucfirst":
+        case "abs", "chr", "cos", "defined", "delete", "exists", "exp", "fc", "hex", "int", "lc", "lcfirst",
+            "length", "log", "oct", "ord", "pop", "quotemeta", "ref", "scalar", "shift", "sin", "sqrt", "uc",
+            "ucfirst":
             return .unary
+        case "join", "reverse", "split":
+            return .list
+        case "grep", "map":
+            return .blockList
+        case "sort":
+            return .sortList
         default:
             return nil
         }

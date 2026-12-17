@@ -3,6 +3,7 @@ enum PerlCallBinding: Sendable {
     case unary
     case list
     case blockList
+    case sortList
 
     /// 业务作用：区分普通列表参数与可先接收独立代码块的原型，防止把块后的分隔符归入实参。
     /// 参数说明: 无。
@@ -13,7 +14,7 @@ enum PerlCallBinding: Sendable {
             return nil
         case .list:
             return .ordinary
-        case .blockList:
+        case .blockList, .sortList:
             return .acceptsBlock
         }
     }

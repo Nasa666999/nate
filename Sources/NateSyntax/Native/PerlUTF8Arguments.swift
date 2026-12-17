@@ -157,6 +157,9 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             case explicitName
             case explicitVariable
             case explicitCallee
+            case sortComparator
+            case sortComparatorName
+            case sortComparatorVariable
             case afterBlock
             case arguments(PerlCallBinding?)
             case parenthesized(depth: Int)
@@ -171,8 +174,14 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// 业务作用：读取单个已确认的值，防止相邻未知语法被合并成可折叠的分支。
         /// 参数说明:
         /// - operand: 独立词元或已闭合分组的值。
-        /// 返回：连续出现两个操作数时，将本层保留为动态表达式。
-        mutating func receive(_ operand: Value) {
+        /// - canNameComparator: 此处的标量或裸名称可作 sort 的可选比较子程序。
+        /// 返回：按已确认的调用范围接收操作数，相邻未知值仍保留动态表达式。
+        mutating func receive(_ operand: Value, canNameComparator: Bool = false) {
+            if call == .sortComparatorName || call == .sortComparatorVariable {
+                // 比较目标已经登记，实际列表到来时继续读同一次 sort。
+                call = .sortComparator
+                return
+            }
             if call == .explicitName || call == .explicitVariable {
                 // 标量扫描可能一次读完解引用名称，仍保留 & 调用的后续括号资格。
                 call = .explicitCallee
@@ -184,10 +193,11 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 call = nil
                 return
             }
+            let namesComparator = call == .arguments(.sortList) && canNameComparator
             beginImplicitArgument()
             if value == nil {
                 value = operand
-                call = nil
+                call = namesComparator ? .sortComparator : nil
             }
             else {
                 invalidate()
@@ -198,7 +208,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// 参数说明: 无。
         /// 返回：绑定允许省略括号传参时为真。首参块之后继续等待其余实参。
         var canReadImplicitArgument: Bool {
-            if call == .afterBlock {
+            if call == .afterBlock || call == .sortComparator {
                 return true
             }
             guard case .arguments(let binding?) = call else {
@@ -214,7 +224,10 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             guard canReadImplicitArgument else {
                 return
             }
-            pending.append(call == .arguments(.unary) ? .prefix(.runtime) : .rightwardCall)
+            // sort 的比较目标和后续列表共用一个等待中的右向调用。
+            if call != .sortComparator {
+                pending.append(call == .arguments(.unary) ? .prefix(.runtime) : .rightwardCall)
+            }
             value = nil
             call = nil
         }
@@ -291,7 +304,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                     // 显式 & 调用不采用裸名称的原型，包括带有同名内置运算符的限定名。
                     call = .explicitCallee
                     return
-                case .variable, .explicitVariable:
+                case .variable, .explicitVariable, .sortComparatorName, .sortComparatorVariable:
                     receive(.dynamic)
                     return
                 default:
@@ -302,15 +315,20 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             if literal.count == 1, let sigil = literal.first,
                 [36, 64].contains(sigil)
                     && (expectsValue || call == .variable || call == .name || call == .explicitName
-                        || call == .explicitVariable)
+                        || call == .explicitVariable || call == .sortComparatorVariable)
                     || [37, 38, 42].contains(sigil) && expectsValue
             {
                 // 等待首参的名称允许变量与显式 & 调用，已有普通左值时仍按二元运算读取。
                 let explicitVariable = call == .explicitName || call == .explicitVariable
+                let comparatorVariable =
+                    sigil == 36 && (call == .arguments(.sortList) || call == .sortComparatorVariable)
                 beginImplicitArgument()
                 value = .dynamic
                 if sigil == 38 {
                     call = .explicitName
+                }
+                else if comparatorVariable {
+                    call = .sortComparatorVariable
                 }
                 else {
                     call = explicitVariable ? .explicitVariable : .variable
@@ -340,6 +358,18 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 pending.append(.prefix(.wordNegate))
                 return
             case "::", "'":
+                if call == .sortComparatorVariable {
+                    return
+                }
+                if call == .arguments(.sortList) || call == .sortComparator {
+                    // 根包及旧式限定符继续补全可选的比较目标，不能将名称末段当成新实参。
+                    if call == .arguments(.sortList) {
+                        beginImplicitArgument()
+                        value = .dynamic
+                    }
+                    call = .sortComparatorName
+                    return
+                }
                 guard value == nil || value == .dynamic else {
                     invalidate()
                     return
@@ -353,8 +383,9 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 }
                 return
             case "->" where value != nil:
+                // 解引用后缀仍属于显式 & 的被调用目标，后继实参括号不进入外层。
                 value = .dynamic
-                call = .name
+                call = call == .explicitCallee ? .explicitName : .name
                 return
             case "++" where value != nil,
                 "--" where value != nil:
@@ -401,8 +432,8 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 operation = .scalarExpression
             default:
                 if isValueName || binding != nil || literal.elementsEqual("undef".utf8) {
-                    receive(.dynamic)
-                    if !opaque {
+                    receive(.dynamic, canNameComparator: true)
+                    if !opaque, call != .sortComparator {
                         call = .arguments(binding)
                     }
                 }
@@ -445,21 +476,24 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     /// 参数说明:
     /// - value: 当前已确认的实参值。
     /// - subscriptOpening: 下标或代码块的左定界符，其正文由独立语境扫描。
+    /// - isScalarName: 当前动态值是完整标量，可在 sort 语境中命名比较目标。
     /// 返回：只有完整的空列表仍可抑制 pragma。
-    mutating func receive(_ value: Value, subscriptOpening: UInt8? = nil) {
+    mutating func receive(_ value: Value, subscriptOpening: UInt8? = nil, isScalarName: Bool = false) {
         let index = frames.count - 1
         if case .parenthesized = frames[index].call {
             return
         }
         if let subscriptOpening {
-            if subscriptOpening == 123,
-                frames[index].call == .explicitName || frames[index].call == .explicitVariable
+            if frames[index].call == .explicitCallee || frames[index].call == .explicitName
+                || subscriptOpening == 123 && frames[index].call == .explicitVariable
             {
-                // 花括号内的表达式计算被调用目标，闭合后仍可接显式调用参数。
+                // 花括号及箭头后的下标仍用于确认被调用目标，闭合后可接显式实参。
                 frames[index].call = .explicitCallee
                 return
             }
-            if subscriptOpening == 123, frames[index].call == .arguments(.blockList) {
+            if subscriptOpening == 123,
+                frames[index].call == .arguments(.blockList) || frames[index].call == .arguments(.sortList)
+            {
                 // 首参块已耗用一个参数。离开块后只有实际开始传参，右侧逗号才归入该调用。
                 frames[index].call = .afterBlock
                 return
@@ -469,7 +503,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             frames[index].call = nil
         }
         else {
-            frames[index].receive(value)
+            frames[index].receive(value, canNameComparator: isScalarName)
         }
     }
 
@@ -499,7 +533,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             }
         }
         else if opens, let call = frames[index].call, call != .variable, call != .explicitVariable,
-            call != .afterBlock
+            call != .sortComparatorVariable, call != .afterBlock
         {
             frames[index].call = .parenthesized(depth: 1)
         }
