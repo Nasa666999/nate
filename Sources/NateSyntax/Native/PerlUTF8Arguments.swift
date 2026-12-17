@@ -413,6 +413,13 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 self.value = nil
                 call = nil
                 return
+            case "," where value == nil:
+                // 已打开的逗号列表允许重复分隔符。保留上一项，直到读到实际值或结束定界符。
+                guard case .binary(.comma, _)? = pending.last else {
+                    invalidate()
+                    return
+                }
+                return
             case ",", "=>": operation = .comma
             case "=", "+=", "-=", "*=", "/=", "%=", "**=", ".=", "x=", "<<=", ">>=",
                 "&=", "|=", "^=", "&.=", "|.=", "^.=", "&&=", "||=", "//=":
