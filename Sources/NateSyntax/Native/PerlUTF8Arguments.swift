@@ -34,6 +34,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
 
     private enum Binary: Equatable {
         case wordOr
+        case wordXor
         case wordAnd
         case comma
         case logicalOr
@@ -46,7 +47,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// 返回：优先级越大越先归约，三元运算介于逗号与符号逻辑运算之间。
         var precedence: Int {
             switch self {
-            case .wordOr: 1
+            case .wordOr, .wordXor: 1
             case .wordAnd: 2
             case .comma: 4
             case .logicalOr, .definedOr: 6
@@ -67,6 +68,12 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             }
             switch self {
             case .wordOr, .logicalOr: return truth ? left : right
+            case .wordXor:
+                guard case .constant(let rightTruth, _) = right else {
+                    return .dynamic
+                }
+                let result = truth != rightTruth
+                return .constant(truth: result, negativeTruth: result)
             case .wordAnd, .logicalAnd: return truth ? right : left
             case .definedOr: return left
             case .comma, .scalarExpression: return .dynamic
@@ -180,12 +187,20 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// 参数说明:
         /// - literal: 已确认处于语法层的运算词元原字节。
         /// - isValueName: 词法已识别为裸名称或包限定名称成分时为真。
+        /// - isCoreNegation: 词法已确认当前名称是 CORE::not 运算符时为真。
         /// 返回：等待后续操作数或分支；不支持的运算只保留动态身份。
-        mutating func consumeOperator(_ literal: ArraySlice<UInt8>, isValueName: Bool) {
+        mutating func consumeOperator(_ literal: ArraySlice<UInt8>, isValueName: Bool, isCoreNegation: Bool) {
             guard !opaque else {
                 return
             }
             if call == .name, let first = literal.first, SyntaxEngine.isWord(first) {
+                if isCoreNegation {
+                    // 包前缀占用的动态值由真正的取反运算替换，后继显式括号仍能限定操作数。
+                    value = nil
+                    call = nil
+                    pending.append(.prefix(.wordNegate))
+                    return
+                }
                 // 限定名和方法名中的逻辑词仍是名称，整个调用只占一个操作数。
                 call = .arguments
                 return
@@ -244,6 +259,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 return
             case ",", "=>": operation = .comma
             case "or": operation = .wordOr
+            case "xor": operation = .wordXor
             case "and": operation = .wordAnd
             case "||": operation = .logicalOr
             case "//": operation = .definedOr
@@ -311,8 +327,9 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     /// 参数说明:
     /// - literal: 当前语法层的原始运算词元。
     /// - isValueName: 当前词元可构成动态名称值时为真。
+    /// - isCoreNegation: 当前词元是显式 CORE 取反运算符时为真。
     /// 返回：保留尚未闭合的表达式以供后续物理行或检查点续读。
-    mutating func consumeOperator(_ literal: ArraySlice<UInt8>, isValueName: Bool) {
+    mutating func consumeOperator(_ literal: ArraySlice<UInt8>, isValueName: Bool, isCoreNegation: Bool) {
         let index = frames.count - 1
         let opens = literal.count == 1 && literal.first == 40
         let closes = literal.count == 1 && literal.first == 41
@@ -355,7 +372,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             }
         }
         else {
-            frames[index].consumeOperator(literal, isValueName: isValueName)
+            frames[index].consumeOperator(literal, isValueName: isValueName, isCoreNegation: isCoreNegation)
         }
     }
 

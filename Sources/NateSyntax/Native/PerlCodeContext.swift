@@ -645,7 +645,7 @@ struct PerlCodeContext: Equatable, Sendable {
             return false
         }
         switch tail {
-        case .namePrefix, .subNamePrefix, .packageName, .indirectHandle, .operand:
+        case .namePrefix, .subNamePrefix, .packageName, .coreName, .indirectHandle, .operand:
             return true
         default:
             return false
@@ -1588,7 +1588,11 @@ struct PerlCodeContext: Equatable, Sendable {
             return
         }
         else {
-            utf8Pragmas[index].arguments.consumeOperator(literal, isValueName: isValueName)
+            utf8Pragmas[index].arguments.consumeOperator(
+                literal,
+                isValueName: isValueName,
+                isCoreNegation: isCoreNegationName(literal)
+            )
         }
         if utf8Pragmas[index].retainedCount + (featureImports.last?.retainedCount ?? 0)
             > Self.featureArgumentLimit
@@ -1596,6 +1600,20 @@ struct PerlCodeContext: Equatable, Sendable {
             // 缺失的分组可能反转后续着色，不发布超出暂存限额的结果。
             featureArgumentBudgetExceeded = true
         }
+    }
+
+    /// 业务作用：确认限定取反的真实包归属，避免把方法及显式子程序调用折叠为运算符。
+    /// 参数说明:
+    /// - word: 当前限定名的末段原字节。
+    /// 返回：词元在运算符语境中确实属于 CORE::not 时为真。
+    private func isCoreNegationName(_ word: ArraySlice<UInt8>) -> Bool {
+        guard word.elementsEqual("not".utf8) else {
+            return false
+        }
+        if case .qualifiedName(let package, forPrint: false) = tail {
+            return package?.elementsEqual("CORE".utf8) == true
+        }
+        return tail == .coreQualifier
     }
 
     /// 业务作用：为作用域内的首个包或语法变更保存外层状态。
