@@ -68,8 +68,16 @@ struct PerlCodeContext: Equatable, Sendable {
         let braceDepth: Int
         let parenthesisDepth: Int
         let bracketDepth: Int
+        let outerCount: Int
         var arguments = PerlUTF8Arguments()
         var wordList = FeatureValue.empty
+
+        /// 业务作用：累计当前及外层 UTF-8 导入占用的参数状态。
+        /// 参数说明: 无。
+        /// 返回：所有活动 UTF-8 声明实际保留的状态数。
+        var retainedCount: Int {
+            outerCount + arguments.retainedCount
+        }
     }
 
     private struct Subroutine: Equatable {
@@ -796,6 +804,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 quotedScalar: quotedScalar,
                 isNameComponent: expectsQualifiedNameComponent(separated: false) || tail == .methodName
                     || followedByQualifier,
+                availableStates: Self.featureArgumentLimit - (utf8Pragmas.last?.retainedCount ?? 0),
                 declaration: &featureImports[index],
                 budgetExceeded: &featureArgumentBudgetExceeded
             ) {
@@ -1307,6 +1316,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - quote: 引用型词元的实际定界信息。
     /// - quotedScalar: 已完整还原的引号标量，动态值及词组列表为空。
     /// - isNameComponent: 当前单词属于变量、显式调用、方法或包限定名时为真。
+    /// - availableStates: 扣除活动 UTF-8 声明占用后的参数状态容量。
     /// - declaration: 当前仍需确认的功能参数。
     /// - budgetExceeded: 需要保留的不同参数状态超出容量时阻止发布本行样式。
     /// 返回：仍可读取实参时为真，配对失败或容量不足时结束当前声明。
@@ -1316,6 +1326,7 @@ struct PerlCodeContext: Equatable, Sendable {
         quote: PerlQuotedFragment?,
         quotedScalar: Name?,
         isNameComponent: Bool,
+        availableStates: Int,
         declaration: inout FeatureImport,
         budgetExceeded: inout Bool
     ) -> Bool {
@@ -1397,7 +1408,7 @@ struct PerlCodeContext: Equatable, Sendable {
                 declaration.arguments[level].groupingDepth += 1
                 return true
             }
-            guard declaration.retainedCount < featureArgumentLimit else {
+            guard declaration.retainedCount < availableStates else {
                 // 放弃部分外层值会改变最终功能集，容量不足时整次分析都不能发布。
                 budgetExceeded = true
                 return false
@@ -1532,7 +1543,9 @@ struct PerlCodeContext: Equatable, Sendable {
         else {
             utf8Pragmas[index].arguments.consumeOperator(literal)
         }
-        if utf8Pragmas[index].arguments.retainedCount > Self.featureArgumentLimit {
+        if utf8Pragmas[index].retainedCount + (featureImports.last?.retainedCount ?? 0)
+            > Self.featureArgumentLimit
+        {
             // 缺失的分组可能反转后续着色，不发布超出暂存限额的结果。
             featureArgumentBudgetExceeded = true
         }
@@ -2490,7 +2503,8 @@ struct PerlCodeContext: Equatable, Sendable {
         where (tail == .useKeyword || tail == .noKeyword)
             && !followedByQualifier && word.elementsEqual("utf8".utf8):
             // 词法声明结束时才切换源码规则，模块名、版本和参数都在原作用域内读取。
-            guard utf8Pragmas.count < Self.featureArgumentLimit else {
+            let outerCount = utf8Pragmas.last?.retainedCount ?? 0
+            guard outerCount + (featureImports.last?.retainedCount ?? 0) < Self.featureArgumentLimit else {
                 featureArgumentBudgetExceeded = true
                 return
             }
@@ -2499,7 +2513,8 @@ struct PerlCodeContext: Equatable, Sendable {
                     enabled: tail == .useKeyword,
                     braceDepth: braceDepth,
                     parenthesisDepth: parenthesisDepth,
-                    bracketDepth: bracketDepth
+                    bracketDepth: bracketDepth,
+                    outerCount: outerCount
                 )
             )
             tail = .other
@@ -2516,7 +2531,7 @@ struct PerlCodeContext: Equatable, Sendable {
             }
             // 嵌套实参可再声明功能，超过暂存容量时不能按缺失的外层语境发布样式。
             let outerCount = featureImports.last?.retainedCount ?? 0
-            guard outerCount < Self.featureArgumentLimit else {
+            guard outerCount + (utf8Pragmas.last?.retainedCount ?? 0) < Self.featureArgumentLimit else {
                 featureArgumentBudgetExceeded = true
                 return
             }
