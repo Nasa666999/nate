@@ -48,7 +48,8 @@ enum Txt2tagsInline {
                 }
                 searchesForLinks = false
             }
-            if let (style, length) = opening(in: bytes, at: cursor) {
+            if let (style, length) = opening(in: bytes, at: cursor, startsLineContent: cursor == firstContent)
+            {
                 var end = cursor + length
                 while end < bytes.count {
                     if bytes[end] == 92 {
@@ -115,10 +116,15 @@ enum Txt2tagsInline {
     /// 参数说明:
     /// - bytes: 当前完整物理行。
     /// - start: 候选的起始原字节。
+    /// - startsLineContent: 候选位于本行首个非横向空白字节时为真。
     /// 返回：有效样式及其开端长度，无明确开端时为空。
-    private static func opening(in bytes: [UInt8], at start: Int) -> (Style, Int)? {
+    private static func opening(in bytes: [UInt8], at start: Int, startsLineContent: Bool) -> (Style, Int)? {
         let first = bytes[start]
-        if first == 124, start + 3 < bytes.count, bytes[start + 3] != 32 {
+        if first == 124,
+            startsLineContent && start + 1 < bytes.count && bytes[start + 1] == 124
+                || start + 3 < bytes.count && bytes[start + 3] != 32
+        {
+            // 表头已由起始双竖线确认，首格的空格及制表符不参与定界判定。
             return (.table, 1)
         }
         guard start + 2 < bytes.count, bytes[start + 1] == first, bytes[start + 2] != 32 else {
