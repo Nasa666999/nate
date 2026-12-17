@@ -64,20 +64,12 @@ struct PerlCodeContext: Equatable, Sendable {
     }
 
     private struct UTF8Pragma: Equatable {
-        enum Arguments: Equatable {
-            case omitted
-            case awaitingOperand
-            case whitespaceWordList
-            case empty
-            case trailingComma
-            case provided
-        }
-
         let enabled: Bool
         let braceDepth: Int
         let parenthesisDepth: Int
         let bracketDepth: Int
-        var arguments: Arguments = .omitted
+        var arguments = PerlUTF8Arguments()
+        var wordList = FeatureValue.empty
     }
 
     private struct Subroutine: Equatable {
@@ -397,20 +389,31 @@ struct PerlCodeContext: Equatable, Sendable {
 
     /// 业务作用：让处在静态实参位置的跨行引用接受 Perl 的名称字符定界符。
     /// 参数说明: 无。
-    /// 返回：当前正在读取功能参数或常量名时为真。
+    /// 返回：当前正在读取功能、UTF-8 实参或常量名时为真。
     var expectsStaticQuote: Bool {
-        isReadingFeatureArguments || tail == .constantKeyword || tail == .constantHashKey
+        isReadingFeatureArguments || isReadingUTF8Arguments || tail == .constantKeyword
+            || tail == .constantHashKey
     }
 
     /// 业务作用：让声明内的普通引号和反引号跨行保留正文边界，包括动态子表达式和常量值。
     /// 参数说明: 无。
-    /// 返回：功能或常量导入尚未结束且当前不在原型内时为真，不授予静态名称资格。
+    /// 返回：功能、常量或 UTF-8 导入尚未结束且当前不在原型内时为真，不授予静态名称资格。
     var isReadingImport: Bool {
         // 嵌套声明原型中的美元符号是参数标记，不能把随后的右括号读作标点标量。
         if case .subPrototype = tail {
             return false
         }
-        return !featureImports.isEmpty || !constantImports.isEmpty
+        return !featureImports.isEmpty || !constantImports.isEmpty || isReadingUTF8Arguments
+    }
+
+    /// 业务作用：仅在 UTF-8 声明所属层还原字面实参，保持下标和嵌套代码块的独立语境。
+    /// 参数说明: 无。
+    /// 返回：当前词元位于当前 UTF-8 声明的代码块和方括号层时为真。
+    private var isReadingUTF8Arguments: Bool {
+        guard let pragma = utf8Pragmas.last else {
+            return false
+        }
+        return pragma.braceDepth == braceDepth && pragma.bracketDepth == bracketDepth
     }
 
     /// 业务作用：只让同一声明层的词元参与功能参数的分组、短路选择及提交。
@@ -693,9 +696,6 @@ struct PerlCodeContext: Equatable, Sendable {
                 return
             }
         }
-        if !utf8Pragmas.isEmpty {
-            consumeUTF8Pragma(bytes[start..<end], token: token, quote: perlQuote)
-        }
         // 单独的一元加号不改变静态键、列表或哈希引用的含义。
         if first == 43, end == start + 1,
             tail == .constantKeyword
@@ -704,19 +704,21 @@ struct PerlCodeContext: Equatable, Sendable {
             return
         }
         var quotedScalar: Name?
-        if token?.kind == .string, token?.nativeStyle != 30, isReadingImport {
-            if expectsStaticQuote {
-                quotedScalar = staticQuotedBytes(
-                    in: bytes[start..<end],
-                    style: token?.nativeStyle,
-                    quote: perlQuote,
-                    forConstant: !isReadingFeatureArguments
-                )
-            }
+        let readsQuotedImport = token?.kind == .string && token?.nativeStyle != 30 && isReadingImport
+        if readsQuotedImport, expectsStaticQuote {
+            quotedScalar = staticQuotedBytes(
+                in: bytes[start..<end],
+                style: token?.nativeStyle,
+                quote: perlQuote,
+                forConstant: !isReadingFeatureArguments && !isReadingUTF8Arguments
+            )
+        }
+        if !utf8Pragmas.isEmpty {
+            consumeUTF8Pragma(bytes[start..<end], token: token, quote: perlQuote, quotedScalar: quotedScalar)
+        }
+        if readsQuotedImport, perlQuote?.endsLiteral == false {
             // 动态值和超出静态暂存范围的值也只占一个列表位置，闭合前不能推进外层声明。
-            if perlQuote?.endsLiteral == false {
-                return
-            }
+            return
         }
         let followedByQualifier =
             nextIsApostropheQualifier
@@ -1449,57 +1451,90 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 业务作用：在 pragma 的当前声明边界提交源码编码，明确空导入仍保留原语境。
     /// 参数说明:
     /// - literal: 当前有效词元的原字节。
-    /// - token: 词元样式，用于识别已确认的 qw 引用。
+    /// - token: 词元样式，用于区分数值、标量和引用。
     /// - quote: 当前引用片段的正文和闭合边界。
+    /// - quotedScalar: 完整还原的静态引用内容，动态或不完整时为空。
     /// 返回：完整声明生效后，后续花括号标量依照当前 UTF-8 规则判断句柄身份。
     private mutating func consumeUTF8Pragma(
         _ literal: ArraySlice<UInt8>,
         token: SyntaxToken?,
-        quote: PerlQuotedFragment?
+        quote: PerlQuotedFragment?,
+        quotedScalar: Name?
     ) {
-        guard let pragma = utf8Pragmas.last, let first = literal.first else {
+        guard let first = literal.first else {
             return
         }
-        let arguments = pragma.arguments
+        let index = utf8Pragmas.count - 1
         let isPunctuation = token == nil && literal.count == 1
-        let sameBlock = braceDepth == pragma.braceDepth
+        let sameBlock = braceDepth == utf8Pragmas[index].braceDepth
+        let sameBrackets = bracketDepth == utf8Pragmas[index].bracketDepth
         let sameLevel =
-            sameBlock && parenthesisDepth == pragma.parenthesisDepth && bracketDepth == pragma.bracketDepth
+            sameBlock && sameBrackets && parenthesisDepth == utf8Pragmas[index].parenthesisDepth
         if isPunctuation, sameBlock, first == 125 || first == 59 && sameLevel {
-            utf8Pragmas.removeLast()
-            // 不完整的声明不能改变作用域。显式空列表只加载模块，省略列表仍会调用 pragma。
-            if sameLevel, arguments == .omitted || arguments == .provided,
-                sourceUsesUTF8 != pragma.enabled, preserveScope()
+            var pragma = utf8Pragmas.removeLast()
+            // 到达完整声明边界才切换作用域。编译期选中的空列表会省略 import 或 unimport。
+            if sameLevel, sourceUsesUTF8 != pragma.enabled, !pragma.arguments.suppressesCall(),
+                preserveScope()
             {
                 sourceUsesUTF8 = pragma.enabled
             }
             return
         }
-        if arguments == .provided {
+        // 下标和嵌套代码块的内容不能充当外层折叠条件或推进参数分隔。
+        guard sameBlock, sameBrackets, !featureArgumentBudgetExceeded else {
             return
         }
-        let index = utf8Pragmas.count - 1
-        let awaitsOperand = arguments == .omitted || arguments == .awaitingOperand
-        // 跨行的 qw 必须读到闭合定界符，才能确认整个列表没有导入项。
-        if token?.nativeStyle == 30, let quote, awaitsOperand || arguments == .whitespaceWordList,
-            literal[quote.body].allSatisfy(Self.isWhitespace)
-        {
-            utf8Pragmas[index].arguments = quote.endsLiteral ? .empty : .whitespaceWordList
+        if token?.nativeStyle == 30, let quote {
+            // 闭合后才知道 qw 是空列表、字面标量还是含多个条目的列表。
+            utf8Pragmas[index].wordList.appendWords(Self.featureWords(in: literal, quote: quote))
+            if quote.endsLiteral {
+                let words = utf8Pragmas[index].wordList
+                utf8Pragmas[index].wordList = .empty
+                let value: PerlUTF8Arguments.Value
+                if words.form.isEmpty {
+                    value = .empty
+                }
+                else if words.form == .literalScalar, let truth = words.last?.isTruthy {
+                    value = .constant(truth: truth, numeric: false)
+                }
+                else {
+                    value = .dynamic
+                }
+                utf8Pragmas[index].arguments.receive(value)
+            }
         }
-        else if isPunctuation, awaitsOperand, first == 40 || first == 43 {
-            utf8Pragmas[index].arguments = .awaitingOperand
+        else if token?.kind == .string {
+            if quote?.endsLiteral != false {
+                let value =
+                    quotedScalar.map {
+                        PerlUTF8Arguments.Value.constant(truth: Self.isTruthyString($0), numeric: false)
+                    } ?? .dynamic
+                utf8Pragmas[index].arguments.receive(value)
+            }
         }
-        else if isPunctuation, first == 41,
-            arguments == .awaitingOperand || arguments == .empty || arguments == .trailingComma
-        {
-            utf8Pragmas[index].arguments = .empty
+        else if token?.kind == .number {
+            let value =
+                Self.numericTruth(in: literal).map {
+                    PerlUTF8Arguments.Value.constant(truth: $0, numeric: true)
+                } ?? .dynamic
+            utf8Pragmas[index].arguments.receive(value)
         }
-        else if isPunctuation, first == 44, arguments == .empty {
-            // 声明末尾和组内末尾的逗号都可结束单个空列表，随后出现另一项才会调用 pragma。
-            utf8Pragmas[index].arguments = .trailingComma
+        else if isPunctuation, first == 91 || first == 123 {
+            utf8Pragmas[index].arguments.receive(.dynamic, hasSubscript: true)
+        }
+        else if token?.nativeStyle == 12 || isPunctuation && first == 36 {
+            utf8Pragmas[index].arguments.receive(.dynamic)
+        }
+        else if tail == .variableName, SyntaxEngine.isWord(first) {
+            // 普通标量名可能紧随单独的美元词元，整个引用只占据一个动态值位置。
+            return
         }
         else {
-            utf8Pragmas[index].arguments = .provided
+            utf8Pragmas[index].arguments.consumeOperator(literal)
+        }
+        if utf8Pragmas[index].arguments.retainedCount > Self.featureArgumentLimit {
+            // 缺失的分组可能反转后续着色，不发布超出暂存限额的结果。
+            featureArgumentBudgetExceeded = true
         }
     }
 
@@ -2073,8 +2108,16 @@ struct PerlCodeContext: Equatable, Sendable {
     /// 返回：该字面对应的功能及短路条件。
     private static func featureValue(named name: ArraySlice<UInt8>) -> FeatureValue {
         let mentioned = namedFeatures(name)
-        let isTruthy = !name.isEmpty && !name.elementsEqual("0".utf8)
+        let isTruthy = isTruthyString(name)
         return FeatureValue(features: mentioned, last: FeatureScalar(features: mentioned, isTruthy: isTruthy))
+    }
+
+    /// 业务作用：为静态导入条件共享 Perl 字符串真值，保留字符串与数字的语义区别。
+    /// 参数说明:
+    /// - bytes: 完整还原的字符串原字节。
+    /// 返回：空串及单个 ASCII 零为假，其余字符串为真。
+    private static func isTruthyString(_ bytes: some Collection<UInt8>) -> Bool {
+        !bytes.isEmpty && !bytes.elementsEqual("0".utf8)
     }
 
     /// 业务作用：为功能参数和常量键还原双引号型字面的定界符与静态数值转义。
