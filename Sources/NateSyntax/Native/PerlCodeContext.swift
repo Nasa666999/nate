@@ -481,25 +481,29 @@ struct PerlCodeContext: Equatable, Sendable {
         return isReadingImport && (byte == 38 || byte == 46 || byte == 47 || byte == 124)
     }
 
-    /// 业务作用：在 UTF-8 实参中保留比较、绑定和范围运算的完整词元，以确定分支范围。
+    /// 业务作用：在 UTF-8 实参中保留比较、绑定、赋值和范围运算的完整词元，以确定分支范围。
     /// 参数说明:
     /// - bytes: 当前物理行的原字节。
     /// - start: 候选运算符的位置。
     /// 返回：匹配的多字符运算的排他终点，其它标点沿用普通语境。
     func utf8OperatorEnd(in bytes: [UInt8], at start: Int) -> Int? {
         guard start + 1 < bytes.count,
-            [33, 46, 60, 61, 62, 126].contains(bytes[start]),
+            [33, 37, 38, 42, 43, 45, 46, 47, 60, 61, 62, 94, 120, 124, 126].contains(bytes[start]),
             isReadingUTF8Arguments
         else {
             return nil
         }
         let first = bytes[start]
         let next = bytes[start + 1]
-        if first == 46 {
-            guard next == 46 else {
-                return nil
-            }
-            return start + 2 < bytes.count && bytes[start + 2] == 46 ? start + 3 : start + 2
+        let third = start + 2 < bytes.count ? bytes[start + 2] : nil
+        if third == 61,
+            next == first && [38, 42, 47, 60, 62, 124].contains(first)
+                || next == 46 && [38, 94, 124].contains(first)
+        {
+            return start + 3
+        }
+        if first == 46, next == 46 {
+            return third == 46 ? start + 3 : start + 2
         }
         if first == 126 {
             return next == 126 || next == 46 ? start + 2 : nil
@@ -696,6 +700,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - pendingPerlQuote: 当前名称可能为等待跨行定界符的引用操作符时为真。
     /// - perlQuote: 扫描器已验证的引用正文范围及定界符。
     /// - dynamicQuoteFragment: 跨行动态引用的首次定界或已登记操作数的续片段。
+    /// - scannedAngleOperand: 扫描器已确认句柄或文件名模式的首段。
     /// 返回：保留随后判断移位和文件句柄所需的词元状态。
     mutating func consume(
         in bytes: [UInt8],
@@ -706,7 +711,8 @@ struct PerlCodeContext: Equatable, Sendable {
         isImportValueName: Bool = false,
         pendingPerlQuote: Bool,
         perlQuote: PerlQuotedFragment?,
-        dynamicQuoteFragment: DynamicQuoteFragment? = nil
+        dynamicQuoteFragment: DynamicQuoteFragment? = nil,
+        scannedAngleOperand: Bool = false
     ) {
         let first = bytes[start]
         if case .subPrototype(var prototype) = tail, token != nil || first != 41 {
@@ -775,7 +781,8 @@ struct PerlCodeContext: Equatable, Sendable {
                 quote: perlQuote,
                 quotedScalar: quotedScalar,
                 isValueName: isImportValueName || followedByQualifier || token?.kind == .keyword,
-                followedByQualifier: followedByQualifier
+                followedByQualifier: followedByQualifier,
+                scannedAngleOperand: scannedAngleOperand
             )
         }
         if readsQuotedImport, perlQuote?.endsLiteral == false {
@@ -1520,6 +1527,7 @@ struct PerlCodeContext: Equatable, Sendable {
     /// - quotedScalar: 完整还原的静态引用内容，动态或不完整时为空。
     /// - isValueName: 已识别的裸名称或紧随包限定符的名称成分。
     /// - followedByQualifier: 当前名称之后仍有包限定符时为真。
+    /// - scannedAngleOperand: 当前词元是已确认的句柄读取或文件名模式首段。
     /// 返回：完整声明生效后，后续花括号标量依照当前 UTF-8 规则判断句柄身份。
     private mutating func consumeUTF8Pragma(
         _ literal: ArraySlice<UInt8>,
@@ -1527,7 +1535,8 @@ struct PerlCodeContext: Equatable, Sendable {
         quote: PerlQuotedFragment?,
         quotedScalar: Name?,
         isValueName: Bool,
-        followedByQualifier: Bool
+        followedByQualifier: Bool,
+        scannedAngleOperand: Bool
     ) {
         guard let first = literal.first else {
             return
@@ -1595,7 +1604,7 @@ struct PerlCodeContext: Equatable, Sendable {
         else if isPunctuation, first == 91 || first == 123 {
             utf8Pragmas[index].arguments.receive(.dynamic, subscriptOpening: first)
         }
-        else if token?.nativeStyle == 12 {
+        else if token?.nativeStyle == 12 || scannedAngleOperand {
             utf8Pragmas[index].arguments.receive(.dynamic)
         }
         else {
@@ -1630,13 +1639,17 @@ struct PerlCodeContext: Equatable, Sendable {
             guard let name = Self.qualifiedName(word, after: prefix, isPackage: false) else {
                 return nil
             }
-            return packagePrototype(named: name)?.binding
+            if prefix?.elementsEqual("CORE".utf8) != true {
+                return packagePrototype(named: name)?.binding
+            }
         }
-        if tail != .coreQualifier, let prototype = barePrototype(named: word) {
+        else if tail != .coreQualifier, let prototype = barePrototype(named: word) {
             return prototype.binding
         }
-        switch word.count <= 7 ? String(decoding: word, as: UTF8.self) : "" {
-        case "defined", "length", "scalar", "ref":
+        // 已知的一元内置词只消费右操作数，同名普通包调用仍以实际声明为准。
+        switch word.count <= 9 ? String(decoding: word, as: UTF8.self) : "" {
+        case "abs", "chr", "cos", "defined", "exp", "fc", "hex", "int", "lc", "lcfirst", "length", "log",
+            "oct", "ord", "quotemeta", "ref", "scalar", "sin", "sqrt", "uc", "ucfirst":
             return .unary
         default:
             return nil

@@ -157,6 +157,7 @@ public enum SyntaxEngine {
             var nextIsApostropheQualifier = false
             var isImportValueName = false
             var pendingPerlQuote = false
+            var scannedPerlAngle = false
             var perlQuote: PerlQuotedFragment?
             var dynamicPerlQuoteFragment: PerlCodeContext.DynamicQuoteFragment?
             defer {
@@ -174,7 +175,8 @@ public enum SyntaxEngine {
                         isImportValueName: isImportValueName,
                         pendingPerlQuote: pendingPerlQuote,
                         perlQuote: perlQuote,
-                        dynamicQuoteFragment: dynamicPerlQuoteFragment
+                        dynamicQuoteFragment: dynamicPerlQuoteFragment,
+                        scannedAngleOperand: scannedPerlAngle
                     )
                 }
             }
@@ -274,6 +276,8 @@ public enum SyntaxEngine {
                 state.supplementalLanguageBlock = block.depth == 0 ? nil : block
             }
             else if bytes[i] == 60, let end = perlContext?.importAngleEnd(in: bytes, at: i) {
+                scannedPerlAngle =
+                    perlContext?.continuesImportGlob == true || end > i + 1 && bytes[end - 1] == 62
                 i = end
             }
             else if let perlContext,
@@ -415,6 +419,13 @@ public enum SyntaxEngine {
                 i += 1
                 while i < bytes.count && (isWord(bytes[i]) || (48...57).contains(bytes[i])) {
                     i += 1
+                }
+                if i == start + 1, bytes[start] == 120, i < bytes.count, bytes[i] == 61,
+                    i + 1 == bytes.count || bytes[i + 1] != 62,
+                    let end = perlContext?.utf8OperatorEnd(in: bytes, at: start)
+                {
+                    i = end
+                    continue
                 }
                 let word = String(decoding: bytes[start..<i], as: UTF8.self)
                 if perlContext?.isReadingImport == true || perlContext?.followsIndirectHandle == true {

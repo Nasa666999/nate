@@ -41,6 +41,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         case wordXor
         case wordAnd
         case comma
+        case assignment
         case logicalOr
         case definedOr
         case logicalAnd
@@ -55,10 +56,11 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             case .wordOr, .wordXor: 1
             case .wordAnd: 2
             case .comma: 5
-            case .range: 7
-            case .logicalOr, .definedOr: 8
-            case .logicalAnd: 9
-            case .scalarExpression: 10
+            case .assignment: 6
+            case .range: 8
+            case .logicalOr, .definedOr: 9
+            case .logicalAnd: 10
+            case .scalarExpression: 11
             }
         }
 
@@ -82,7 +84,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 return .constant(truth: result, negativeTruth: result)
             case .wordAnd, .logicalAnd: return truth ? right : left
             case .definedOr: return left
-            case .comma, .range, .scalarExpression: return .dynamic
+            case .comma, .assignment, .range, .scalarExpression: return .dynamic
             }
         }
     }
@@ -101,10 +103,10 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             switch self {
             case .question: 0
             case .binary(let operation, _): operation.precedence
-            case .alternative: 6
+            case .alternative: 7
             case .rightwardCall: 4
             case .prefix(.wordNegate): 3
-            case .prefix: 11
+            case .prefix: 12
             }
         }
 
@@ -130,6 +132,9 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         enum Call: Equatable {
             case name
             case variable
+            case explicitName
+            case explicitVariable
+            case explicitCallee
             case afterBlock
             case arguments(PerlCallBinding?)
             case parenthesized(depth: Int)
@@ -146,6 +151,11 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// - operand: 独立词元或已闭合分组的值。
         /// 返回：连续出现两个操作数时，将本层保留为动态表达式。
         mutating func receive(_ operand: Value) {
+            if call == .explicitName || call == .explicitVariable {
+                // 标量扫描可能一次读完解引用名称，仍保留 & 调用的后续括号资格。
+                call = .explicitCallee
+                return
+            }
             if call == .variable {
                 // 后续完整标量或名称仍属于前导符号引出的同一个变量。
                 value = .dynamic
@@ -253,19 +263,36 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 call = .arguments(binding)
                 return
             }
-            if call == .variable, let first = literal.first, SyntaxEngine.isWord(first) {
-                receive(.dynamic)
-                return
+            if let first = literal.first, SyntaxEngine.isWord(first) {
+                switch call {
+                case .explicitName:
+                    // 显式 & 调用不采用裸名称的原型，包括带有同名内置运算符的限定名。
+                    call = .explicitCallee
+                    return
+                case .variable, .explicitVariable:
+                    receive(.dynamic)
+                    return
+                default:
+                    break
+                }
             }
             let expectsValue = value == nil || canReadImplicitArgument
             if literal.count == 1, let sigil = literal.first,
-                [36, 64].contains(sigil) && (expectsValue || call == .variable || call == .name)
+                [36, 64].contains(sigil)
+                    && (expectsValue || call == .variable || call == .name || call == .explicitName
+                        || call == .explicitVariable)
                     || [37, 38, 42].contains(sigil) && expectsValue
             {
-                // 等待首参的名称允许同一组变量与显式 & 调用，已有普通左值时仍按二元运算读取。
+                // 等待首参的名称允许变量与显式 & 调用，已有普通左值时仍按二元运算读取。
+                let explicitVariable = call == .explicitName || call == .explicitVariable
                 beginImplicitArgument()
                 value = .dynamic
-                call = sigil == 38 ? .name : .variable
+                if sigil == 38 {
+                    call = .explicitName
+                }
+                else {
+                    call = explicitVariable ? .explicitVariable : .variable
+                }
                 return
             }
             let operation: Binary
@@ -296,7 +323,12 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                     return
                 }
                 value = .dynamic
-                call = .name
+                if call == .explicitName || call == .explicitCallee {
+                    call = .explicitName
+                }
+                else if call != .explicitVariable {
+                    call = .name
+                }
                 return
             case "->" where value != nil:
                 value = .dynamic
@@ -329,6 +361,9 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 call = nil
                 return
             case ",", "=>": operation = .comma
+            case "=", "+=", "-=", "*=", "/=", "%=", "**=", ".=", "x=", "<<=", ">>=",
+                "&=", "|=", "^=", "&.=", "|.=", "^.=", "&&=", "||=", "//=":
+                operation = .assignment
             case "or": operation = .wordOr
             case "xor": operation = .wordXor
             case "and": operation = .wordAnd
@@ -355,7 +390,8 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 }
                 return
             }
-            reduce(through: operation.precedence)
+            // 赋值向右结合。三元真分支仍由尚未匹配的问号保护，不会归约外层赋值。
+            reduce(through: operation.precedence + (operation == .assignment ? 1 : 0))
             guard let value else {
                 invalidate()
                 return
@@ -394,6 +430,13 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             return
         }
         if let subscriptOpening {
+            if subscriptOpening == 123,
+                frames[index].call == .explicitName || frames[index].call == .explicitVariable
+            {
+                // 花括号内的表达式计算被调用目标，闭合后仍可接显式调用参数。
+                frames[index].call = .explicitCallee
+                return
+            }
             if subscriptOpening == 123, frames[index].call == .arguments(.blockList) {
                 // 首参块已耗用一个参数。离开块后只有实际开始传参，右侧逗号才归入该调用。
                 frames[index].call = .afterBlock
@@ -433,7 +476,9 @@ struct PerlUTF8Arguments: Equatable, Sendable {
                 frames[index].call = depth == 1 ? nil : .parenthesized(depth: depth - 1)
             }
         }
-        else if opens, let call = frames[index].call, call != .variable, call != .afterBlock {
+        else if opens, let call = frames[index].call, call != .variable, call != .explicitVariable,
+            call != .afterBlock
+        {
             frames[index].call = .parenthesized(depth: 1)
         }
         else if opens {

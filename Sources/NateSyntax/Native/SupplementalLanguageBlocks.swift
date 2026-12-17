@@ -94,7 +94,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
         self.skipsEscapes = skipsEscapes
         self.needsClosingQuote = needsClosingQuote
         depth = 1
-        substitution = style == "perl:18" ? .pattern : nil
+        substitution = style == "perl:18" || style == "perl:44" ? .pattern : nil
     }
 
     /// 业务作用：识别需要保留跨行状态的多行词元、原样字面及带定界符的引用。
@@ -351,7 +351,10 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                     // 正则修饰符与模式共同构成左操作数。qr 不接受匹配的 g、c 或替换的 e、r。
                     if style == "perl:17" || style == "perl:29" || substitution == .replacement {
                         let modifiers: String
-                        if substitution == .replacement {
+                        if style == "perl:44" {
+                            modifiers = "cdsr"
+                        }
+                        else if substitution == .replacement {
                             modifiers = "msixpodualngcer"
                         }
                         else {
@@ -396,23 +399,28 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
     ) -> (Self, Int)? {
         let perlMatch = language == "perl" && bytes[start] == 109
         let perlSubstitution = language == "perl" && bytes[start] == 115
-        guard bytes[start] == 113 || perlMatch || perlSubstitution,
+        let perlTranslation =
+            language == "perl" && (bytes[start] == 121 || bytes[start...].starts(with: "tr".utf8))
+        guard bytes[start] == 113 || perlMatch || perlSubstitution || perlTranslation,
             start == 0
                 || !NativeBasicCharacters.isIdentifier(bytes[start - 1])
                     && ![36, 37, 38, 64].contains(bytes[start - 1])
         else {
             return nil
         }
-        var delimiter = start + 1
+        var delimiter = start + (perlTranslation && bytes[start] == 116 ? 2 : 1)
         let suffix = delimiter < bytes.count ? bytes[delimiter] : 0
         if bytes[start] == 113, suffix == 113 || language == "perl" && [114, 119, 120].contains(suffix) {
             delimiter += 1
         }
         let perlQuote = language == "perl" && bytes[start] == 113 && suffix != 114 && suffix != 120
         let perlRegex = perlMatch || language == "perl" && bytes[start] == 113 && suffix == 114
-        let usesPerlDelimiter = perlSubstitution || perlQuote || perlRegex
+        let usesPerlDelimiter = perlSubstitution || perlTranslation || perlQuote || perlRegex
         let number: Int
-        if perlSubstitution {
+        if perlTranslation {
+            number = 44
+        }
+        else if perlSubstitution {
             number = 18
         }
         else if perlMatch {
@@ -440,7 +448,7 @@ struct SupplementalLanguageBlock: Equatable, Sendable {
                 style: "perl:\(number)",
                 skipsEscapes: true
             )
-            if perlSubstitution {
+            if perlSubstitution || perlTranslation {
                 block.substitution = .patternDelimiter(inHashSubscript: inHashSubscript)
             }
             else {
