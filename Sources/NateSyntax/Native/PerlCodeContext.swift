@@ -1573,8 +1573,11 @@ struct PerlCodeContext: Equatable, Sendable {
                 if words.form.isEmpty {
                     value = .empty
                 }
-                else if words.form == .literalScalar, let truth = words.last?.isTruthy {
-                    value = .constant(truth: truth, negativeTruth: words.last?.negativeTruth)
+                else if let truth = words.last?.isTruthy {
+                    value =
+                        words.form == .literalScalar
+                        ? .constant(truth: truth, negativeTruth: words.last?.negativeTruth)
+                        : .literalList(lastTruth: truth)
                 }
                 else {
                     value = .dynamic

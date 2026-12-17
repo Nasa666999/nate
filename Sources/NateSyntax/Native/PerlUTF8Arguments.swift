@@ -2,7 +2,18 @@ struct PerlUTF8Arguments: Equatable, Sendable {
     enum Value: Equatable {
         case empty
         case constant(truth: Bool, negativeTruth: Bool?)
+        case literalList(lastTruth: Bool)
         case dynamic
+
+        /// 业务作用：为显式取反保留全部为字面的列表的标量末值。
+        /// 参数说明: 无。
+        /// 返回：字面标量或纯字面列表的末值真假，空列表及运行时值保持未知。
+        var literalTailTruth: Bool? {
+            switch self {
+            case .constant(let truth, _), .literalList(let truth): return truth
+            case .empty, .dynamic: return nil
+            }
+        }
     }
 
     private enum Prefix: Equatable {
@@ -10,6 +21,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         case minus
         case negate
         case wordNegate
+        case explicitNegate
         case runtime
 
         /// 业务作用：保留已知一元运算对空列表身份和标量条件的影响。
@@ -22,6 +34,9 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             }
             if self == .runtime {
                 return .dynamic
+            }
+            if self == .explicitNegate, let truth = value.literalTailTruth {
+                return .constant(truth: !truth, negativeTruth: !truth)
             }
             guard case .constant(let truth, let negativeTruth) = value else {
                 return .dynamic
@@ -70,7 +85,14 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         /// - right: 已读取完整的右值。
         /// 返回：已知短路选中的值，逗号组合或无法折叠时返回动态值。
         func applying(to left: Value, and right: Value) -> Value {
-            // 两个空列表组成的表达式仍会调用 pragma；空列表本身也不能充当编译期标量条件。
+            if self == .comma {
+                // 逗号列表只在每项都是字面值时保存末项，含空列表或动态项仍保留调用资格。
+                guard left.literalTailTruth != nil, let truth = right.literalTailTruth else {
+                    return .dynamic
+                }
+                return .literalList(lastTruth: truth)
+            }
+            // 空列表和多个实参不能充当外层短路的编译期标量条件。
             guard case .constant(let truth, _) = left else {
                 return .dynamic
             }
@@ -488,7 +510,7 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             }
             // not 接显式参数括号时按完整调用归约；裸 not 仍接收右侧逗号和符号逻辑运算。
             if frames[index].value == nil, frames[index].pending.last == .prefix(.wordNegate) {
-                frames[index].pending[frames[index].pending.count - 1] = .prefix(.negate)
+                frames[index].pending[frames[index].pending.count - 1] = .prefix(.explicitNegate)
             }
             // 只包裹内层值的连续括号共用一个状态，免于为每一对括号保留相同内容。
             if frames[index].value == nil, frames[index].pending.isEmpty {
@@ -501,7 +523,13 @@ struct PerlUTF8Arguments: Equatable, Sendable {
         }
         else if closes, frames[index].groupingDepth > 0 {
             let depth = frames[index].groupingDepth
-            let value = frames[index].finish(grouped: true)
+            let explicitEmpty =
+                depth == 1 && index > 0 && frames[index].value == nil && frames[index].pending.isEmpty
+                && frames[index - 1].pending.last == .prefix(.explicitNegate)
+            // not() 的语法空括号直接提供假值。qw() 或内嵌空列表已登记实参，不能作同样折叠。
+            let value: Value =
+                explicitEmpty
+                ? .constant(truth: false, negativeTruth: false) : frames[index].finish(grouped: true)
             if depth == 1, index > 0 {
                 frames.removeLast()
                 outerOperatorCount -= frames[index - 1].pending.count
