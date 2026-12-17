@@ -260,9 +260,9 @@ struct PerlUTF8Arguments: Equatable, Sendable {
             let expectsValue = value == nil || canReadImplicitArgument
             if literal.count == 1, let sigil = literal.first,
                 [36, 64].contains(sigil) && (expectsValue || call == .variable || call == .name)
-                    || [37, 38, 42].contains(sigil) && value == nil
+                    || [37, 38, 42].contains(sigil) && expectsValue
             {
-                // 解引用链和显式 & 调用从同一项继续读取，符号后的名称不能取得运算符身份。
+                // 等待首参的名称允许同一组变量与显式 & 调用，已有普通左值时仍按二元运算读取。
                 beginImplicitArgument()
                 value = .dynamic
                 call = sigil == 38 ? .name : .variable
