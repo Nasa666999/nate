@@ -1728,11 +1728,13 @@ struct PerlCodeContext: Equatable, Sendable {
         }
         // 内置一元及列表运算分别采用自身语法，同名普通包调用仍以实际声明为准。
         switch word.count <= 9 ? String(decoding: word, as: UTF8.self) : "" {
-        case "abs", "chr", "cos", "defined", "delete", "exists", "exp", "fc", "hex", "int", "lc", "lcfirst",
-            "length", "log", "oct", "ord", "pop", "quotemeta", "ref", "scalar", "shift", "sin", "sqrt", "uc",
-            "ucfirst":
+        case "abs", "chomp", "chop", "chr", "cos", "defined", "delete", "each", "exists", "exp", "fc",
+            "gmtime", "hex", "int", "keys", "lc", "lcfirst", "length", "localtime", "log", "oct", "ord",
+            "pop", "pos", "prototype", "quotemeta", "rand", "ref", "scalar", "shift", "sin", "sqrt", "srand",
+            "study", "uc", "ucfirst", "values":
             return .unary
-        case "join", "reverse", "split":
+        case "atan2", "index", "join", "pack", "push", "reverse", "rindex", "splice", "split", "sprintf",
+            "substr", "unpack", "unshift", "vec":
             return .list
         case "grep", "map":
             return .blockList
