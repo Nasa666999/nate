@@ -43,7 +43,7 @@
             </Overload>
         </KeyWord>
         <KeyWord name="collectgarbage" func="yes">
-            <Overload retVal="void" descr="This function is a generic interface to the garbage collector.&#10;It performs different functions according to its first argument, opt:&#10;&#10;    * 'stop': stops the garbage collector.&#10;    * 'restart': restarts the garbage collector.&#10;    * 'collect': performs a full garbage-collection cycle.&#10;    * 'count': returns the total memory in use by Lua (in Kbytes).&#10;    * 'step': performs a garbage-collection step. The step 'size' is controlled by arg&#10;        (larger values mean more steps) in a non-specified way. If you want to control&#10;        the step size you must experimentally tune the value of arg. Returns true if&#10;        the step finished a collection cycle.&#10;    * 'setpause': sets arg as the new value for the pause of the collector (see §2.10).&#10;        Returns the previous value for pause.&#10;    * 'setstepmul': sets arg as the new value for the step multiplier of the collector&#10;        (see §2.10). Returns the previous value for step.&#10;">
+            <Overload retVal="void" descr="This function is a generic interface to the garbage collector.&#10;It performs different functions according to its first argument, opt:&#10;&#10;    * 'stop': stops the garbage collector.&#10;    * 'restart': restarts the garbage collector.&#10;    * 'collect': performs a full garbage-collection cycle.&#10;    * 'count': returns the total memory in use by Lua (in Kbytes).&#10;    * 'step': performs a garbage-collection step. The step 'size' is controlled by arg&#10;        (larger values mean more steps) in a non-specified way. If you want to control&#10;        the step size you must experimentally tune the value of arg. Returns true if&#10;        the step finished a collection cycle.&#10;    * 'setpause': sets arg as the new value for the pause of the collector (see section 2.10 of the Lua reference manual).&#10;        Returns the previous value for pause.&#10;    * 'setstepmul': sets arg as the new value for the step multiplier of the collector&#10;        (see section 2.10 of the Lua reference manual). Returns the previous value for step.&#10;">
                 <Param name="String:opt" />
                 <Param name="[arg]" />
             </Overload>
@@ -110,7 +110,7 @@
             </Overload>
         </KeyWord>
         <KeyWord name="debug.getregistry" func="yes">
-            <Overload retVal="void" descr="&#10;Returns the registry table (see §3.5). &#10;        " />
+            <Overload retVal="void" descr="&#10;Returns the registry table (see section 3.5 of the Lua reference manual). &#10;        " />
         </KeyWord>
         <KeyWord name="debug.getupvalue" func="yes">
             <Overload retVal="void" descr="&#10;This function returns the name and the value of the upvalue with index up of the function &#10;func. The function returns nil if there is no upvalue with the given index. &#10;        ">
@@ -665,7 +665,7 @@
             </Overload>
         </KeyWord>
         <KeyWord name="table.insert" func="yes">
-            <Overload retVal="void" descr="&#10;Inserts element value at position pos in table, shifting up other elements to open space, &#10;if necessary. The default value for pos is n+1, where n is the length of the table (see §2.5.5), &#10;so that a call table.insert(t,x) inserts x at the end of table t. &#10;        ">
+            <Overload retVal="void" descr="&#10;Inserts element value at position pos in table, shifting up other elements to open space, &#10;if necessary. The default value for pos is n+1, where n is the length of the table (see section 2.5.5 of the Lua reference manual), &#10;so that a call table.insert(t,x) inserts x at the end of table t. &#10;        ">
                 <Param name="table" />
                 <Param name="[pos,]" />
                 <Param name="value" />
@@ -689,7 +689,7 @@
             </Overload>
         </KeyWord>
         <KeyWord name="tonumber" func="yes">
-            <Overload retVal="void" descr="&#10;Tries to convert its argument to a number. If the argument is already a number or a string &#10;convertible to a number, then tonumber returns this number; otherwise, it returns nil.&#10;&#10;An optional argument specifies the base to interpret the numeral. The base may be any integer &#10;between 2 and 36, inclusive. In bases above 10, the letter 'A' (in either upper or lower case) &#10;represents 10, 'B' represents 11, and so forth, with 'Z' representing 35. In base 10 (the default), &#10;the number can have a decimal part, as well as an optional exponent part (see §2.1). In other &#10;bases, only unsigned integers are accepted. &#10;        ">
+            <Overload retVal="void" descr="&#10;Tries to convert its argument to a number. If the argument is already a number or a string &#10;convertible to a number, then tonumber returns this number; otherwise, it returns nil.&#10;&#10;An optional argument specifies the base to interpret the numeral. The base may be any integer &#10;between 2 and 36, inclusive. In bases above 10, the letter 'A' (in either upper or lower case) &#10;represents 10, 'B' represents 11, and so forth, with 'Z' representing 35. In base 10 (the default), &#10;the number can have a decimal part, as well as an optional exponent part (see section 2.1 of the Lua reference manual). In other &#10;bases, only unsigned integers are accepted. &#10;        ">
                 <Param name="e" />
                 <Param name="[, base]" />
             </Overload>
@@ -705,7 +705,7 @@
             </Overload>
         </KeyWord>
         <KeyWord name="unpack" func="yes">
-            <Overload retVal="void" descr="&#10;Returns the elements from the given table. This function is equivalent to&#10;&#10;     return list[i], list[i+1], ···, list[j]&#10;&#10;except that the above code can be written only for a fixed number of elements. By default, i is 1 and &#10;j is the length of the list, as defined by the length operator (see §2.5.5). &#10;        ">
+            <Overload retVal="void" descr="&#10;Returns the elements from the given table. This function is equivalent to&#10;&#10;     return list[i], list[i+1], ···, list[j]&#10;&#10;except that the above code can be written only for a fixed number of elements. By default, i is 1 and &#10;j is the length of the list, as defined by the length operator (see section 2.5.5 of the Lua reference manual). &#10;        ">
                 <Param name="list" />
                 <Param name="[, i [, j]]" />
             </Overload>
@@ -844,7 +844,7 @@
             </Overload>
         </KeyWord>
         <KeyWord name="string.pack" func="yes">
-            <Overload retVal="void" descr="&#10;Returns a binary string containing the values v1, v2, etc. packed (that is, serialized in binary form) according&#10;to the format string fmt (see §6.4.2).&#10;&#10;string.packsize (fmt)&#10;        ">
+            <Overload retVal="void" descr="&#10;Returns a binary string containing the values v1, v2, etc. packed (that is, serialized in binary form) according&#10;to the format string fmt (see section 6.4.2 of the Lua reference manual).&#10;&#10;string.packsize (fmt)&#10;        ">
                 <Param name="fmt" />
                 <Param name="v1" />
                 <Param name="v2" />
@@ -852,12 +852,12 @@
             </Overload>
         </KeyWord>
         <KeyWord name="string.packsize" func="yes">
-            <Overload retVal="void" descr="&#10;Returns the size of a string resulting from string.pack with the given format. The format string cannot have the&#10;variable-length options 's' or 'z' (see §6.4.2).&#10;        ">
+            <Overload retVal="void" descr="&#10;Returns the size of a string resulting from string.pack with the given format. The format string cannot have the&#10;variable-length options 's' or 'z' (see section 6.4.2 of the Lua reference manual).&#10;        ">
                 <Param name="fmt" />
             </Overload>
         </KeyWord>
         <KeyWord name="string.unpack" func="yes">
-            <Overload retVal="void" descr="&#10;Returns the values packed in string s (see string.pack) according to the format string fmt (see §6.4.2).&#10;An optional pos marks where to start reading in s (default is 1). After the read values, this function also&#10;returns the index of the first unread byte in s.&#10;        ">
+            <Overload retVal="void" descr="&#10;Returns the values packed in string s (see string.pack) according to the format string fmt (see section 6.4.2 of the Lua reference manual).&#10;An optional pos marks where to start reading in s (default is 1). After the read values, this function also&#10;returns the index of the first unread byte in s.&#10;        ">
                 <Param name="fmt" />
                 <Param name="s [, pos]" />
             </Overload>

@@ -243,7 +243,7 @@
 			</Overload>
 		</KeyWord>
 		<KeyWord name="AutoItSetOption" func="yes">
-			<Overload retVal="" descr="If this option is used then all variables must be pre-declared with Dim, Local or Global before they can be used - removes the chance for misspelled variables causing bugs. 1 = Variables must be pre-declared 0 = Variables don't need to be pre-declared (default) ">
+			<Overload retVal="" descr="Requires variables to be declared with Dim, Local or Global before use. This catches misspelled variable names. Set to 1 to require declarations or 0 to allow implicit declarations (default).">
 				<Param name="&quot;MustDeclareVars&quot;" />
 				<Param name="param" />
 			</Overload>
@@ -2345,7 +2345,7 @@
 			</Overload>
 		</KeyWord>
 		<KeyWord name="Opt" func="yes">
-			<Overload retVal="" descr="If this option is used then all variables must be pre-declared with Dim, Local or Global before they can be used - removes the chance for misspelled variables causing bugs. 1 = Variables must be pre-declared 0 = Variables don't need to be pre-declared (default) ">
+			<Overload retVal="" descr="Requires variables to be declared with Dim, Local or Global before use. This catches misspelled variable names. Set to 1 to require declarations or 0 to allow implicit declarations (default).">
 				<Param name="&quot;MustDeclareVars&quot;" />
 				<Param name="param" />
 			</Overload>
@@ -4124,7 +4124,7 @@
 			</Overload>
 		</KeyWord>
 		<KeyWord name="_DebugBugReportEnv" func="yes">
-			<Overload retVal="" descr="Outputs a string containing information for Bug report submission. &amp;#x0a;(Requires: #include &lt;Debug.au3&gt;)">
+			<Overload retVal="" descr="Outputs a string with environment details for a diagnostic report. &amp;#x0a;(Requires: #include &lt;Debug.au3&gt;)">
 				<Param name="" />
 			</Overload>
 		</KeyWord>
