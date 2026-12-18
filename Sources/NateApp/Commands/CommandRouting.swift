@@ -706,7 +706,15 @@ extension ApplicationController {
         case "savedBackups": showSavedBackups()
         case "resetSidebarRecovery": resetSidebarRecovery()
         case "about":
-            SystemIntegration.alert("Nate", "原生 macOS 文本与代码编辑器\nSwift · AppKit · TextKit 2\nGPL-3.0-or-later")
+            var details = [
+                "macOS 文本与代码编辑器",
+                "每秒自动保存、本机草稿恢复、Markdown 并排预览和多窗口编辑。",
+            ]
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                details.append("版本 \(version)")
+            }
+            details.append("GPL-3.0-or-later")
+            SystemIntegration.alert("关于 Nate", details.joined(separator: "\n"))
         case "help":
             SystemIntegration.alert(
                 "使用 Nate",

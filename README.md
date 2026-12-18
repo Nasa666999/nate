@@ -150,7 +150,9 @@ BOM 只在完整文件的编码探测入口识别并移除一次。正文、恢�
 
 ## 使用
 
-双击 `Nate.app`，可以拖入“应用程序”文件夹。日常运行不需要终端或 Swift 工具链。最低部署目标为 macOS 13；本机构建匹配当前 CPU 架构，采用本地 ad-hoc 签名。跨设备下载分发需要相应的 Developer ID 签名与公证。
+从 [GitHub 下载页面](https://github.com/Nasa666999/nate/releases) 下载适用于当前 Mac 的磁盘映像。打开 `.dmg`，将 `Nate.app` 拖入“应用程序”，再双击启动。日常运行不需要终端或 Swift 工具链，最低部署目标为 macOS 13。
+
+标有“未公证”的预览包采用 ad-hoc 签名。首次打开时，macOS 可能提示无法验证开发者。确认下载来源后，可按系统提示在“系统设置 → 隐私与安全性”选择“仍要打开”。 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)
 
 应用包附带 `Contents/Resources/nate` 命令行启动器，可以直接运行。将 `Nate.app` 放入 `/Applications` 后，可建立符号链接。
 
@@ -1190,7 +1192,7 @@ PYTHON
 
 ## 构建
 
-使用 Xcode 中的 Swift 6 工具链和 macOS SDK。执行 `bash scripts/package-macos.sh`，产物为 `dist/Nate.app`。脚本生成图标与资源校验清单，将程序、资源、用户文档和许可证放入应用包并完成本地签名。解压应用归档后，可从 `Nate.app/Contents/Resources/README.md` 阅读随包手册。
+使用 Xcode 中的 Swift 6 工具链和 macOS SDK。执行 `bash scripts/package-macos.sh`，产物为匹配当前 CPU 架构的 `dist/Nate.app`。脚本生成图标与资源校验清单，将程序、资源、用户文档和许可证放入应用包并完成本地 ad-hoc 签名。可从 `Nate.app/Contents/Resources/README.md` 阅读随包手册。
 
 ## 架构
 
