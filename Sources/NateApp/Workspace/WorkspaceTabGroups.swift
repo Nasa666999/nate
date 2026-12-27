@@ -52,6 +52,28 @@ extension ApplicationController {
         windowTabGroups[key] = group
     }
 
+    /// 业务作用：关闭活动标签时按窗口中的显示顺序接续相邻文档。
+    /// 参数说明:
+    /// - id: 即将移除的标签身份。
+    /// - window: 关闭前仍拥有该标签的窗口，为空时使用工作区顺序。
+    /// 返回：右侧第一个仍打开的文档，右侧没有时取左侧最近的文档；没有邻居时为空。
+    func workspaceTabAfterClosing(_ id: UUID, in window: EditorWindow?) -> WorkspaceDocument? {
+        let tabs = workspaceTabDocuments(in: window)
+        guard
+            let index = tabs.firstIndex(where: {
+                $0.buffer.id == id
+            })
+        else {
+            return nil
+        }
+        return tabs.dropFirst(index + 1).first {
+            !$0.closing
+        }
+            ?? tabs.prefix(index).last {
+                !$0.closing
+            }
+    }
+
     /// 业务作用：只关闭指定窗口的标签，其他窗口仍使用该文档时保留共享正文和文件任务。
     /// 参数说明:
     /// - id: 用户明确关闭的标签身份。
@@ -73,13 +95,18 @@ extension ApplicationController {
             return
         }
         let remaining = group.filter { $0 != id }
-        guard let next = remaining.first else {
+        if remaining.isEmpty {
             closeWorkspaceWindow(source)
             return
         }
-        // 先确保替代标签能接管可见视图，再释放当前窗口中的共享克隆。
+        let wasActive = source.editor.document.id == id
+        let next = wasActive ? workspaceTabAfterClosing(id, in: source) : nil
+        // 活动标签离开前先确认有仍可编辑的邻居，避免关闭中的标签取得视图焦点。
+        guard !wasActive || next != nil else {
+            return
+        }
         source.retireDocument(id)
-        if source.editor.document.id == id, !activate(next, in: source) {
+        if let next, !activate(next.buffer.id, in: source) {
             return
         }
         source.forgetTabViewPosition(id)

@@ -219,10 +219,10 @@ extension ApplicationController {
         }
     }
 
-    /// 业务作用：外部变化以身份和内容复验判定，非活动标签同样受保护。
+    /// 业务作用：复验外部变化，自动载入未修改的普通文档，并保护所有标签中的本地编辑。
     /// 参数说明:
     /// - force: 激活检查忽略轻量标记，周期观察只在元数据变化时读取摘要。
-    /// 返回：冲突暂停原路径覆盖；监视模式只更新已确认的原文件，截断、替换和脱离时保留最后可读正文。
+    /// 返回：普通文档可载入原位置上的改写或替换；冲突暂停原路径覆盖；只读监视要求已确认的原文件。
     func inspectExternalChanges(force: Bool = true) async {
         for document in documents
         where document.url != nil && document.saveTask == nil && !document.bindingChange && !document.closing
@@ -289,7 +289,13 @@ extension ApplicationController {
                     continue
                 }
                 document.evaluateDirty()
-                if monitoring && !document.isDirty {
+                // 有未保存的编辑时保留本地正文和共同基线，避免用任一侧静默覆盖另一侧。
+                guard !document.isDirty else {
+                    document.conflict = true
+                    document.failure = "外部文件已变化；请重新载入、比较或另存为。自动覆盖已暂停。"
+                    continue
+                }
+                if monitoring {
                     // 新 inode 或路径可能是日志轮转或别名改向，原窗口应继续提供最后可读版本。
                     // 同一个已核验卷重新出现时，系统可以为它重新分配设备号。
                     guard expected.volumeUUID != nil || current.baseline.device == expected.device,
@@ -308,12 +314,22 @@ extension ApplicationController {
                         recordMonitoringIssue(document, reason: "监视文件已截断。请检查后重新载入。")
                         continue
                     }
-                    await reload(document, monitoredFile: current)
                 }
                 else {
-                    document.conflict = true
-                    document.failure = "外部文件已变化；请重新载入、比较或另存为。自动覆盖已暂停。"
+                    let sameVolume =
+                        expected.volumeUUID.map {
+                            current.volumeUUID == $0
+                        } ?? (current.baseline.device == expected.device)
+                    // 普通编辑器接受原位置上的原子保存，包括新 inode 和较短正文，但不能自动跟随别名改向或换卷。
+                    guard sameVolume,
+                        current.baseline.resolvedPath.utf8.elementsEqual(expected.resolvedPath.utf8)
+                    else {
+                        document.conflict = true
+                        document.failure = "原路径已改向或磁盘卷已变化；正文保留，请检查后重新载入。"
+                        continue
+                    }
                 }
+                await reload(document, monitoredFile: current)
             }
             catch {
                 // 过期的失败也不能把后来的路径或工作区标记为不可访问。

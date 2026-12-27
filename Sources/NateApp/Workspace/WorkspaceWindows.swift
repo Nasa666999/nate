@@ -159,15 +159,29 @@ extension ApplicationController {
     /// 业务作用：同一文档关闭后收回各窗口中它的所有编辑入口，剩余窗口显示仍登记的正文。
     /// 参数说明:
     /// - id: 已完成持久化并移出工作区的文档身份。
+    /// - replacements: 关闭前按各窗口顺序选出的相邻文档。
     /// - fallback: 保留在同一工作区的下一可用文档。
     /// 返回：旧编辑视图停止持有已关闭正文，后台窗口更新时保留各自焦点。
-    func retireWorkspaceDocument(_ id: UUID, fallback: WorkspaceDocument) {
+    func retireWorkspaceDocument(
+        _ id: UUID,
+        replacements: [ObjectIdentifier: WorkspaceDocument],
+        fallback: WorkspaceDocument
+    ) {
         for window in editorWindows {
             let key = ObjectIdentifier(window)
             windowTabGroups[key]?.removeAll { $0 == id }
+            // 移除分屏可能先接管其余视图，仍按关闭前的活动标签决定是否切换到邻居。
+            let wasActive = window.editor.document.id == id
             window.retireDocument(id)
-            if window.editor.document.id == id {
-                let replacement = workspaceTabDocuments(in: window).first ?? fallback
+            if wasActive {
+                let tabs = workspaceTabDocuments(in: window)
+                // 等待恢复索引时邻居也可能关闭或移走，只能切换到窗口仍持有的文档。
+                let replacement =
+                    tabs.first {
+                        $0 === replacements[key] && !$0.closing
+                    } ?? tabs.first {
+                        !$0.closing
+                    } ?? fallback
                 attachWorkspaceTab(replacement.buffer.id, to: window)
                 window.showDocument(replacement.buffer, focus: mainWindow === window)
                 window.forgetTabViewPosition(id)

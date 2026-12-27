@@ -388,43 +388,92 @@ extension ApplicationController {
     /// 参数说明:
     /// - document: 待重新载入文档。
     /// - encoding: 重新解释代码页，为空时按文件证据识别。
-    /// - monitoredFile: 自动监视已经批准的完整磁盘和卷证据。为空表示用户明确重新载入。
+    /// - observedFile: 外部观察已经批准的完整磁盘和卷证据。为空表示用户明确重新载入。
     /// 返回：旧正文仍可撤销；基线只取新读取内容。
     func reload(
         _ document: WorkspaceDocument,
         encoding: TextEncoding? = nil,
-        monitoredFile: FileObservation? = nil
+        monitoredFile observedFile: FileObservation? = nil
     ) async {
-        // 重新载入会替换已提交正文，先确认目标全部候选，失败不能撤去覆盖层后改用磁盘旧内容。
-        guard finishWorkspaceCompositions(documentID: document.buffer.id) else {
+        guard !closing, !document.closing, !document.bindingChange, let url = document.url else {
             return
         }
-        guard !document.bindingChange else {
+        let monitoring = document.monitoring
+        let automaticEditorReload = observedFile != nil && !monitoring
+        /// 业务作用：后台刷新在读取前后核对本地编辑，保护所有窗口中该正文的未提交输入。
+        /// 参数说明: 无。
+        /// 返回：正文无本地改动且没有受保护的输入时为真；否则保留正文，候选结束后可再次观察。
+        func canRefreshEditor() -> Bool {
+            document.evaluateDirty()
+            // 读取期间用户可能开始编辑。保留共同基线并暂停写入，让用户处理两侧改动。
+            guard !document.isDirty else {
+                document.conflict = true
+                document.failure = "外部文件已变化；请重新载入、比较或另存为。自动覆盖已暂停。"
+                return false
+            }
+            // 后台动作不确认正在编辑的候选。放弃本次跳读资格，以便候选结束后重试同一文件。
+            guard !document.buffer.isEditingSuspended,
+                !editorWindows.contains(where: { window in
+                    window.visibleEditorViews.contains {
+                        $0.document === document.buffer && $0.hasMarkedText()
+                    }
+                })
+            else {
+                externalStamps.removeValue(forKey: document.buffer.id)
+                return false
+            }
+            return true
+        }
+        // 用户明确重载时先确认候选；后台重载只能等待不含候选的正文。
+        guard
+            automaticEditorReload
+                ? canRefreshEditor()
+                : finishWorkspaceCompositions(documentID: document.buffer.id)
+        else {
             return
         }
+        // 重载与原路径写入互斥，读取出的新基线必须和正文一起接管当前文档。
         document.bindingChange = true
         defer {
             document.bindingChange = false
         }
         let catalog = codecs
-        guard let url = document.url else {
-            return
+        let fileSettings = automaticEditorReload ? currentFileOpeningSettings() : nil
+        let savedEncoding = document.savedEncoding
+        // 保留已确认的无 BOM UTF-16 解释。其零字节可能通过 UTF-8 校验，重新探测会改变正文含义。
+        let readEncoding =
+            automaticEditorReload && !savedEncoding.bom && [1200, 1201].contains(savedEncoding.codePage)
+            ? savedEncoding : encoding
+        let fallbackEncoding = fileSettings.flatMap { settings in
+            // 文件无声明且不是 UTF-8 时，已有文档的传统代码页比新文件的默认回退更可靠。
+            TextEncoding.legacyFileFallbacks.contains(savedEncoding)
+                ? savedEncoding : try? settings.validatedFileFallback()
         }
         let snapshot = document.buffer.snapshot
-        let monitoring = document.monitoring
         let monitoringGeneration = document.monitoringGeneration
         let sourceBaseline = document.baseline
         let generation = document.targetGeneration
         let ownsReload = {
-            !self.closing && !document.closing && (!monitoring || document.monitoring)
+            !Task.isCancelled && !self.closing && !document.closing && (!monitoring || document.monitoring)
                 && document.url == url && document.targetGeneration == generation
                 && document.baseline == sourceBaseline
                 && document.monitoringGeneration == monitoringGeneration
+                && self.documents.contains {
+                    $0 === document
+                }
         }
         guard await waitForOriginalSave(document) else {
             return
         }
         guard await flushRecovery() else {
+            if automaticEditorReload, ownsReload() {
+                document.conflict = true
+                document.failure = "独立恢复尚未确认，正文保留；请检查恢复状态后重新载入。"
+            }
+            return
+        }
+        // 等待恢复期间如果文档已退出原工作区，旧请求不再读取或发布新正文。
+        guard ownsReload() else {
             return
         }
         do {
@@ -432,15 +481,17 @@ extension ApplicationController {
                 token in
                 let loaded = try self.fileAccess.load(
                     url,
-                    encoding: encoding,
+                    encoding: readEncoding,
                     catalog: catalog,
+                    readsEncodingDeclarations: fileSettings?.readsEncodingDeclarations ?? true,
+                    fallbackEncoding: fallbackEncoding,
                     permit: {
                         !token.isCancelled
                     }
                 )
-                // 观察之后还可能发生截断或轮转。只有先前获准的同一字节证据才能作为本次自动刷新来源。
-                guard monitoredFile == nil || loaded.observation == monitoredFile else {
-                    throw NateError.message("自动更新期间监视文件再次变化。")
+                // 观察之后还可能再次写入或替换，只有先前获准的同一字节证据才能用于本次自动载入。
+                guard observedFile == nil || loaded.observation == observedFile else {
+                    throw NateError.message("自动更新期间原文件再次变化。")
                 }
                 let format = DocumentFormat(
                     codePage: loaded.encoding.codePage,
@@ -450,15 +501,38 @@ extension ApplicationController {
                 let prepared = try PreparedTransaction(
                     replacing: snapshot,
                     with: loaded.tree,
-                    selectionsAfter: monitoring ? nil : [TextSelection(anchor: 0, head: 0)],
+                    selectionsAfter: observedFile != nil || monitoring
+                        ? nil : [TextSelection(anchor: 0, head: 0)],
                     formatAfter: format,
-                    name: "重新载入"
+                    name: "重新载入",
+                    permit: {
+                        !token.isCancelled
+                    }
                 )
                 return (loaded, prepared)
             }
             // 停止监视或开始关闭后，旧读取结果不得继续发布到缓冲区。
             guard ownsReload() else {
                 return
+            }
+            if automaticEditorReload {
+                guard canRefreshEditor() else {
+                    return
+                }
+                // 新 inode 可能已由另一个标签或文件动作持有，不能给同一磁盘文件建立第二个写入者。
+                let target = loaded.baseline
+                guard
+                    boundWorkspaceDocument(
+                        for: url,
+                        path: target.resolvedPath,
+                        baseline: target,
+                        excluding: document
+                    ) == nil, targetReservation(for: target.resolvedPath, baseline: target) == nil
+                else {
+                    document.conflict = true
+                    document.failure = "外部文件当前由其它标签或文件操作使用，正文保留。"
+                    return
+                }
             }
             let readOnly = document.buffer.isReadOnly
             document.buffer.isReadOnly = false
@@ -476,7 +550,12 @@ extension ApplicationController {
             document.dirtyHint = false
             document.conflict = false
             document.failure = nil
-            document.state = monitoring ? "监视中 · 已刷新" : "已重新载入"
+            if monitoring {
+                document.state = "监视中 · 已刷新"
+            }
+            else {
+                document.state = automaticEditorReload ? "已重新载入外部改动" : "已重新载入"
+            }
             let changeSavePoint = document.buffer.changeHistorySavePoint()
             for window in editorWindows {
                 window.refreshEditors()
@@ -492,15 +571,24 @@ extension ApplicationController {
         catch is CancellationError {
             return
         }
+        catch NateError.staleRevision where automaticEditorReload {
+            // 读盘时用户可能移动过光标或更新元数据，下次以最新视图状态重新准备事务。
+            externalStamps.removeValue(forKey: document.buffer.id)
+        }
         catch {
             guard ownsReload() else {
                 return
             }
-            if monitoredFile != nil {
+            if observedFile != nil, monitoring {
                 // 重新观察后来变化的文件，保留最后可读正文，并让自动刷新失败留在状态区。
                 externalStamps.removeValue(forKey: document.buffer.id)
                 recordMonitoringIssue(document, reason: "无法刷新监视文件：" + error.localizedDescription)
                 refreshUI()
+            }
+            else if automaticEditorReload {
+                // 解码或发布失败时保持最后可读正文，下一次磁盘变化或完整复验再尝试。
+                document.conflict = true
+                document.failure = "无法自动重新载入外部文件：" + error.localizedDescription
             }
             else {
                 SystemIntegration.alert("无法重新载入", error.localizedDescription)
@@ -621,11 +709,16 @@ extension ApplicationController {
             documents.firstIndex(where: {
                 $0 === document
             }) ?? 0
+        var replacements: [ObjectIdentifier: WorkspaceDocument] = [:]
+        for window in editorWindows {
+            replacements[ObjectIdentifier(window)] = workspaceTabAfterClosing(id, in: window)
+        }
+        let nextActive = workspaceTabAfterClosing(id, in: mainWindow)
         documents.removeAll {
             $0 === document
         }
         if activeID == id {
-            activeID = workspaceTabDocuments(in: mainWindow).first?.buffer.id ?? documents.first?.buffer.id
+            activeID = nextActive?.buffer.id ?? documents.first?.buffer.id
         }
         guard await flushRecovery() else {
             documents.insert(document, at: min(oldIndex, documents.count))
@@ -648,7 +741,7 @@ extension ApplicationController {
         }
         let fallback = active ?? documents.first ?? newDocument(activateOnCreate: false)
         activeID = fallback.buffer.id
-        retireWorkspaceDocument(id, fallback: fallback)
+        retireWorkspaceDocument(id, replacements: replacements, fallback: fallback)
         refreshUI()
     }
 }

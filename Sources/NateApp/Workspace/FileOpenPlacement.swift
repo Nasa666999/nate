@@ -1,3 +1,4 @@
+import AppKit
 import NateCore
 import NateUI
 
@@ -55,7 +56,7 @@ final class FileOpenPlacement {
 extension ApplicationController {
     /// 业务作用：按系统事件逐组处理 Finder 路径，初始化前到达的事件也保留批次和顺序。
     /// 参数说明: 无。
-    /// 返回：已有任务继续取出追加的请求；新任务完成组内全部路径后再取下一组。
+    /// 返回：复用窗口时从 Dock 恢复并前置该窗口，完成组内全部路径后再取下一组。
     func startFinderOpenRequests() {
         guard initialized, !closing, finderOpenTask == nil, !pendingFinderURLs.isEmpty else {
             return
@@ -70,6 +71,14 @@ extension ApplicationController {
                     mode: currentFileOpeningSettings().finderWindowMode,
                     origin: mainWindow
                 )
+                if !placement.needsWindow, let window = placement.window?.window {
+                    // Finder 已明确要求显示文件。先从 Dock 恢复窗口，打开失败时的提示也有可见的窗口。
+                    NSApp.activate(ignoringOtherApps: true)
+                    if window.isMiniaturized {
+                        window.deminiaturize(nil)
+                    }
+                    window.makeKeyAndOrderFront(nil)
+                }
                 for url in urls {
                     await openFile(url, placement: placement)
                 }
